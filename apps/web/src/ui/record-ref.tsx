@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { t } from '../i18n/web.fa';
 import { useLinkHandler } from '../router';
 import { CopyButton, Disclosure, Ltr } from './kit';
@@ -86,8 +87,8 @@ export const recordHref = {
 
 /** A product as an operator says it: «P-102 · name». Either part may be unknown. */
 export function productLabel(code: string | null, title: string | null): string {
-  if (code !== null && title !== null) return `${code} · ${title}`;
-  return code ?? title ?? t('web.record_open');
+  if (code !== null && title !== null) return `${code} · ${titleText(title)}`;
+  return code ?? (title === null ? t('web.record_open') : titleText(title));
 }
 
 /** A product link, "P-102 · name", with the copy-code action (the id when it has no code). */

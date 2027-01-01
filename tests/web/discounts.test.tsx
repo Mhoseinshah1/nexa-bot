@@ -145,9 +145,9 @@ describe('the discount rules list', () => {
 
     const first = within(table).getByText('Summer launch').closest('tr') as HTMLElement;
     // 37 LIVE redemptions of 100, and one per customer.
-    expect(first.textContent).toContain('37');
-    expect(first.textContent).toContain('100');
-    expect(first.textContent).toContain('25');
+    expect(first.textContent).toContain('۳۷');
+    expect(first.textContent).toContain('۱۰۰');
+    expect(first.textContent).toContain('۲۵');
     expect(first.textContent).toContain('درصد');
     expect(first.textContent).toContain('خرید سرویس جدید');
     expect(first.textContent).toContain('تمدید');
@@ -155,7 +155,7 @@ describe('the discount rules list', () => {
 
     const second = within(table).getByText('Autumn automatic').closest('tr') as HTMLElement;
     // A fixed amount is money in its own currency, and no limit is said as no limit.
-    expect(second.textContent).toContain('20,000');
+    expect(second.textContent).toContain('۲۰٬۰۰۰');
     expect(second.textContent).toContain('بی‌سقف');
     expect(second.textContent).toContain('قابل ترکیب');
     expect(within(second).getByText('فعال')).toBeInTheDocument();
@@ -378,7 +378,7 @@ describe('cashback rules', () => {
     render();
     expect(await screen.findByText('Loyalty five')).toBeInTheDocument();
     const row = within(cashbackTable()).getByText('Loyalty five').closest('tr') as HTMLElement;
-    expect(row.textContent).toContain('5');
+    expect(row.textContent).toContain('۵');
     expect(row.textContent).toContain('همیشه');
 
     fireEvent.click(within(row).getByRole('button', { name: 'غیرفعال کردن' }));
@@ -656,12 +656,12 @@ describe('the price preview', () => {
     expect(outcome('Welcome back')).toContain('وابسته به مشتری');
 
     const text = container.textContent ?? '';
-    expect(text).toContain('250,000');
-    expect(text).toContain('62,500');
-    expect(text).toContain('187,500');
+    expect(text).toContain('۲۵۰٬۰۰۰');
+    expect(text).toContain('۶۲٬۵۰۰');
+    expect(text).toContain('۱۸۷٬۵۰۰');
     // The cashback the quote promised, by rule, percent and amount.
     expect(text).toContain('Loyalty five');
-    expect(text).toContain('9,375');
+    expect(text).toContain('۹٬۳۷۵');
     expect(screen.getByText('پذیرفته شد')).toBeInTheDocument();
   });
 
@@ -714,7 +714,7 @@ describe('the price preview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'محاسبه' }));
     expect(await screen.findByText('تخفیف شخصی مشتری')).toBeInTheDocument();
     expect(screen.getByText('اعمال نشد (قیمت معمول کمتر یا برابر است)')).toBeInTheDocument();
-    expect(container.textContent ?? '').toContain('200,000');
+    expect(container.textContent ?? '').toContain('۲۰۰٬۰۰۰');
   });
 
   it('prices an add-on purchase from an add-on id, never a product id', async () => {
@@ -786,19 +786,19 @@ describe("an order's pricing", () => {
     });
     const adjustments = await screen.findByRole('table', { name: 'تعدیل‌های تخفیف' });
     const step = within(adjustments).getByText('Summer launch').closest('tr') as HTMLElement;
-    expect(step.textContent).toContain('250,000');
-    expect(step.textContent).toContain('187,500');
+    expect(step.textContent).toContain('۲۵۰٬۰۰۰');
+    expect(step.textContent).toContain('۱۸۷٬۵۰۰');
 
     const redemptions = screen.getByRole('table', { name: 'استفاده‌های ثبت‌شده' });
-    expect(redemptions.textContent).toContain('62,500');
+    expect(redemptions.textContent).toContain('۶۲٬۵۰۰');
     expect(redemptions.textContent).toContain(CODE_ID);
 
     expect(screen.getByText('SUMMER25')).toBeInTheDocument();
     expect(screen.getByText('واریز شده')).toBeInTheDocument();
     const text = container.textContent ?? '';
-    expect(text).toContain('9,375');
-    expect(text).toContain('4,687');
-    expect(text).toContain('1,200');
+    expect(text).toContain('۹٬۳۷۵');
+    expect(text).toContain('۴٬۶۸۷');
+    expect(text).toContain('۱٬۲۰۰');
     // Recorded, and said never to be collected.
     expect(text).toContain('هرگز از مشتری مطالبه نمی‌شود');
   });

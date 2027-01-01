@@ -64,8 +64,8 @@ describe('the service location screen', () => {
     expect(container.textContent).toContain('آلمان');
     expect(container.textContent).toContain('اولیه');
     expect(container.textContent).toContain('رایگان');
-    expect(container.textContent).toContain('24 ساعت فاصله');
-    expect(container.textContent).toContain('2 تغییر در 30 روز');
+    expect(container.textContent).toContain('۲۴ ساعت فاصله');
+    expect(container.textContent).toContain('۲ تغییر در ۳۰ روز');
     // Derived from the adapters' declared capabilities: none declares it.
     // W5: the meta note is gone; the panel select still marks each unsupported panel.
     expect(container.textContent).not.toContain('هیچ‌یک از انواع پنل پشتیبانی‌شده');

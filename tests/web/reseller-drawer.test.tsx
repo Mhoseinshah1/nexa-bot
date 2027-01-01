@@ -270,8 +270,8 @@ describe('renewal and extra traffic', () => {
     open(serviceDetail(), [{ url: `${SVC}/offer/ADD_TRAFFIC`, body: OFFER('ADD_TRAFFIC') }]);
     fireEvent.click(await screen.findByRole('tab', { name: t('web.rp_tab_traffic') }));
     const option = await screen.findByRole('radio', { name: /10 گیگ/u });
-    expect(option).toHaveTextContent('45,000 تومان');
-    expect(option).toHaveTextContent(t('web.rp_offer_personal').replace('{n}', '10'));
+    expect(option).toHaveTextContent('۴۵٬۰۰۰ تومان');
+    expect(option).toHaveTextContent(t('web.rp_offer_personal').replace('{n}', '۱۰'));
   });
 
   it('names the shortfall and offers «شارژ کیف پول» when the wallet is short', async () => {
@@ -286,7 +286,7 @@ describe('renewal and extra traffic', () => {
     fireEvent.click(await screen.findByRole('radio', { name: /30 روز/u }));
     fireEvent.click(screen.getByRole('button', { name: t('web.rp_pay_renew') }));
     expect(
-      await screen.findByText(t('web.rp_pay_short').replace('{amount}', '46,000 تومان')),
+      await screen.findByText(t('web.rp_pay_short').replace('{amount}', '۴۶٬۰۰۰ تومان')),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: t('web.rp_pay_charge') })).toBeInTheDocument();
   });

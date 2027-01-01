@@ -1,3 +1,4 @@
+import { persianDigits } from '../digits';
 import { formatNumber } from '../format';
 import { PanelCount, ProductsLabel } from './reseller-parts';
 import { useState } from 'react';
@@ -840,8 +841,9 @@ function MinimumProgressCard({
                   [
                     t('web.reseller_minimum_period'),
                     <span key="p">
-                      <Ltr>{data.period.startLocal}</Ltr> {t('web.reseller_minimum_period_to')}{' '}
-                      <Ltr>{data.period.endLocalInclusive}</Ltr>
+                      <Ltr>{persianDigits(data.period.startLocal)}</Ltr>{' '}
+                      {t('web.reseller_minimum_period_to')}{' '}
+                      <Ltr>{persianDigits(data.period.endLocalInclusive)}</Ltr>
                     </span>,
                   ],
                   [t('web.reseller_minimum_timezone'), <Ltr key="z">{data.period.timezone}</Ltr>],
@@ -1080,7 +1082,8 @@ export function PolicyPricing({
               {data.pricing.percent !== null && (
                 <>
                   {' '}
-                  <Num value={String(data.pricing.percent)} /> {t('web.discount_percent_unit')}
+                  <Num value={formatNumber(data.pricing.percent)} />{' '}
+                  {t('web.discount_percent_unit')}
                 </>
               )}
             </span>,

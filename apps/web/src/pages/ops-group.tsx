@@ -19,7 +19,7 @@ import {
   saveSetting,
   testOpsGroup,
 } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { pollUnlessFinalWhile } from '../polling';
 import { useSubmissionKey } from '../submission-key';
 import { t, type WebKey } from '../i18n/web.fa';
@@ -217,7 +217,7 @@ function OpsGroupSettingsTab({ denied, mayManage }: { denied: boolean; mayManage
     onSuccess: async (result) => {
       notify({
         tone: 'ok',
-        message: `${t('web.opsgroup_requeued_done')} ${String(result.requeued)}`,
+        message: `${t('web.opsgroup_requeued_done')} ${formatNumber(result.requeued)}`,
       });
       await settle();
     },

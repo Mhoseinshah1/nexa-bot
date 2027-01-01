@@ -1,3 +1,4 @@
+import { digitShapes, persianDigits } from '../digits';
 import { useState, type FormEvent } from 'react';
 import { REPORT_CUSTOM_RANGE_MAX_DAYS, type DashboardSummaryResponse } from '@nexa/contracts';
 import { t } from '../i18n/web.fa';
@@ -14,6 +15,7 @@ import {
   parseIsoDay,
 } from '../ui/jalali';
 import { type Route, setQueries } from '../router';
+import { formatNumber } from '../format';
 
 function normal(raw: string) {
   const value = latinDigits(raw.trim()).replace(/[./]/g, '-');
@@ -66,7 +68,7 @@ export function DashboardRangeDialog({
   )
     .format(new Date(now))
     .replaceAll('/', '-');
-  const [draft, setDraft] = useState({ from, to });
+  const [draft, setDraft] = useState({ from: digitShapes(from), to: digitShapes(to) });
   const [active, target] = useState<'from' | 'to'>('from');
   const [view, setView] = useState(() =>
     monthValue(numberOf(from, solar) !== null ? normal(from) : today),
@@ -81,7 +83,9 @@ export function DashboardRangeDialog({
   const length = solar
     ? jalaliMonthLength(year, month)
     : new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const title = solar ? t(JALALI_MONTH_KEYS[month - 1]!) + ' ' + year : year + ' / ' + digit(month);
+  const title = persianDigits(
+    solar ? `${t(JALALI_MONTH_KEYS[month - 1]!)} ${year}` : `${year} / ${digit(month)}`,
+  );
   function type(which: 'from' | 'to', raw: string) {
     setDraft({ ...draft, [which]: raw });
     warn('');
@@ -90,11 +94,12 @@ export function DashboardRangeDialog({
   function pick(value: string) {
     warn('');
     if (active === 'from' || start === null) {
-      setDraft({ from: value, to: '' });
+      setDraft({ from: digitShapes(value), to: '' });
       target('to');
     } else {
       const a = normal(draft.from);
-      setDraft(value < a ? { from: value, to: a } : { from: a, to: value });
+      const [low, high] = value < a ? [value, a] : [a, value];
+      setDraft({ from: digitShapes(low), to: digitShapes(high) });
       target('from');
     }
   }
@@ -109,7 +114,7 @@ export function DashboardRangeDialog({
       return;
     }
     if (end - start + 1 > REPORT_CUSTOM_RANGE_MAX_DAYS) {
-      warn(t('web.db_range_limit').replace('{n}', String(REPORT_CUSTOM_RANGE_MAX_DAYS)));
+      warn(t('web.db_range_limit').replace('{n}', formatNumber(REPORT_CUSTOM_RANGE_MAX_DAYS)));
       return;
     }
     setQueries(route, [
@@ -138,6 +143,8 @@ export function DashboardRangeDialog({
                     setView(monthValue(normal(draft[which])));
                 }}
                 onChange={(event) => type(which, event.target.value)}
+                // Redrawn only on the way out: a value rewritten under the caret moves it.
+                onBlur={() => setDraft((now) => ({ ...now, [which]: digitShapes(now[which]) }))}
               />
             </label>
           ))}
@@ -177,13 +184,13 @@ export function DashboardRangeDialog({
               <button
                 type="button"
                 key={date}
-                aria-label={date}
+                aria-label={persianDigits(date)}
                 aria-pressed={start === n || end === n}
                 aria-current={date === today ? 'date' : undefined}
                 data-in={start !== null && end !== null && start < n && end > n}
                 onClick={() => pick(date)}
               >
-                {i + 1}
+                {formatNumber(i + 1)}
               </button>
             );
           })}
@@ -191,7 +198,7 @@ export function DashboardRangeDialog({
         <div className="db-span">
           <span aria-live="polite">
             {start !== null && end !== null && end >= start
-              ? String(end - start + 1) + ' ' + t('web.db_selected_days')
+              ? formatNumber(end - start + 1) + ' ' + t('web.db_selected_days')
               : t(start === null ? 'web.db_pick_start' : 'web.db_pick_end')}
           </span>
           <button type="button" className="btn ghost sm" onClick={() => setView(monthValue(today))}>

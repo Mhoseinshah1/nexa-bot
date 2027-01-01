@@ -50,7 +50,7 @@ describe('Mini App appearance', () => {
   it.each([
     ['control.image_processor_unavailable', null, /کمی بعد همین تصویر/u],
     ['commerce.media_invalid', 'TOO_LARGE', /حجم تصویر بیش از حد مجاز/u],
-    ['commerce.media_invalid', 'IMAGE_DIMENSIONS_INVALID', /حداکثر 2048 پیکسل باشند/u],
+    ['commerce.media_invalid', 'IMAGE_DIMENSIONS_INVALID', /حداکثر ۲۰۴۸ پیکسل باشند/u],
     ['commerce.media_invalid', 'UNREADABLE', /تصویر خوانده نشد/u],
   ] as const)('shows a Persian catalogue remedy for %s %s', async (code, reason, message) => {
     const url = '/miniapp-appearance/' + BOT + '/catalog-art/digital';
@@ -138,7 +138,7 @@ describe('Mini App appearance', () => {
     fireEvent.click(await screen.findByLabelText('همهٔ محصولات در تمام صفحه‌ها'));
     fireEvent.click(screen.getByRole('button', { name: 'صفحهٔ بعد' }));
     expect(screen.getByLabelText('محصول 10')).toBeChecked();
-    expect(screen.getByText(/تعداد انتخاب‌شده 11 · دارای تصویر اختصاصی 1/u)).toBeVisible();
+    expect(screen.getByText(/تعداد انتخاب‌شده ۱۱ · دارای تصویر اختصاصی ۱/u)).toBeVisible();
     fireEvent.change(document.getElementById('catalog-image-vpn')!, {
       target: { files: [new File(['test'], 'test.png', { type: 'image/png' })] },
     });

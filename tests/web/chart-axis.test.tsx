@@ -11,14 +11,14 @@ import { compactAxis, tightCeiling } from '../../apps/web/src/ui/charts';
  */
 describe('chart axes', () => {
   it('writes ticks compactly, in Latin digits', () => {
-    expect(compactAxis(0)).toBe('0');
-    expect(compactAxis(72)).toBe('72');
-    expect(compactAxis(5_300_000)).toBe('5.3M');
-    expect(compactAxis(21_000_000)).toBe('21M');
-    expect(compactAxis(16_000_000)).toBe('16M');
-    expect(compactAxis(85_000)).toBe('85K');
-    expect(compactAxis(2_500_000_000)).toBe('2.5B');
-    expect(compactAxis(1_250)).toBe('1,250');
+    expect(compactAxis(0)).toBe('۰');
+    expect(compactAxis(72)).toBe('۷۲');
+    expect(compactAxis(5_300_000)).toBe('۵٫۳M');
+    expect(compactAxis(21_000_000)).toBe('۲۱M');
+    expect(compactAxis(16_000_000)).toBe('۱۶M');
+    expect(compactAxis(85_000)).toBe('۸۵K');
+    expect(compactAxis(2_500_000_000)).toBe('۲٫۵B');
+    expect(compactAxis(1_250)).toBe('۱٬۲۵۰');
   });
 
   it('puts the ceiling just above the peak, never below it', () => {
@@ -47,7 +47,7 @@ describe('chart axes', () => {
     const axis = [...container.querySelectorAll('svg.chart > g > g > text')].map(
       (node) => node.textContent,
     );
-    expect(axis).toEqual(['0', '18', '36', '54', '72']);
+    expect(axis).toEqual(['۰', '۱۸', '۳۶', '۵۴', '۷۲']);
   });
 
   it('keeps the round ceiling when tight is not asked for', () => {
@@ -63,7 +63,7 @@ describe('chart axes', () => {
     const axis = [...container.querySelectorAll('svg.chart > g > g > text')].map(
       (node) => node.textContent,
     );
-    expect(axis).toEqual(['0', '50', '100']);
+    expect(axis).toEqual(['۰', '۵۰', '۱۰۰']);
   });
 
   it('abbreviates only the axis of a line chart; the hidden table keeps the exact figure', () => {
@@ -79,7 +79,7 @@ describe('chart axes', () => {
     const axis = [...container.querySelectorAll('svg.chart > g > g > text')].map(
       (node) => node.textContent,
     );
-    expect(axis).toEqual(['0', '5.3M', '10.6M', '15.9M', '21.2M']);
-    expect(container.textContent).toContain('20,400,000');
+    expect(axis).toEqual(['۰', '۵٫۳M', '۱۰٫۶M', '۱۵٫۹M', '۲۱٫۲M']);
+    expect(container.textContent).toContain('۲۰٬۴۰۰٬۰۰۰');
   });
 });

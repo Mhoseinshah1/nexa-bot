@@ -1985,10 +1985,10 @@ function OverviewTab({
                         {templateVerdict !== null && (
                           <p className={templateVerdict.ok ? 'hint' : 'notice'}>
                             {t('web.panel_username_bounds')
-                              .replace('{best}', String(templateVerdict.bestCaseLength))
-                              .replace('{worst}', String(templateVerdict.worstCaseLength))
-                              .replace('{min}', String(PROVIDER_USERNAME_MIN_LENGTH))
-                              .replace('{max}', String(PROVIDER_USERNAME_MAX_LENGTH))}
+                              .replace('{best}', formatNumber(templateVerdict.bestCaseLength))
+                              .replace('{worst}', formatNumber(templateVerdict.worstCaseLength))
+                              .replace('{min}', formatNumber(PROVIDER_USERNAME_MIN_LENGTH))
+                              .replace('{max}', formatNumber(PROVIDER_USERNAME_MAX_LENGTH))}
                             {templateIssues.length > 0 && ` — ${templateIssues.join(' ')}`}
                           </p>
                         )}

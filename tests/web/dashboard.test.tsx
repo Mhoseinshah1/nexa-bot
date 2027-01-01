@@ -289,7 +289,7 @@ describe('the owner dashboard', () => {
     ]);
     ownerPage();
     expect(await screen.findByText(t('web.digital_sales_metrics'))).toBeInTheDocument();
-    await waitFor(() => expect(document.body.textContent).toContain('250,000'));
+    await waitFor(() => expect(document.body.textContent).toContain('۲۵۰٬۰۰۰'));
     expect(document.querySelector('.dash-empty-period')).toBeNull();
   });
 
@@ -298,10 +298,10 @@ describe('the owner dashboard', () => {
     const { container } = ownerPage();
     await screen.findByText(t('web.db_30'));
 
-    expect(card(t('web.db_30')).textContent).toContain('20,000,000');
-    expect(card(t('web.db_new_sub')).textContent).toContain('30');
-    expect(card(t('web.dashboard_period_sales')).textContent).toContain('40');
-    expect(card(t('web.dashboard_active_services')).textContent).toContain('412');
+    expect(card(t('web.db_30')).textContent).toContain('۲۰٬۰۰۰٬۰۰۰');
+    expect(card(t('web.db_new_sub')).textContent).toContain('۳۰');
+    expect(card(t('web.dashboard_period_sales')).textContent).toContain('۴۰');
+    expect(card(t('web.dashboard_active_services')).textContent).toContain('۴۱۲');
     const text = container.textContent ?? '';
     for (const abbreviation of ['میلیون', 'میلیارد', 'هزار']) {
       expect(text, abbreviation).not.toContain(abbreviation);
@@ -325,13 +325,13 @@ describe('the owner dashboard', () => {
     const { container } = ownerPage();
     await screen.findByText(t('web.db_30'));
     const chart = container.querySelector('.dash-revenue') as HTMLElement;
-    const exact = '9,007,199,254,740,993';
-    const exactHuge = '12,345,678,901,234,567,891';
+    const exact = '۹٬۰۰۷٬۱۹۹٬۲۵۴٬۷۴۰٬۹۹۳';
+    const exactHuge = '۱۲٬۳۴۵٬۶۷۸٬۹۰۱٬۲۳۴٬۵۶۷٬۸۹۱';
 
     const table = chart.querySelector('table.visually-hidden') as HTMLTableElement;
     expect(table.textContent).toContain(exact);
     expect(table.textContent).toContain(exactHuge);
-    expect(table.textContent).not.toContain('9,007,199,254,740,992');
+    expect(table.textContent).not.toContain('۹٬۰۰۷٬۱۹۹٬۲۵۴٬۷۴۰٬۹۹۲');
 
     const hits = chart.querySelectorAll('rect.hit');
     expect(hits[1]?.getAttribute('aria-label')).toContain(exact);
@@ -355,11 +355,11 @@ describe('the owner dashboard', () => {
     await screen.findByText(t('web.db_30'));
 
     expect(deltaOf(t('web.db_30'))?.className).toContain('good');
-    expect(deltaOf(t('web.db_30'))?.textContent).toContain('+25%');
+    expect(deltaOf(t('web.db_30'))?.textContent).toContain('+۲۵٪');
     expect(deltaOf(t('web.dashboard_new_customers'))?.className).toContain('bad');
-    expect(deltaOf(t('web.dashboard_new_customers'))?.textContent).toContain('−25%');
+    expect(deltaOf(t('web.dashboard_new_customers'))?.textContent).toContain('−۲۵٪');
     expect(deltaOf(t('web.dashboard_failed_payments'))?.className).toContain('bad');
-    expect(deltaOf(t('web.dashboard_failed_payments'))?.textContent).toContain('+50%');
+    expect(deltaOf(t('web.dashboard_failed_payments'))?.textContent).toContain('+۵۰٪');
     expect(deltaOf(t('web.dashboard_period_sales'))?.textContent).toContain(
       t('web.report_change_new'),
     );
@@ -394,16 +394,16 @@ describe('the owner dashboard', () => {
     ownerPage();
     await screen.findByText(t('web.dashboard_period_sales'));
     for (const [label, value] of [
-      ['web.db_30', '865,812,500'],
-      ['web.dashboard_period_sales', '20,995'],
-      ['web.dashboard_new_customers', '2,334'],
-      ['web.dashboard_renewals', '5,799'],
-      ['web.dashboard_failed_payments', '3,877'],
+      ['web.db_30', '۸۶۵٬۸۱۲٬۵۰۰'],
+      ['web.dashboard_period_sales', '۲۰٬۹۹۵'],
+      ['web.dashboard_new_customers', '۲٬۳۳۴'],
+      ['web.dashboard_renewals', '۵٬۷۹۹'],
+      ['web.dashboard_failed_payments', '۳٬۸۷۷'],
     ] as const) {
       const area = card(t(label));
       expect(area.textContent).toContain(value);
       expect(area.textContent).toContain(t('web.report_comparison_legacy_history'));
-      expect(area.textContent).not.toContain('%');
+      expect(area.textContent).not.toMatch(/[%٪]/u);
     }
     expect(screen.queryByText(t('web.dashboard_today_sales'))).toBeNull();
   });
@@ -451,16 +451,16 @@ describe('the owner dashboard', () => {
       'aria-pressed',
       'true',
     );
-    expect(card(t('web.dashboard_today_sales'))).toHaveTextContent('13,125,012');
-    expect(deltaOf(t('web.dashboard_today_sales'))).toHaveTextContent('+9.3%');
-    expect(card(t('web.dashboard_period_sales'))).toHaveTextContent('12');
+    expect(card(t('web.dashboard_today_sales'))).toHaveTextContent('۱۳٬۱۲۵٬۰۱۲');
+    expect(deltaOf(t('web.dashboard_today_sales'))).toHaveTextContent('+۹٫۳٪');
+    expect(card(t('web.dashboard_period_sales'))).toHaveTextContent('۱۲');
     fireEvent.click(screen.getByRole('button', { name: t('web.period_yesterday') }));
     await screen.findByText(t('web.db_yesterday'));
     expect(screen.queryByText(t('web.dashboard_today_sales'))).toBeNull();
-    expect(card(t('web.db_yesterday'))).toHaveTextContent('12,000,000');
-    expect(deltaOf(t('web.db_yesterday'))).toHaveTextContent('0%');
-    expect(card(t('web.dashboard_period_sales'))).toHaveTextContent('10');
-    expect(card(t('web.dashboard_active_services'))).toHaveTextContent('412');
+    expect(card(t('web.db_yesterday'))).toHaveTextContent('۱۲٬۰۰۰٬۰۰۰');
+    expect(deltaOf(t('web.db_yesterday'))).toHaveTextContent('۰٪');
+    expect(card(t('web.dashboard_period_sales'))).toHaveTextContent('۱۰');
+    expect(card(t('web.dashboard_active_services'))).toHaveTextContent('۴۱۲');
   });
 
   it.each([
@@ -493,13 +493,30 @@ describe('the owner dashboard', () => {
     navigate('/?range=CUSTOM', { replace: true, force: true });
     renderPage(<Routed permissions={OWNER} superAdmin />);
     const dialog = within(await screen.findByRole('dialog', { name: t('web.db_pick') }));
-    expect(dialog.getByRole('button', { name: '2026-09-06' })).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: '۲۰۲۶-۰۹-۰۶' })).toBeInTheDocument();
     expect(summaryCalls(api.calls).map((call) => rangeOf(call.url))).toEqual(['TODAY']);
     expect(screen.queryByText(t('web.db_30'))).toBeNull();
-    fireEvent.click(dialog.getByRole('button', { name: '2026-09-02' }));
-    fireEvent.click(dialog.getByRole('button', { name: '2026-09-06' }));
+    fireEvent.click(dialog.getByRole('button', { name: '۲۰۲۶-۰۹-۰۲' }));
+    fireEvent.click(dialog.getByRole('button', { name: '۲۰۲۶-۰۹-۰۶' }));
     fireEvent.click(dialog.getByRole('button', { name: t('web.db_custom_apply') }));
     await waitFor(() => expect(summaryCalls(api.calls).at(-1)?.url).toContain('from=2026-09-02'));
+  });
+
+  it('reads a typed date with its own marks, and leaves the text alone while it is typed', async () => {
+    const api = stubApi(OWNER_ROUTES);
+    ownerPage();
+    await screen.findByText(t('web.db_30'));
+    fireEvent.click(screen.getByRole('button', { name: t('web.period_custom') }));
+    const dialog = within(await screen.findByRole('dialog', { name: t('web.db_pick') }));
+    const start = dialog.getByLabelText(t('web.db_start'));
+    fireEvent.change(start, { target: { value: '1405.06.03' } });
+    expect(start).toHaveValue('1405.06.03');
+    fireEvent.blur(start);
+    expect(start).toHaveValue('۱۴۰۵.۰۶.۰۳');
+    fireEvent.change(dialog.getByLabelText(t('web.db_end')), { target: { value: '۱۴۰۵/۰۶/۱۱' } });
+    fireEvent.click(dialog.getByRole('button', { name: t('web.db_custom_apply') }));
+    await waitFor(() => expect(summaryCalls(api.calls).at(-1)?.url).toContain('from=1405-06-03'));
+    expect(summaryCalls(api.calls).at(-1)?.url).toContain('to=1405-06-11');
   });
 
   it('keeps the previous period after cancelling a draft calendar selection', async () => {
@@ -508,10 +525,10 @@ describe('the owner dashboard', () => {
     await screen.findByText(t('web.db_30'));
     fireEvent.click(screen.getByRole('button', { name: t('web.period_custom') }));
     const dialog = within(await screen.findByRole('dialog', { name: t('web.db_pick') }));
-    fireEvent.click(dialog.getByRole('button', { name: '1405-06-11' }));
-    fireEvent.click(dialog.getByRole('button', { name: '1405-06-03' }));
-    expect(dialog.getByLabelText(t('web.db_start'))).toHaveValue('1405-06-03');
-    expect(dialog.getByLabelText(t('web.db_end'))).toHaveValue('1405-06-11');
+    fireEvent.click(dialog.getByRole('button', { name: '۱۴۰۵-۰۶-۱۱' }));
+    fireEvent.click(dialog.getByRole('button', { name: '۱۴۰۵-۰۶-۰۳' }));
+    expect(dialog.getByLabelText(t('web.db_start'))).toHaveValue('۱۴۰۵-۰۶-۰۳');
+    expect(dialog.getByLabelText(t('web.db_end'))).toHaveValue('۱۴۰۵-۰۶-۱۱');
     fireEvent.click(dialog.getByRole('button', { name: t('web.db_custom_cancel') }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('button', { name: t('web.period_30d') })).toHaveAttribute(
@@ -531,7 +548,7 @@ describe('the owner dashboard', () => {
     const dialog = within(await screen.findByRole('dialog', { name: t('web.db_pick') }));
     expect(dialog.getByText(t('web.db_pick_start'))).toBeInTheDocument();
     expect(window.location.search).toBe('?range=LAST_30_DAYS');
-    expect(card(t('web.db_30')).textContent).toContain('20,000,000');
+    expect(card(t('web.db_30')).textContent).toContain('۲۰٬۰۰۰٬۰۰۰');
     expect(summaryCalls(api.calls)).toHaveLength(before);
 
     fireEvent.change(dialog.getByLabelText(t('web.db_start')), {
@@ -608,8 +625,8 @@ describe('the owner dashboard', () => {
     const other = (await screen.findByText(t('web.dashboard_active_customers'))).closest(
       'section',
     ) as HTMLElement;
-    expect(other.textContent).toContain('318');
-    expect(other.textContent).toContain('600,000');
+    expect(other.textContent).toContain('۳۱۸');
+    expect(other.textContent).toContain('۶۰۰٬۰۰۰');
   });
 
   /**
@@ -729,7 +746,7 @@ describe('the dashboard for an operator who is not the owner', () => {
     const api = stubApi(OWNER_ROUTES);
     renderPage(<DashboardPage permissions={OPERATOR} />);
     expect(await screen.findByText(t('web.dashboard_active_panels'))).toBeInTheDocument();
-    expect(card(t('web.dashboard_queue')).textContent).toContain('4');
+    expect(card(t('web.dashboard_queue')).textContent).toContain('۴');
     expect(screen.getByText(new RegExp(t('web.dashboard_expiring'), 'u'))).toBeInTheDocument();
     expect(screen.queryByText(t('web.db_30'))).toBeNull();
     expect(screen.queryByRole('button', { name: t('web.period_7d') })).toBeNull();
@@ -796,7 +813,7 @@ describe('the dashboard for an operator who is not the owner', () => {
     const text = container.textContent ?? '';
     expect(text.match(/ ms/g) ?? []).toHaveLength(1);
     expect(text).not.toMatch(/(undefined|NaN|null)/);
-    expect(screen.getByText('postgres · 3 ms')).toBeInTheDocument();
+    expect(screen.getByText('postgres · ۳ ms')).toBeInTheDocument();
     expect(screen.getByText('migrations')).toHaveClass('foot');
   });
 });
@@ -828,7 +845,7 @@ describe('the dashboard fleet', () => {
     );
     const { container } = renderPage(<DashboardPage permissions={OPERATOR} />);
     await screen.findByText(t('web.dashboard_active_panels'));
-    expect(card(t('web.dashboard_active_panels')).textContent).toContain('260');
+    expect(card(t('web.dashboard_active_panels')).textContent).toContain('۲۶۰');
     expect(container.textContent ?? '').not.toMatch(/۲۰۰|200/u);
   });
 
@@ -961,12 +978,12 @@ describe('dashboard presentation rules', () => {
 
   it('words and colours a delta by the reports rule and the figure sense', () => {
     expect(kpiDelta(12n, 10n, 'up-good')).toMatchObject({
-      text: '+20%',
+      text: '+۲۰٪',
       direction: 'good',
       trend: 'up',
     });
     expect(kpiDelta(8n, 10n, 'up-good')).toMatchObject({
-      text: '−20%',
+      text: '−۲۰٪',
       direction: 'bad',
       trend: 'down',
     });
@@ -978,23 +995,23 @@ describe('dashboard presentation rules', () => {
       text: t('web.report_change_new'),
       direction: 'good',
     });
-    expect(kpiDelta(10n, 10n, 'up-good')).toEqual({ text: '0%', direction: 'neutral' });
+    expect(kpiDelta(10n, 10n, 'up-good')).toEqual({ text: '۰٪', direction: 'neutral' });
   });
 
   it('writes an axis tick as a grouped amount, never in exponent notation', () => {
     // String(1e21) is "1e+21"; an amount is digits.
-    expect(chartMoneyText(1e21, 'IRT')).toBe('1,000,000,000,000,000,000,000');
-    expect(chartMoneyText(2500, 'USD')).toBe('2,500.00');
+    expect(chartMoneyText(1e21, 'IRT')).toBe('۱٬۰۰۰٬۰۰۰٬۰۰۰٬۰۰۰٬۰۰۰٬۰۰۰٬۰۰۰');
+    expect(chartMoneyText(2500, 'USD')).toBe('۲٬۵۰۰٫۰۰');
     expect(chartMoneyTexts(['9007199254740993', null], 'IRT')).toEqual([
-      '9,007,199,254,740,993',
+      '۹٬۰۰۷٬۱۹۹٬۲۵۴٬۷۴۰٬۹۹۳',
       null,
     ]);
   });
 
   it('drops only the year from a date on a chart axis', () => {
-    expect(axisLabel('1405/06/15')).toBe('06/15');
-    expect(axisLabel('1405/06/01–1405/06/07')).toBe('06/01–06/07');
-    expect(axisLabel('08:00')).toBe('08:00');
+    expect(axisLabel('1405/06/15')).toBe('۰۶/۱۵');
+    expect(axisLabel('1405/06/01–1405/06/07')).toBe('۰۶/۰۱–۰۶/۰۷');
+    expect(axisLabel('08:00')).toBe('۰۸:۰۰');
   });
 
   it('aggregates the fleet by panel, as the server counted it', () => {
@@ -1039,7 +1056,8 @@ describe('the sidebar counters', () => {
       inbox: { count: 3, tone: 'warn' },
       tickets: { count: 5, tone: 'warn' },
       panels: { count: 2, tone: 'danger' },
-      payments: { count: 1, tone: 'warn' },
+      // R11: and what the figure is made of.
+      payments: { count: 1, tone: 'warn', detail: '۱ پرداخت با نتیجهٔ نامعلوم' },
       services: { count: 3, tone: 'danger' },
       // Roadmap B6: support handoffs beside the inbox that answers them.
       'business-chats': { count: 4, tone: 'warn' },

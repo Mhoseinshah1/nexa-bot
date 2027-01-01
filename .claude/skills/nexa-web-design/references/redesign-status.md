@@ -77,10 +77,8 @@ Do not add unapproved design files here.
   badge, the incident banner's sample content, and any figure the API has no field for.
 - Every item's outcome is in `docs/web-redesign/demo-parity/AUDIT.md`. Do not merge without the owner's
   visual review.
-- **Latin digits (owner decision, R11 — reverses the earlier "Persian digits" choice):** every number
-  and date the admin draws uses Latin digits (`1,250,000`, `1405/07/14 19:30`); `font-feature-settings:
-'ss01'` is gone and every formatter is `fa-IR-u-nu-latn`. The Jalali CALENDAR stays. A web test
-  (`tests/web/latin-digits.test.tsx`) fails if U+06F0-U+06F9 appear in rendered DOM.
+- **Digits:** the "Latin digits everywhere" choice recorded here was reversed by the owner on
+  2026-12-31. See "Web Admin R11" below.
 
 ## v0.9.5 approved demo: four screens, layout and behaviour only — APPROVED (2026-11-02)
 
@@ -121,3 +119,29 @@ presentation and interaction. The running application supplies data, capability
 checks, permissions and financial controls, including the newer payment workflows
 in `v1.16.1`. The demo adapter, sample values, fixed dates and simulated access
 stay outside the application. Lucky Wheel keeps its existing implementation.
+
+## Web Admin R11 — APPROVED (2026-12-31)
+
+| Field              | Value                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------- |
+| State              | **APPROVED** — the owner's R11 implementation brief and go-ahead (2026-12-31)                     |
+| Approved reference | `NEXA_Admin_R11.html`, SHA-256 `6ac015f415723066b8795e62ef2fcb7c675e1f0bb2b07d5c913ab929b7f322cd` |
+| Decides            | look and interaction; `main` keeps deciding data, permissions, security and business rules        |
+
+- **Digits.** Counts, amounts, dates, times and percentages are DRAWN with Persian digits, by the
+  formatters in `format.ts` and `digits.ts` and never by rewriting a rendered page. Ids, codes,
+  technical names, URLs, versions, revision numbers, raw values, exports and payloads stay Latin.
+  Figures keep their natural width on cards and equal widths in tables (`styles/numerals.css`).
+  `tests/web/persian-digits.test.tsx` pins the sources; `tests/web/setup.ts` fails any web test
+  that draws a grouped figure or a Jalali date in Latin digits.
+- **Palettes.** `styles/palettes.css` is the only place an accent is defined. Status colours,
+  words and marks are the same in every palette. A continuous value (a custom colour, an
+  intensity, the flyout's place) goes through `appearance/runtime-vars.ts`, a constructed
+  stylesheet: never a `style` attribute, which the document policy refuses.
+- **Preferences** are per administrator and per host, on the device only
+  (`nexa.appearance.v1:<host>:<admin id>`). Nothing is sent to the server.
+- **Two menus, one navigation.** `nav.ts` is the only list of pages. `task-nav-map.ts` says where
+  each entry sits in the task-based menu (the default); a new entry must be placed there too
+  (`tests/web/task-nav.test.tsx`). Both menus and the command search share one matcher.
+- **Not carried over:** the demo's sample sales figures in the preview, its sample accounts, and
+  «مرا به خاطر بسپار» (the server has one session policy and no such choice).

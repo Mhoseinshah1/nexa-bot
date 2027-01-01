@@ -39,7 +39,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-ctl);
   background: var(--panel-row);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   letter-spacing: 0.04em;
   overflow-wrap: anywhere;
 }

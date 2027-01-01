@@ -45,11 +45,11 @@ describe('the bell', () => {
     renderPage(<NotificationBell />);
     const bell = await screen.findByRole(
       'button',
-      { name: /اعلان‌ها: 3/u },
+      { name: /اعلان‌ها: ۳/u },
       // The summary is a request; under a loaded runner it can take longer than the default.
       { timeout: 5000 },
     );
-    expect(bell.querySelector('.nc-bell-count.danger')?.textContent).toBe('3');
+    expect(bell.querySelector('.nc-bell-count.danger')?.textContent).toBe('۳');
   });
 
   it('draws no count when nothing is unread', async () => {
@@ -73,7 +73,7 @@ describe('the bell', () => {
       { url: '/notification-center', body: { notifications: [item()], nextCursor: null } },
     ]);
     renderPage(<NotificationBell />);
-    const bell = await screen.findByRole('button', { name: /اعلان‌ها: 1/u });
+    const bell = await screen.findByRole('button', { name: /اعلان‌ها: ۱/u });
     const listed = () =>
       api.calls.filter(
         (call) => new URL(call.url, 'http://x').searchParams.get('unread') === 'true',

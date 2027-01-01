@@ -246,8 +246,8 @@ describe('the trend chart', () => {
     }
     expect(document.querySelectorAll('svg line.grid-line')).toHaveLength(4);
     // The current period's own labels under the plot.
-    expect(texts).toContain('00:00');
-    expect(texts).toContain('02:00');
+    expect(texts).toContain('۰۰:۰۰');
+    expect(texts).toContain('۰۲:۰۰');
     // The current period's area, filled; never the previous period's.
     expect(document.querySelectorAll('path.trend-area')).toHaveLength(1);
     // The card's legend names the periods; the chart draws no second legend under itself.
@@ -260,31 +260,31 @@ describe('report formatting', () => {
     expect(describeChange(0n, 0n)).toEqual({ kind: 'none' });
     expect(describeChange(5n, 0n)).toEqual({ kind: 'new' });
     expect(describeChange(0n, 5n)).toEqual({ kind: 'change', basisPoints: -10_000n });
-    expect(formatBasisPoints(1_250n)).toBe('+12.5%');
-    expect(formatBasisPoints(-4_000n)).toBe('−40%');
+    expect(formatBasisPoints(1_250n)).toBe('+۱۲٫۵٪');
+    expect(formatBasisPoints(-4_000n)).toBe('−۴۰٪');
     expect(formatRate(null)).toBe('—');
-    expect(formatRate(5_000)).toBe('50%');
+    expect(formatRate(5_000)).toBe('۵۰٪');
   });
 
   it('renders instants in the tenant zone and the Jalali calendar', () => {
     expect(formatInstantIn('2026-09-25T08:30:00Z', 'Asia/Tehran', 'jalali')).toBe(
-      '1405/07/03 12:00',
+      '۱۴۰۵/۰۷/۰۳ ۱۲:۰۰',
     );
     // One minute before Tehran midnight, and one after: the date moves in Tehran's terms.
     expect(formatInstantIn('2026-09-25T20:29:00Z', 'Asia/Tehran', 'jalali')).toBe(
-      '1405/07/03 23:59',
+      '۱۴۰۵/۰۷/۰۳ ۲۳:۵۹',
     );
     expect(formatInstantIn('2026-09-25T20:31:00Z', 'Asia/Tehran', 'jalali')).toBe(
-      '1405/07/04 00:01',
+      '۱۴۰۵/۰۷/۰۴ ۰۰:۰۱',
     );
   });
 
   it('renders instants in the tenant calendar, Gregorian for a Gregorian tenant', () => {
     expect(formatInstantIn('2026-09-25T08:30:00Z', 'Asia/Tehran', 'gregorian')).toBe(
-      '2026/09/25 12:00',
+      '۲۰۲۶/۰۹/۲۵ ۱۲:۰۰',
     );
     expect(formatInstantIn('2026-09-25T20:31:00Z', 'Asia/Tehran', 'gregorian')).toBe(
-      '2026/09/26 00:01',
+      '۲۰۲۶/۰۹/۲۶ ۰۰:۰۱',
     );
   });
 
@@ -338,7 +338,7 @@ describe('the Reports page', () => {
       />,
     );
     expect(await screen.findByText(t('web.digital_sales_metrics'))).toBeInTheDocument();
-    await waitFor(() => expect(document.body.textContent).toContain('250,000'));
+    await waitFor(() => expect(document.body.textContent).toContain('۲۵۰٬۰۰۰'));
   });
 
   it('offers CSV and XLSX exports on the sales tab', async () => {
@@ -536,8 +536,8 @@ describe('referral analytics', () => {
     );
     const title = await screen.findByText('تحلیل معرفی');
     const card = title.closest('section') as HTMLElement;
-    await waitFor(() => expect(card.textContent).toContain('25%'));
-    expect(card.textContent).toContain('145,000');
+    await waitFor(() => expect(card.textContent).toContain('۲۵٪'));
+    expect(card.textContent).toContain('۱۴۵٬۰۰۰');
     const link = within(card).getByRole('link', { name: 'abcdef99' });
     expect(link.getAttribute('href')).toBe('/users/019210ab-cdef-7012-8345-6789abcdef99');
   });
@@ -569,7 +569,7 @@ describe('referral analytics', () => {
       );
       const card = (await screen.findByText('تحلیل معرفی')).closest('section') as HTMLElement;
       const next = await within(card).findByRole('button', { name: t('web.page_next_aria') });
-      await waitFor(() => expect(card.textContent).toContain('145,000'));
+      await waitFor(() => expect(card.textContent).toContain('۱۴۵٬۰۰۰'));
       expect((next as HTMLButtonElement).disabled, `${totalRows} rows`).toBe(!nextOffered);
       const previous = within(card).getByRole('button', { name: t('web.page_previous_aria') });
       expect((previous as HTMLButtonElement).disabled, 'page 1 has no previous').toBe(true);

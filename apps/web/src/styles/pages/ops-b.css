@@ -448,7 +448,7 @@ form.set-row > * + * {
 }
 /* TB10: the customer's wait — a figure and its unit, never split across lines. */
 .bchat-wait {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 
 /*
@@ -1410,7 +1410,7 @@ form.set-row > * + * {
   border: 1px solid var(--line);
   border-radius: var(--radius-ctl);
   background: var(--panel-row);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   letter-spacing: 0.04em;
 }
 .account-page .session-list,

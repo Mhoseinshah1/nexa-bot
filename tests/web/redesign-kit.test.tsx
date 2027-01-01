@@ -1,3 +1,4 @@
+import { persianDigits } from '../../apps/web/src/digits';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
@@ -14,12 +15,7 @@ import {
   SettingsSection,
   StickySaveBar,
 } from '../../apps/web/src/ui/redesign';
-import {
-  TimeField24,
-  dayPartKey,
-  parseTime24,
-  persianDigits,
-} from '../../apps/web/src/ui/time-field24';
+import { TimeField24, dayPartKey, parseTime24 } from '../../apps/web/src/ui/time-field24';
 import {
   LayoutDnd,
   keyboardMove,
@@ -39,7 +35,7 @@ describe('PageHead extras', () => {
         actions={<button>جدید</button>}
       />,
     );
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('1,234');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('۱٬۲۳۴');
     const row = document.querySelector('.page-head .actions') as HTMLElement;
     expect(within(row).getByText('۱۰ ثانیه پیش')).toBeTruthy();
     fireEvent.click(within(row).getByRole('button', { name: 'به‌روزرسانی' }));
@@ -51,7 +47,7 @@ describe('PageHead extras', () => {
     const { rerender } = render(<PageHead title="سرویس‌ها" count={200_000} countEstimated />);
     const chip = () => document.querySelector('.count-chip') as HTMLElement;
     expect(chip().textContent).toMatch(/^حدود /);
-    expect(chip().textContent).toContain('200,000');
+    expect(chip().textContent).toContain('۲۰۰٬۰۰۰');
     expect(chip().dataset.estimated).toBe('true');
     rerender(<PageHead title="سرویس‌ها" count={200_000} />);
     expect(chip().textContent).not.toContain('حدود');
@@ -80,7 +76,7 @@ describe('QuickFilters', () => {
       />,
     );
     expect(screen.getByRole('button', { name: /همه/ }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('button', { name: /همه/ }).textContent).toContain('12');
+    expect(screen.getByRole('button', { name: /همه/ }).textContent).toContain('۱۲');
     fireEvent.click(screen.getByRole('button', { name: 'باز' }));
     expect(onChange).toHaveBeenCalledWith('open');
   });
@@ -96,7 +92,7 @@ describe('SelectionBar', () => {
         <button>حذف</button>
       </SelectionBar>,
     );
-    expect(screen.getByRole('region').textContent).toContain('3 مورد انتخاب شده');
+    expect(screen.getByRole('region').textContent).toContain('۳ مورد انتخاب شده');
     fireEvent.click(screen.getByRole('button', { name: 'لغو انتخاب' }));
     expect(clear).toHaveBeenCalled();
   });
@@ -210,7 +206,7 @@ describe('AttentionStrip', () => {
     );
     const link = screen.getByRole('link', { name: /پرداخت نامعلوم/ });
     expect(link.getAttribute('href')).toBe('/payments');
-    expect(link.textContent).toContain('2');
+    expect(link.textContent).toContain('۲');
   });
 });
 
@@ -277,7 +273,7 @@ describe('Settings', () => {
     const { rerender } = render(<StickySaveBar changes={0} onSave={save} onCancel={cancel} />);
     expect(screen.queryByRole('region')).toBeNull();
     rerender(<StickySaveBar changes={3} onSave={save} onCancel={cancel} />);
-    expect(screen.getByRole('region').textContent).toContain('3 تغییر ذخیره‌نشده');
+    expect(screen.getByRole('region').textContent).toContain('۳ تغییر ذخیره‌نشده');
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
     fireEvent.click(screen.getByRole('button', { name: 'لغو' }));
     expect(save).toHaveBeenCalledTimes(1);

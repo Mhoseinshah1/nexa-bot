@@ -8,7 +8,7 @@ import {
 } from '@nexa/contracts';
 import { clearTenantMedia, fetchTenantMedia, uploadTenantMedia } from '../api/client';
 import { errorText } from '../error-text';
-import { formatTimestamp, splitBytes } from '../format';
+import { formatTimestamp, splitBytes, formatNumber } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
 import { useTenantMediaPicker, type PickedFile, type ReadyFile } from '../tenant-media-file';
@@ -92,7 +92,7 @@ export function LuckyWheelMedia({
           <option value="0">{t('web.lucky_wheel_animation_off')}</option>
           {durations.map((ms) => (
             <option key={ms} value={String(ms)}>
-              {t('web.lucky_wheel_animation_seconds').replace('{seconds}', String(ms / 1000))}
+              {t('web.lucky_wheel_animation_seconds').replace('{seconds}', formatNumber(ms / 1000))}
             </option>
           ))}
         </Select>

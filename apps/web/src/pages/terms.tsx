@@ -1,3 +1,4 @@
+import { persianDigits } from '../digits';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -17,7 +18,7 @@ import {
   saveFeatureFlag,
   updateTermsDraft,
 } from '../api/client';
-import { formatRelative, formatTimestamp } from '../format';
+import { formatRelative, formatTimestamp, formatNumber } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { queryState } from '../view-state';
 import { t, type WebKey } from '../i18n/web.fa';
@@ -32,6 +33,7 @@ import {
   DataTable,
   Empty,
   Field,
+  Ltr,
   Num,
   PageHead,
   Stat,
@@ -270,7 +272,7 @@ export function TermsPage({
       key: 'number',
       header: t('web.terms_version'),
       align: 'end',
-      render: (row) => <Num value={row.versionNumber ?? 0} />,
+      render: (row) => <Ltr mono={false}>{row.versionNumber ?? 0}</Ltr>,
     },
     {
       key: 'title',
@@ -372,7 +374,9 @@ export function TermsPage({
             <div className="stat-grid">
               <Stat
                 label={t('web.terms_stat_current')}
-                value={current === null ? '—' : <Num value={current.versionNumber ?? 0} />}
+                value={
+                  current === null ? '—' : <Ltr mono={false}>{current.versionNumber ?? 0}</Ltr>
+                }
               />
               <Stat
                 label={t('web.terms_stat_customers')}
@@ -401,10 +405,13 @@ export function TermsPage({
                   max={data.statistics.customers}
                 />
                 <bdi dir="ltr">
-                  {Math.round(
-                    (data.statistics.acceptedCurrent * 1000) / data.statistics.customers,
-                  ) / 10}
-                  %
+                  {persianDigits(
+                    `${
+                      Math.round(
+                        (data.statistics.acceptedCurrent * 1000) / data.statistics.customers,
+                      ) / 10
+                    }%`,
+                  )}
                 </bdi>
               </div>
             )}
@@ -421,8 +428,8 @@ export function TermsPage({
                 ) : (
                   <article className="terms-version stack-sm">
                     <p className="muted small">
-                      {t('web.terms_version')} <Num value={current.versionNumber ?? 0} /> ·{' '}
-                      {current.publishedAt === null ? '' : formatTimestamp(current.publishedAt)} ·{' '}
+                      {t('web.terms_version')} <Ltr mono={false}>{current.versionNumber ?? 0}</Ltr>{' '}
+                      · {current.publishedAt === null ? '' : formatTimestamp(current.publishedAt)} ·{' '}
                       {current.publishedBy ?? '—'}
                     </p>
                     <h3>{current.title}</h3>
@@ -459,7 +466,7 @@ export function TermsPage({
                 ) : (
                   <div className="stack-sm">
                     <p className="muted small">
-                      {t('web.terms_revision')} <Num value={draft.revision} /> ·{' '}
+                      {t('web.terms_revision')} <Ltr mono={false}>{draft.revision}</Ltr> ·{' '}
                       {formatTimestamp(draft.updatedAt)} · {draft.createdBy ?? '—'}
                     </p>
                     <h3>{draft.title}</h3>
@@ -534,7 +541,7 @@ export function TermsPage({
           <Field
             label={t('web.terms_body_field')}
             htmlFor="terms-body"
-            hint={`${String(form.body.length)} / ${String(TERMS_BODY_MAX_LENGTH)}`}
+            hint={`${formatNumber(form.body.length)} / ${formatNumber(TERMS_BODY_MAX_LENGTH)}`}
           >
             <textarea
               id="terms-body"
@@ -624,7 +631,7 @@ export function TermsPage({
         {viewing !== null && (
           <article className="terms-version">
             <p className="muted small">
-              {t('web.terms_version')} <Num value={viewing.versionNumber ?? 0} /> ·{' '}
+              {t('web.terms_version')} <Ltr mono={false}>{viewing.versionNumber ?? 0}</Ltr> ·{' '}
               {viewing.publishedAt === null ? '' : formatTimestamp(viewing.publishedAt)} ·{' '}
               {viewing.publishedBy ?? '—'} · {t('web.terms_acceptances')}{' '}
               <Num value={viewing.acceptanceCount} />

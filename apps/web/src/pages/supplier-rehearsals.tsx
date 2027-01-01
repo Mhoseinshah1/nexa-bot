@@ -12,7 +12,7 @@ import {
   fetchSupplierRehearsals,
   saveSupplierRehearsal,
 } from '../api/client';
-import { currencyLabel, formatMoneyText, formatTimestamp } from '../format';
+import { currencyLabel, formatMoneyText, formatTimestamp, formatNumber } from '../format';
 import { t } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
 import { latinDigits } from '../ui/jalali';
@@ -171,7 +171,7 @@ export function SupplierRehearsals({ catalog }: { readonly catalog: Catalog }) {
                   <bdi>
                     {row.supplierName} · {row.sku}
                   </bdi>{' '}
-                  × {row.quantity} ·{' '}
+                  × {formatNumber(row.quantity)} ·{' '}
                   {formatMoneyText({ amountMinor: row.totalMinor, currency: row.currency })} ·{' '}
                   {t(states[row.state])}
                 </p>

@@ -13,6 +13,7 @@ import { ConfirmDialog } from '../ui/confirm-dialog';
 import { errorText } from '../error-text';
 import { ErrorRef } from '../ui/technical-details';
 import { useSubmissionKey } from '../submission-key';
+import { formatNumber } from '../format';
 
 /**
  * A backup run's Telegram delivery, part by part (NEXA-BACKUP-DELIVERY).
@@ -90,7 +91,7 @@ export function BackupPartList({ parts }: { parts: readonly PartView[] }) {
         return (
           <li key={part.partNumber} className="backup-part">
             <span className="nowrap">
-              {t('web.backup_part_label').replace('{n}', String(part.partNumber))}
+              {t('web.backup_part_label').replace('{n}', formatNumber(part.partNumber))}
             </span>{' '}
             <DeliveryBadge outcome={part.deliveryState} />
             {part.deliveryReason !== null && (
@@ -100,7 +101,7 @@ export function BackupPartList({ parts }: { parts: readonly PartView[] }) {
             {part.attempts > 1 && (
               <span className="muted small">
                 {' '}
-                ({t('web.backup_part_attempts').replace('{n}', String(part.attempts))})
+                ({t('web.backup_part_attempts').replace('{n}', formatNumber(part.attempts))})
               </span>
             )}
           </li>

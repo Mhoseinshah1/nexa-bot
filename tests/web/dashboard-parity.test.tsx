@@ -104,11 +104,11 @@ describe('the dashboard composition', () => {
     const grid = container.querySelector('.dash-kgrid') as HTMLElement;
     const hero = grid.querySelector(':scope > .kpi-hero') as HTMLElement;
     expect(hero.textContent).toContain(t('web.db_30'));
-    expect(hero.textContent).toContain('407,986,382');
+    expect(hero.textContent).toContain('۴۰۷٬۹۸۶٬۳۸۲');
     expect(hero.querySelector('svg.area-spark.as-hero')).not.toBeNull();
     const sales = grid.querySelector(':scope > .kpi-card') as HTMLElement;
     expect(sales.textContent).toContain(t('web.dashboard_period_sales'));
-    expect(sales.textContent).toContain('1,360');
+    expect(sales.textContent).toContain('۱٬۳۶۰');
     const tiles = [...grid.querySelectorAll('.dash-mini > .kpi-tile')].map(
       (tile) => tile.querySelector('.dash-kpi-lbl')?.textContent,
     );
@@ -224,8 +224,8 @@ describe('the attention queue’s layout', () => {
     const kinds = items.map((li) => (li.classList.contains('dash-attn-tile') ? 'tile' : 'row'));
     expect(kinds).toEqual(['tile', 'tile', 'tile', 'tile', ...Array(6).fill('row')]);
     expect(items[4]?.classList.contains('first-normal')).toBe(true);
-    expect(items[0]?.querySelector('.dash-attn-count')?.textContent).toBe('1');
-    expect(items[4]?.querySelector('.dash-chip')?.textContent).toBe('4');
+    expect(items[0]?.querySelector('.dash-attn-count')?.textContent).toBe('۱');
+    expect(items[4]?.querySelector('.dash-chip')?.textContent).toBe('۴');
   });
 
   it('keeps its side column when nothing waits, and says so in the item area', async () => {

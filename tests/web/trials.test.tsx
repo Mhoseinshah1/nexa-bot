@@ -69,7 +69,7 @@ describe("the customer's trial card", () => {
     // The override as stored, beside the default it replaces.
     expect(await screen.findByText('سقف اختصاصی')).toBeInTheDocument();
     // Twice: the stored override and the effective limit it produces.
-    expect(screen.getAllByText('3')).toHaveLength(2);
+    expect(screen.getAllByText('۳')).toHaveLength(2);
     expect(screen.queryByText('ندارد (از سقف پیش‌فرض پیروی می‌کند)')).toBeNull();
     expect(screen.getByRole('button', { name: 'حذف سقف اختصاصی' })).toBeInTheDocument();
 
@@ -140,7 +140,7 @@ describe('the global trial reset', () => {
     // W3: the head's danger button opens the reset drawer.
     fireEvent.click(await screen.findByRole('button', { name: t('web.trials_reset_title') }));
     fireEvent.click(await screen.findByRole('button', { name: 'پیش‌نمایش' }));
-    expect(await screen.findByText('7')).toBeInTheDocument();
+    expect(await screen.findByText('۷')).toBeInTheDocument();
     const execute = screen.getByRole('button', { name: 'بازنشانی' });
     expect(execute).toBeDisabled();
 
@@ -152,7 +152,7 @@ describe('the global trial reset', () => {
     expect(execute).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText('برای تأیید، همان عدد بالا را وارد کنید'), {
-      target: { value: '7' },
+      target: { value: '۷' },
     });
     expect(execute).toBeEnabled();
     fireEvent.click(execute);
@@ -219,11 +219,11 @@ describe('the Trials page’s per-panel overview (R1)', () => {
     ]);
     renderPage(<TrialsPage mayViewOverrides mayReset={false} mayViewHistory mayViewPanels />);
     const rick = (await screen.findByText('Rick')).closest('tr') as HTMLElement;
-    expect(within(rick).getByText('100 مگابایت')).toBeInTheDocument();
-    expect(within(rick).getByText('72')).toBeInTheDocument();
+    expect(within(rick).getByText('۱۰۰ مگابایت')).toBeInTheDocument();
+    expect(within(rick).getByText('۷۲')).toBeInTheDocument();
     expect(within(rick).getByText(t('web.trials_panel_offered'))).toBeInTheDocument();
     const full = screen.getByText('Full').closest('tr') as HTMLElement;
-    expect(within(full).getByText('1 گیگابایت')).toBeInTheDocument();
+    expect(within(full).getByText('۱ گیگابایت')).toBeInTheDocument();
     expect(within(full).getByText(t('web.trials_panel_not_offered'))).toBeInTheDocument();
     const off = screen.getByText('Off').closest('tr') as HTMLElement;
     expect(within(off).getByText(t('web.trials_panel_disabled'))).toBeInTheDocument();

@@ -70,7 +70,7 @@
   .action-panel
   :is(.ws-actions button, .action-group-buttons :is(.qa, .btn:not(.icon), button)) {
   border-radius: var(--radius-ctl);
-  min-height: 36px;
+  min-height: max(36px, var(--ctl-h));
 }
 .glass-ui #main .ws-actions button {
   flex-wrap: nowrap;
@@ -83,7 +83,7 @@
   height: 20px;
   border-radius: 6px;
   background: color-mix(in srgb, currentColor 7%, transparent);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .glass-ui #main .ws-actions button[aria-expanded='true'] {
   box-shadow: var(--shadow-sm);
@@ -102,7 +102,7 @@
     padding-inline-end: 20px;
   }
   .glass-ui main .pgw-comps .tbl td {
-    font-variant-numeric: tabular-nums;
+    font-variant-numeric: proportional-nums;
   }
 }
 

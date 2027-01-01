@@ -128,6 +128,12 @@ describe('the split stylesheet', () => {
       './styles/pages/r3-base.css',
       './styles/pages/r3-products.css',
       './styles/pages/r3-operations.css',
+      './styles/palettes.css',
+      './styles/numerals.css',
+      './styles/task-nav.css',
+      './styles/signin.css',
+      './styles/pages/admin-themes.css',
+      './styles/pages/payments-mobile.css',
       './styles/print.css',
     ]);
     expect(CSS).not.toMatch(/@import/);

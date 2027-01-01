@@ -101,7 +101,7 @@ export function HistoryDrawer({
           {all.map((revision) => (
             <li key={revision.id} className="bb-history-item" data-revision={revision.revision}>
               <div className="bb-history-head">
-                <strong>{fill(t('web.bb_revision_n'), { n: revision.revision })}</strong>
+                <strong>{fill(t('web.bb_revision_n'), { n: String(revision.revision) })}</strong>
                 {revision.revision === publishedRevision && (
                   <Badge tone="ok">{t('web.bb_revision_current')}</Badge>
                 )}
@@ -109,7 +109,9 @@ export function HistoryDrawer({
               </div>
               {revision.restoredFrom !== null && (
                 <p className="muted small">
-                  {fill(t('web.bb_revision_restored_from'), { n: revision.restoredFrom.revision })}
+                  {fill(t('web.bb_revision_restored_from'), {
+                    n: String(revision.restoredFrom.revision),
+                  })}
                 </p>
               )}
               {/* The publisher by name, as the audit log names people (round-T QA-4) — never
@@ -126,7 +128,7 @@ export function HistoryDrawer({
                 <>
                   <PreviewKeyboard
                     rows={arrangedRows(revision.layout, items, customs)}
-                    label={fill(t('web.bb_revision_n'), { n: revision.revision })}
+                    label={fill(t('web.bb_revision_n'), { n: String(revision.revision) })}
                   />
                   {mayEdit && (
                     <button
@@ -134,7 +136,7 @@ export function HistoryDrawer({
                       className="btn sm"
                       onClick={() => onRestore(revision)}
                       aria-label={`${t('web.bb_restore')}: ${fill(t('web.bb_revision_n'), {
-                        n: revision.revision,
+                        n: String(revision.revision),
                       })}`}
                     >
                       {t('web.bb_restore')}

@@ -205,7 +205,7 @@ describe('the product list', () => {
     expect(screen.getByText('نمایش داده می‌شود')).toBeInTheDocument();
     // The traffic allowance in binary units, from the decimal STRING on the wire.
     expect(screen.getByText('گیگابایت')).toBeInTheDocument();
-    expect(screen.getByText('50')).toBeInTheDocument();
+    expect(screen.getByText('۵۰')).toBeInTheDocument();
   });
 
   it('shows a 10.25 GB allowance as 10.25 and a 1 TiB one as 1,024 — GB, never a switched unit (Package C)', async () => {
@@ -221,8 +221,8 @@ describe('the product list', () => {
     );
     renderPage(<ProductsPage route={PRODUCTS_ROUTE} mayEdit denied={false} />);
 
-    expect(await screen.findByText('10.25')).toBeInTheDocument();
-    expect(screen.getByText('1,024')).toBeInTheDocument();
+    expect(await screen.findByText('۱۰٫۲۵')).toBeInTheDocument();
+    expect(screen.getByText('۱٬۰۲۴')).toBeInTheDocument();
     expect(screen.queryByText('ترابایت')).toBeNull();
     expect(screen.getAllByText('گیگابایت')).toHaveLength(2);
   });
@@ -339,7 +339,7 @@ describe('the product list', () => {
       <ProductsPage route={PRODUCTS_ROUTE} mayEdit denied={false} />,
     );
     await screen.findByText('پلن یک‌ماهه');
-    expect(container.textContent).toContain('9,007,199,254,740,993');
+    expect(container.textContent).toContain('۹٬۰۰۷٬۱۹۹٬۲۵۴٬۷۴۰٬۹۹۳');
   });
 
   it('clears the search box when navigation drops the query', async () => {
@@ -653,7 +653,7 @@ describe('the order list', () => {
     ]);
     const { container } = renderPage(<OrdersPage route={ORDERS_ROUTE} denied={false} />);
     await waitFor(() => {
-      expect(container.querySelector('.page-head .count-chip')?.textContent).toBe('42');
+      expect(container.querySelector('.page-head .count-chip')?.textContent).toBe('۴۲');
     });
   });
 
@@ -845,7 +845,7 @@ describe('the order detail', () => {
 
   it('shows the order line’s traffic in GB with its two decimals (Package C)', async () => {
     detail({ lineTrafficBytes: '11005853696' });
-    expect(await screen.findByText('10.25')).toBeInTheDocument();
+    expect(await screen.findByText('۱۰٫۲۵')).toBeInTheDocument();
   });
 
   /*
@@ -964,7 +964,7 @@ describe('the order detail', () => {
     // The attempt count on the SAME row as the failure, so the assertion cannot be
     // satisfied by a stray digit elsewhere on the page.
     const row = failure.closest('tr');
-    expect(row?.textContent ?? '').toContain('5');
+    expect(row?.textContent ?? '').toContain('۵');
 
     // It reached the service through the ORDER, not by guessing.
     const read = api.calls.find((call) => call.url.includes('/services?'));

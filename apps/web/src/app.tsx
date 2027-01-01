@@ -1,7 +1,7 @@
 import { OrdersLandingPage } from './pages/unified-orders';
 import { Workspace } from './workspace';
 import { SavedViewsScope, type SavedViewsScopeValue } from './ui/saved-views-menu';
-import { useEffect, useLayoutEffect, useMemo, useState, type FormEvent, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   isPermissionKey,
@@ -10,7 +10,7 @@ import {
   type SessionResponse,
 } from '@nexa/contracts';
 import { finalAnswer, pollSession } from './polling';
-import { ApiError, completeSecondFactor, fetchSession, signIn, signOut } from './api/client';
+import { fetchSession, signOut } from './api/client';
 import { t } from './i18n/web.fa';
 import {
   forgetRememberedQueries,
@@ -22,7 +22,17 @@ import {
   useRoute,
   type Route,
 } from './router';
-import { useTheme } from './theme';
+import type { ThemeChoice } from './theme';
+import { UndoNotice } from './appearance/controls';
+import { AppearanceQuick, THEMES_PATH } from './appearance/quick-panel';
+import {
+  changeAppearance,
+  openAppearance,
+  openDeviceAppearance,
+  useAppearance,
+  watchAppearance,
+} from './appearance/store';
+import { dismissUndo } from './appearance/undo';
 import { Icon } from './ui/icons';
 import { StepUpHost } from './ui/step-up-host';
 import { Banner, Empty, LeaveGuardHost, Ltr, PageTrailContext, ToastProvider } from './ui/kit';
@@ -50,6 +60,9 @@ import { AppearancePage } from './pages/appearance';
 import { MiniAppAppearancePage } from './pages/miniapp-appearance';
 import { SystemPage } from './pages/system';
 import { AccountPage } from './pages/account';
+import { AdminThemesPage } from './pages/admin-themes';
+import { announceSignOut, onSignOutElsewhere } from './session-end';
+import { SignIn, type SessionEnd } from './sign-in';
 import { BackupRoutePage } from './pages/hosted-own-backup';
 import { PlannedPage, PLANNED_SURFACES, type PlannedKey } from './pages/planned';
 import { PaymentsPage, PaymentDetailPage } from './pages/payments';
@@ -211,6 +224,8 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/',
   // Phase D2: the signed-in administrator's own account (security section).
   '/account',
+  // R11: the look of the console, kept on this device.
+  '/admin-themes',
   '/users',
   '/users/:id',
   '/trials',
@@ -1815,6 +1830,16 @@ export function resolve(
     };
   }
 
+  // R11: how this console is drawn for this administrator on this device. No permission: the
+  // page reads and writes nothing on the server.
+  if (route.path === '/admin-themes') {
+    return {
+      element: <AdminThemesPage />,
+      crumbs: [{ label: t('web.nav_admin_themes') }],
+      title: t('web.nav_admin_themes'),
+    };
+  }
+
   // Phase 6A (D1): the creator panel. `hosting.manage` decides what is drawn; the server
   // re-checks the owner and the second-factor section session on every call.
   if (route.path === '/hosting') {
@@ -1945,6 +1970,30 @@ export function App() {
   });
   const view = sessionView(session);
 
+  // R11: the console keeps up with the look chosen in another tab and with the system's theme.
+  useEffect(() => watchAppearance(), []);
+  /*
+   * R11: whether somebody was signed in on THIS page, and how that ended. An explicit sign-out
+   * here goes to the plain form; a session that ended by itself, or in another tab, says so.
+   */
+  const wasIn = useRef(false);
+  const endedBy = useRef<SessionEnd>(null);
+  if (view === 'signed-in') {
+    wasIn.current = true;
+    endedBy.current = 'expired';
+  }
+  const client = useQueryClient();
+  useEffect(
+    () =>
+      onSignOutElsewhere(() => {
+        if (!wasIn.current) return;
+        endedBy.current = 'elsewhere';
+        // Asked, not assumed: the server says whether this tab still has a session.
+        void client.invalidateQueries({ queryKey: ['session'] });
+      }),
+    [client],
+  );
+
   if (view === 'loading')
     return (
       <main className="shell screen" aria-busy="true">
@@ -2023,237 +2072,17 @@ export function App() {
             permissions={session.data.permissions}
             admin={session.data.admin}
             impersonation={session.data.impersonation ?? null}
+            onLeave={() => {
+              endedBy.current = null;
+              wasIn.current = false;
+            }}
           />
         </SavedViewsScope.Provider>
       ) : (
-        <SignIn />
+        <SignIn ended={endedBy.current} />
       )}
     </ToastProvider>
   );
-}
-
-function SignIn() {
-  const client = useQueryClient();
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  /*
-   * Phase D2: set when the password was right and the account owes a second factor.
-   * The challenge itself is an httpOnly cookie this page cannot read; all the page
-   * holds is that a code is owed.
-   */
-  const [challenged, setChallenged] = useState(false);
-  const [code, setCode] = useState('');
-  const [useBackup, setUseBackup] = useState(false);
-  const [expired, setExpired] = useState(false);
-
-  const enter = async () => {
-    /*
-     * Everything the PREVIOUS session cached is dropped before this one reads
-     * anything.
-     *
-     * The console is a single-page app and a session can end without anyone
-     * signing out: the cookie expires, the shell falls back to this screen, and
-     * someone else signs in — on the shared operations machine that the sign-out
-     * path below exists for. Every query key in this app is tenant-independent,
-     * so without this the first frame of `/users` renders the previous tenant's
-     * customer names, usernames and Telegram ids, and `staleTime` plus "keep the
-     * previous data through a failed refetch" can hold them there.
-     *
-     * Dropped HERE rather than by adding a tenant to ~40 query keys: the keys are
-     * correct as cache identities and the thing that changed is WHO is asking, so
-     * the boundary is the session change. `removeQueries` and not `clear`, so the
-     * session query this invalidate is about survives to be re-read.
-     */
-    client.removeQueries({ predicate: (query) => query.queryKey[0] !== 'session' });
-    // The breadcrumbs' remembered list filters belong to the session that typed them.
-    forgetRememberedQueries();
-    await client.invalidateQueries({ queryKey: ['session'] });
-  };
-
-  const attempt = useMutation({
-    // NEVER retried, whatever the global default is. Sign-in carries no
-    // idempotency key and creates a session on every success, so an automatic
-    // second attempt spends two of the throttle's allowance for one rejected
-    // password, and a success whose response was lost leaves a live session
-    // whose token the browser never received.
-    retry: false,
-    mutationFn: () => signIn(username, password),
-    onSuccess: async (outcome) => {
-      setPassword('');
-      setExpired(false);
-      if ('secondFactorRequired' in outcome) {
-        setChallenged(true);
-        return;
-      }
-      await enter();
-    },
-  });
-
-  const second = useMutation({
-    // Never retried either: every attempt is a counted guess.
-    retry: false,
-    mutationFn: () =>
-      completeSecondFactor(useBackup ? { backupCode: code.trim() } : { code: code.trim() }),
-    onSuccess: async () => {
-      setCode('');
-      await enter();
-    },
-    onError: (error: unknown) => {
-      setCode('');
-      // A spent or expired challenge cannot be retried: back to the password.
-      if (error instanceof ApiError && error.code === 'auth.challenge_invalid') {
-        setChallenged(false);
-        setExpired(true);
-      }
-    },
-  });
-
-  const onSubmit = (event: FormEvent) => {
-    event.preventDefault();
-    attempt.mutate();
-  };
-
-  const onSubmitCode = (event: FormEvent) => {
-    event.preventDefault();
-    second.mutate();
-  };
-
-  const startOver = () => {
-    setChallenged(false);
-    setCode('');
-    setUseBackup(false);
-    second.reset();
-    attempt.reset();
-  };
-
-  if (challenged) {
-    return (
-      <main className="shell signin screen">
-        <div className="screen-card">
-          <header>
-            <Brand />
-          </header>
-          <form onSubmit={onSubmitCode} autoComplete="off">
-            <h2 className="strong">{t('web.second_factor_title')}</h2>
-            <p className="muted small">
-              {useBackup ? t('web.second_factor_backup_hint') : t('web.second_factor_hint')}
-            </p>
-            <div className="field">
-              <label htmlFor="second-factor-code">
-                {useBackup
-                  ? t('web.second_factor_backup_label')
-                  : t('web.second_factor_code_label')}
-              </label>
-              <input
-                id="second-factor-code"
-                name="code"
-                className="input"
-                dir="ltr"
-                inputMode={useBackup ? 'text' : 'numeric'}
-                autoComplete="one-time-code"
-                maxLength={useBackup ? 64 : 8}
-                value={code}
-                onChange={(event) => setCode(event.target.value)}
-                required
-                autoFocus
-              />
-            </div>
-            <button type="submit" className="btn primary" disabled={second.isPending}>
-              {second.isPending ? t('web.signing_in') : t('web.second_factor_submit')}
-            </button>
-            <div className="btn-group">
-              <button
-                type="button"
-                className="btn ghost sm"
-                onClick={() => {
-                  setUseBackup(!useBackup);
-                  setCode('');
-                }}
-              >
-                {useBackup ? t('web.second_factor_use_app') : t('web.second_factor_use_backup')}
-              </button>
-              <button type="button" className="btn ghost sm" onClick={startOver}>
-                {t('web.second_factor_start_over')}
-              </button>
-            </div>
-            {second.isError && (
-              <p className="error" role="alert">
-                {secondFactorMessage(second.error)}
-              </p>
-            )}
-          </form>
-        </div>
-      </main>
-    );
-  }
-
-  return (
-    <main className="shell signin screen">
-      <div className="screen-card">
-        <header>
-          <Brand />
-        </header>
-
-        <form onSubmit={onSubmit}>
-          <div className="field">
-            <label htmlFor="username">{t('web.username')}</label>
-            <input
-              id="username"
-              name="username"
-              className="input"
-              dir="ltr"
-              autoComplete="username"
-              value={username}
-              onChange={(event) => setUsername(event.target.value)}
-              required
-            />
-          </div>
-
-          <div className="field">
-            <label htmlFor="password">{t('web.password')}</label>
-            <input
-              id="password"
-              name="password"
-              type="password"
-              className="input"
-              dir="ltr"
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              required
-            />
-          </div>
-
-          <button type="submit" className="btn primary" disabled={attempt.isPending}>
-            {attempt.isPending ? t('web.signing_in') : t('web.sign_in')}
-          </button>
-
-          {expired && !attempt.isError && (
-            <p className="error" role="alert">
-              {t('web.second_factor_expired')}
-            </p>
-          )}
-          {attempt.isError && (
-            <p className="error" role="alert">
-              {messageFor(attempt.error)}
-            </p>
-          )}
-        </form>
-      </div>
-    </main>
-  );
-}
-
-/**
- * One message for every wrong code: wrong, replayed and already-used read the same,
- * because the server refuses to tell them apart and this page must not undo that.
- */
-function secondFactorMessage(error: unknown): string {
-  if (error instanceof ApiError && error.code === 'auth.rate_limited') return t('web.rate_limited');
-  if (error instanceof ApiError && error.code === 'auth.challenge_invalid') {
-    return t('web.second_factor_expired');
-  }
-  return t('web.second_factor_invalid');
 }
 
 /** The product mark and name, as the sidebar draws them. */
@@ -2271,34 +2100,18 @@ function Brand() {
   );
 }
 
-/**
- * One message for every credential failure.
- *
- * The server already refuses to distinguish an unknown username from a wrong
- * password; rendering the server's own text per case would be a way to undo
- * that here. Only rate limiting reads differently, because telling somebody to
- * come back later is not information about an account.
- */
-function messageFor(error: unknown): string {
-  if (error instanceof ApiError && error.code === 'auth.rate_limited') return t('web.rate_limited');
-  // An internal failure (the database refused the write, a role is mid-restore) is NOT a
-  // wrong password: saying so sends the operator to retype credentials that were right
-  // while the real cause sits in the server's log.
-  if (error instanceof ApiError && (error.status >= 500 || error.kind === 'INTERNAL')) {
-    return t('web.sign_in_server_error');
-  }
-  return t('web.sign_in_failed');
-}
-
 function SignedIn({
   admin,
   permissions: sessionPermissions,
   impersonation = null,
+  onLeave,
 }: {
   admin: { id: string; username: string; displayName: string; roleKeys: string[] };
   permissions: string[];
   /** Phase 6B enter: the installation owner, entered into this hosted bot. */
   impersonation?: { ownerUsername: string } | null;
+  /** The operator signed out here, as opposed to the session ending by itself. */
+  onLeave: () => void;
 }) {
   /*
    * The session carries strings; everything below decides on `PermissionKey`, so a key a
@@ -2312,7 +2125,18 @@ function SignedIn({
   );
   const route = useRoute();
   const client = useQueryClient();
-  const { choice, setChoice } = useTheme();
+  const look = useAppearance();
+  // The administrator's own look, before the first paint of the console; the device's last one
+  // when the session ends, so the sign-in screen opens in it.
+  const lookOwner = `${window.location.host}:${admin.id}`;
+  useLayoutEffect(() => {
+    openAppearance(lookOwner);
+    return () => openDeviceAppearance();
+  }, [lookOwner]);
+  const setChoice = (mode: ThemeChoice) => {
+    dismissUndo();
+    changeAppearance({ mode });
+  };
 
   // Collapsed below 980px, where a 248px sidebar is a third of the viewport.
   /**
@@ -2373,13 +2197,16 @@ function SignedIn({
     if (window.matchMedia('(max-width: 980px)').matches) setCollapsed(true);
   }, [route.path]);
 
+  // Leaving a page ends the offer to undo a change made on it.
+  useEffect(() => dismissUndo, [route.path]);
+
   const [searching, setSearching] = useState(false);
   useCommandShortcut(() => setSearching(true));
   const counters = useNavCounters();
 
   const resolved = resolve(route, permissions, admin.roleKeys, impersonation !== null);
   // Rebuilt with the page on every render of the shell, which re-creates the page element anyway.
-  const trail = pageTrail(route.path, resolved.crumbs);
+  const trail = pageTrail(route.path, resolved.crumbs, NAV, look.menu);
   useDocumentTitle(`${resolved.title} — ${t('web.title')}`);
 
   const leave = useMutation({
@@ -2387,6 +2214,8 @@ function SignedIn({
     retry: false,
     mutationFn: signOut,
     onSuccess: async () => {
+      onLeave();
+      announceSignOut();
       // Forced past the leave guard: the session is already gone, and a draft
       // cannot be saved by staying.
       navigate('/', { force: true });
@@ -2452,10 +2281,11 @@ function SignedIn({
           collapsed={collapsed}
           onToggle={() => choose(!collapsed)}
           counters={counters}
-          theme={choice}
+          theme={look.mode}
           onTheme={setChoice}
           drawer={narrow && !collapsed}
           onDismiss={() => setCollapsed(true)}
+          menu={look.menu}
           onIntent={(path) => {
             if (path !== route.path) prefetchNav(client, NAV_PREFETCH, path, permissions);
           }}
@@ -2472,10 +2302,13 @@ function SignedIn({
             onSearch={() => setSearching(true)}
             admin={admin}
             onSignOut={() => leave.mutate()}
-            theme={choice}
+            theme={look.mode}
             onTheme={setChoice}
             bell={<NotificationBell />}
+            appearance={<AppearanceQuick path={route.path} />}
           />
+          {/* R11: a row of its own above the scrolling page, so it covers no control. */}
+          <UndoNotice place={route.path === THEMES_PATH ? 'dock' : 'inline'} />
 
           <main className="content" id="main">
             <div className="content-inner">

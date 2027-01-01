@@ -13,7 +13,7 @@ import type {
 } from '@nexa/contracts';
 import { fetchGatewayHealth, fetchPaymentGateways } from '../api/client';
 import { PROVIDER_STATUS_LABELS, TONPAYS_V2_REFUND_LABELS } from '../payment-labels';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import {
   CARD_TO_CARD_PATH,
@@ -295,7 +295,8 @@ function HealthCard({
         <span key="o">
           {view.openConditions.map((condition) => (
             <Badge key={condition.code} tone={condition.severity === 'INFO' ? 'info' : 'danger'}>
-              <ErrorCodeLabel code={condition.code} /> <Ltr>{`×${String(condition.count)}`}</Ltr>
+              <ErrorCodeLabel code={condition.code} />{' '}
+              <Ltr>{`×${formatNumber(condition.count)}`}</Ltr>
             </Badge>
           ))}
         </span>
@@ -348,12 +349,12 @@ function HealthCard({
         >
           <div className="gwh-count">
             <span>{t('web.gateway_health_attempts')}</span>
-            <strong>{a.attemptsInWindow}</strong>
+            <strong>{formatNumber(a.attemptsInWindow)}</strong>
           </div>
           {view.queues === null ? (
             <div className="gwh-count">
               <span>{t('web.gateway_health_attempts_failed')}</span>
-              <strong>{a.attemptsWithProviderError}</strong>
+              <strong>{formatNumber(a.attemptsWithProviderError)}</strong>
             </div>
           ) : (
             CARD_QUEUES.map(([queue, title]) => (
@@ -365,7 +366,7 @@ function HealthCard({
                 data-alert={view.queues?.[queue] ? queue : undefined}
               >
                 <span>{t(title)}</span>
-                <strong>{view.queues?.[queue] ?? 0}</strong>
+                <strong>{formatNumber(view.queues?.[queue] ?? 0)}</strong>
                 <Icon name="chevronLeft" size={14} />
               </a>
             ))
@@ -379,7 +380,7 @@ function HealthCard({
                 {t('web.gateway_health_details_title')}
                 {view.openConditions.length > 0 && (
                   <Badge tone="warn">
-                    {view.openConditions.length} {t('web.gateway_health_open_alerts')}
+                    {formatNumber(view.openConditions.length)} {t('web.gateway_health_open_alerts')}
                   </Badge>
                 )}
               </>
@@ -419,17 +420,17 @@ function HealthCard({
         <div className="pgw-pulse">
           <div>
             <small>{t('web.gateway_health_attempts_word')}</small>
-            <strong>{a.attemptsInWindow}</strong>
+            <strong>{formatNumber(a.attemptsInWindow)}</strong>
           </div>
           <div>
             <small>{t('web.gateway_health_provider_error')}</small>
-            <strong>{a.attemptsWithProviderError}</strong>
+            <strong>{formatNumber(a.attemptsWithProviderError)}</strong>
           </div>
           <div>
             <small>
               {view.queues ? t('web.word_waiting') : t('web.gateway_health_open_alerts')}
             </small>
-            <strong>{view.queues?.PENDING ?? view.openConditions.length}</strong>
+            <strong>{formatNumber(view.queues?.PENDING ?? view.openConditions.length)}</strong>
           </div>
         </div>
       )}

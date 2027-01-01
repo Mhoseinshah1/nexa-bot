@@ -158,7 +158,7 @@ describe('the payment’s money on the Web Admin', () => {
     expect(screen.getByText('v1:NOBITEX:USDTIRT:q-77')).toBeTruthy();
     expect(screen.getByText('FRESH')).toBeTruthy();
     // The rate is grouped like every other figure, exactly, with no trailing zeros.
-    expect(screen.getByText('103,500')).toBeTruthy();
+    expect(screen.getByText('۱۰۳٬۵۰۰')).toBeTruthy();
     expect(document.body.textContent).not.toContain('103500.0000');
   });
 

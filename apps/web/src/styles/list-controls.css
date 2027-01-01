@@ -139,7 +139,7 @@
   color: var(--bg-0);
   border-radius: 16px;
   min-width: 17px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 17px;
   padding-inline: 4px;
 }
@@ -224,7 +224,7 @@
 .lc-term {
   background: var(--glass);
   border-radius: 5px;
-  font-size: 10px;
+  font-size: 12px;
   padding: 3px 6px;
   white-space: nowrap;
   color: var(--fg-3);
@@ -634,7 +634,7 @@
     gap: 1px;
   }
   .lc-line .lc-quick .lc-seg button {
-    font-size: 11.5px;
+    font-size: 12px;
     white-space: normal;
     flex: 1 1 auto;
     min-height: 34px;
@@ -654,7 +654,7 @@
 }
 @container control (max-width:370px) {
   .lc-line .lc-quick .lc-seg button {
-    font-size: 11px;
+    font-size: 12px;
     padding-inline: 4px;
   }
   .lc-list.with-search .lc-line {
@@ -713,7 +713,7 @@
     overflow-wrap: normal;
   }
   .glass-ui .lc-pay td[data-field='amount'] {
-    font-variant-numeric: tabular-nums;
+    font-variant-numeric: proportional-nums;
     font-weight: 650;
   }
   .glass-ui .lc-pay .tbl .wrap .pay-signal-action .btn {
@@ -725,7 +725,7 @@
 }
 @container control (max-width:420px) {
   .lc-line .lc-quick .tabs:not(.vertical) button {
-    font-size: 11.5px;
+    font-size: 12px;
     line-height: 1.55;
     padding-inline: 4px;
     white-space: normal;

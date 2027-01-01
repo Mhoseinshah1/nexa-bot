@@ -1,3 +1,4 @@
+import { formatNumber } from '../../apps/web/src/format';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
@@ -190,7 +191,7 @@ describe('edit mode', () => {
   it('counts held over total and the critical ones on each card', () => {
     render(<Editor locked={new Set()} onToggle={() => undefined} onMany={() => undefined} />);
     const head = screen.getByRole('button', { expanded: true });
-    expect(head).toHaveTextContent(`1/${USERS.length}`);
+    expect(head).toHaveTextContent(`${formatNumber(1)}/${formatNumber(USERS.length)}`);
   });
 });
 

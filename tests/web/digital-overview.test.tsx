@@ -86,8 +86,8 @@ describe('digital administration overview', () => {
       },
     ]);
     overview(['digital.inventory.view']);
-    expect(await screen.findByText('9')).toBeInTheDocument();
-    expect(screen.getByText('3')).toBeInTheDocument();
+    expect(await screen.findByText('۹')).toBeInTheDocument();
+    expect(screen.getByText('۳')).toBeInTheDocument();
     // None left is said in words, never left out.
     expect(screen.getAllByText(t('web.digital_stock_out'))[0]).toBeInTheDocument();
     expect(api.calls.map((call) => call.method)).toEqual(['GET']);
@@ -110,7 +110,7 @@ describe('digital administration overview', () => {
     ]);
     overview(['digital.inventory.view']);
     expect(await screen.findByText(t('web.no_permission'))).toBeInTheDocument();
-    expect(screen.queryByText('0')).toBeNull();
+    expect(screen.queryByText('۰')).toBeNull();
     expect(screen.getByRole('link', { name: t('web.nav_digital_inventory') })).toHaveAttribute(
       'href',
       '/virtual-services/inventory',

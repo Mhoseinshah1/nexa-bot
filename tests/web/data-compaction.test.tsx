@@ -56,7 +56,7 @@ describe('data compaction card', () => {
     fireEvent.click(screen.getByRole('button', { name: 'شمارش (بدون حذف)' }));
     await waitFor(() => expect(screen.getByText('notification_delivery_attempts')).toBeTruthy());
     expect(api.calls.map((call) => call.method)).toEqual(['GET']);
-    expect(screen.getByText('30')).toBeTruthy();
+    expect(screen.getByText('۳۰')).toBeTruthy();
     expect(screen.getByText('customer_notifications')).toBeTruthy();
     // The mode and the reason the worker waits, in Persian.
     expect(screen.getAllByText('فقط شمارش').length).toBeGreaterThan(0);

@@ -117,6 +117,23 @@ describe('the breadcrumb is derived from the navigation (X1)', () => {
   });
 });
 
+describe('the trail beside the task-based menu (R11)', () => {
+  const tasks = (path: string) =>
+    pageTrail(path, at(path).crumbs, NAV, 'tasks').map((c) => c.label);
+  it('names the group and the page as that menu does, and the list a detail came from', () => {
+    expect(tasks('/services')).toEqual([t('web.tn_customers'), t('web.tn_label_services')]);
+    expect(tasks('/panels')[0]).toBe(t('web.tn_infra'));
+    const detail = pageTrail(`/users/${SAMPLE_ID}`, at(`/users/${SAMPLE_ID}`).crumbs, NAV, 'tasks');
+    expect(detail.map((one) => one.label).slice(0, 2)).toEqual([
+      t('web.tn_customers'),
+      t('web.nav_users'),
+    ]);
+    expect(detail[1]?.href).toContain('/users');
+    expect(detail).toHaveLength(3);
+    expect(tasks('/')).toEqual([]);
+  });
+});
+
 describe('the page header (X1, X3, X4)', () => {
   it('draws the trail above the title, the subtitle, then the controls after the block', () => {
     renderPage(

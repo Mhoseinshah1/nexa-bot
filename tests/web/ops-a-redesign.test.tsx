@@ -469,10 +469,10 @@ describe('the FX section', () => {
     const strip = await screen.findByTestId('fx-strip');
     expect(within(strip).getByText(t('web.fx_state_fresh')).closest('.badge')).toHaveClass('ok');
     // A rate is a quantity: the body's digit shapes, not a technical Latin run.
-    expect(within(strip).getByText('104,250')).toHaveClass('num');
-    expect(within(strip).getByText('104,250')).not.toHaveClass('ltr');
+    expect(within(strip).getByText('۱۰۴٬۲۵۰')).toHaveClass('num');
+    expect(within(strip).getByText('۱۰۴٬۲۵۰')).not.toHaveClass('ltr');
     const received = within(strip).getByText(t('web.fx_last_received'), { exact: false });
-    expect(received.textContent).toMatch(/\d/u);
+    expect(received.textContent).toMatch(/[۰-۹]/u);
   });
 
   it('keeps the raw identifiers behind the technical disclosure', async () => {

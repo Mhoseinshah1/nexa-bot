@@ -149,7 +149,7 @@ describe('the financial statement tab', () => {
     expect(within(sales).getByRole('columnheader', { name: 'USD' })).toBeTruthy();
     // A bucket that has not begun draws no row.
     const buckets = screen.getByRole('table', { name: t('web.finance_buckets_title') });
-    expect(within(buckets).queryByText('1405/07/15–1405/07/21')).toBeNull();
+    expect(within(buckets).queryByText('۱۴۰۵/۰۷/۱۵–۱۴۰۵/۰۷/۲۱')).toBeNull();
     expect(within(buckets).getByText('1405/07/01–1405/07/07')).toBeTruthy();
     // The liability reconciles on the page: opening, each movement, closing.
     const wallet = screen.getByRole('table', { name: `${t('web.finance_wallet_title')} IRT` });

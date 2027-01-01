@@ -450,7 +450,7 @@ describe('the feature flags page', () => {
     await screen.findByText(t('web.feature_service_expiry_reminders_title'));
     expect(screen.getByText(t('web.feature_related_settings'))).toBeInTheDocument();
     expect(screen.getByText(t('web.setting_reminders_expiry_first_days'))).toBeInTheDocument();
-    expect(screen.getByText(/^3(\s|$)/u)).toBeInTheDocument();
+    expect(screen.getByText(/^۳(\s|$)/u)).toBeInTheDocument();
     // Off, so the value does nothing, and the page says so.
     expect(screen.getByText(t('web.inert'))).toBeInTheDocument();
     expect(container.textContent).not.toContain('reminders.expiry_first_days');
@@ -997,14 +997,14 @@ describe('the notifications page', () => {
     await screen.findByText('event.panel.unreachable');
     const group = within(screen.getByRole('group', { name: t('web.notification_page_filter') }));
     expect(group.getAllByRole('button').map((one) => one.textContent)).toEqual([
-      `${t('web.word_all')} 1,211`,
-      `${t('web.word_sent')} 1,204`,
-      `${t('web.word_failed')} 7`,
-      `${t('web.word_waiting')} 0`,
+      `${t('web.word_all')} ۱٬۲۱۱`,
+      `${t('web.word_sent')} ۱٬۲۰۴`,
+      `${t('web.word_failed')} ۷`,
+      `${t('web.word_waiting')} ۰`,
     ]);
     fireEvent.click(group.getByRole('button', { name: new RegExp(t('web.word_failed')) }));
     await waitFor(() => expect(api.calls.at(-1)?.url).toContain('status=FAILED'));
-    expect(group.getByText('1,204')).toBeInTheDocument();
+    expect(group.getByText('۱٬۲۰۴')).toBeInTheDocument();
   });
 
   /**

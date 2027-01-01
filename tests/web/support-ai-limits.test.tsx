@@ -1,3 +1,4 @@
+import { formatNumber } from '../../apps/web/src/format';
 import { describe, expect, it } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { SUPPORT_AI_DEFAULT_CONFIG } from '@nexa/contracts';
@@ -84,7 +85,9 @@ describe('the session reply budget and the hourly limit on /support-ai', () => {
       expect(t(f.label)).toBe(f.persian);
       expect((await input(f.label)).value).toBe(String(f.stored));
       expect(document.body.textContent).toContain(t(f.hint));
-      expect(document.body.textContent).toContain(`${t('web.sai_range')} ${f.min} – ${f.max}`);
+      expect(document.body.textContent).toContain(
+        `${t('web.sai_range')} ${formatNumber(f.min)} – ${formatNumber(f.max)}`,
+      );
     });
 
     it(`${f.name}: sends the changed value`, async () => {

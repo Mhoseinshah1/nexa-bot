@@ -151,7 +151,7 @@ describe('broadcast in the Web Admin', () => {
       `/broadcasts/${ID}`,
     );
     expect(within(table).getByText('در حال ارسال')).toBeInTheDocument();
-    expect(within(table).getByText(/40%|۴۰%/u)).toBeInTheDocument();
+    expect(within(table).getByText(/۴۰٪/u)).toBeInTheDocument();
   });
 
   it('renders the preview with the bot’s renderer and the placeholder catalogue', () => {
@@ -245,6 +245,38 @@ describe('broadcast in the Web Admin', () => {
     });
   });
 
+  it.each([
+    [640, 52],
+    [640.4, 53],
+    [460, 0],
+  ])('reveals only the covered part of a focused message at y=%i', async (top, delta) => {
+    stubApi([OPTIONS, { url: `/broadcasts/${ID}`, body: { broadcast: broadcast() } }]);
+    renderPage(
+      <main id="main" className="content">
+        <BroadcastDetailPage id={ID} denied={false} maySend />
+        <nav className="bottom-nav" />
+      </main>,
+    );
+    await screen.findByRole('button', { name: 'شمارش دقیق گیرندگان' });
+    const field = document.getElementById('bc-body')!;
+    const content = document.getElementById('main')!;
+    const bar = document.querySelector('.bottom-nav')!;
+    const initial = 95;
+    content.scrollTop = initial;
+    bar.getBoundingClientRect = () => new DOMRect(0, 772, 390, 62);
+    field.getBoundingClientRect = () => new DOMRect(0, top + initial - content.scrollTop, 300, 180);
+    field.scrollIntoView = vi.fn();
+    field.focus();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(field).toHaveFocus();
+    expect(field.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      bar.getBoundingClientRect().top - 4,
+    );
+    expect(content.scrollTop).toBe(initial + delta);
+    expect(field.scrollIntoView).not.toHaveBeenCalled();
+    expect(window.scrollY).toBe(0);
+  });
+
   it('launches only after the count is taken and confirmed, binding to what was previewed', async () => {
     const api = stubApi([
       OPTIONS,
@@ -289,6 +321,14 @@ describe('broadcast in the Web Admin', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'شمارش دقیق گیرندگان' }));
     const send = await screen.findByRole('button', { name: 'ارسال همین حالا' });
     fireEvent.click(screen.getByLabelText(/ارسال را تأیید می‌کنم/u));
+    expect(send).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/تعداد گیرندگان را دقیقاً وارد کنید/u), {
+      target: {
+        value: String(BROADCAST_LARGE_AUDIENCE + 5)
+          .split('')
+          .join(','),
+      },
+    });
     expect(send).toBeDisabled();
     fireEvent.change(screen.getByLabelText(/تعداد گیرندگان را دقیقاً وارد کنید/u), {
       target: { value: String(BROADCAST_LARGE_AUDIENCE + 5) },

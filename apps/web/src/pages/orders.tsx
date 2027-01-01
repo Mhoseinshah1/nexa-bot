@@ -1,3 +1,5 @@
+import { paymentOutcome } from '../payment-labels';
+import { titleText } from '../digits';
 import { useCallback, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { keepPageWhileTurning, useKeptTotal } from '../ui/paging';
@@ -11,7 +13,6 @@ import {
   type CommercialOrderPurpose,
   type OrderState,
   type OrderSummaryResponse,
-  type PaymentState,
   type ServiceOperationResponse,
   paymentTrackingCode,
 } from '@nexa/contracts';
@@ -24,7 +25,13 @@ import {
   fetchServiceOperations,
   fetchServices,
 } from '../api/client';
-import { currencyLabel, formatTimestampNumeric, formatTrafficGbText } from '../format';
+import {
+  currencyLabel,
+  formatTimestampNumeric,
+  formatTrafficGbText,
+  timestampForExport,
+  formatNumber,
+} from '../format';
 import { mayRequest, queryState } from '../view-state';
 import { t, type WebKey } from '../i18n/web.fa';
 import { setQueries, setQuery, useLinkHandler, type Route } from '../router';
@@ -287,11 +294,11 @@ export function OrdersPage({ route, denied }: { route: Route; denied: boolean })
       value: (row) =>
         row.occurredAt === null
           ? t('web.chronology_unknown')
-          : formatTimestampNumeric(row.occurredAt ?? row.createdAt),
+          : timestampForExport(row.occurredAt ?? row.createdAt),
     },
     {
       header: t('web.order_expires_at'),
-      value: (row) => (row.expiresAt === null ? '' : formatTimestampNumeric(row.expiresAt)),
+      value: (row) => (row.expiresAt === null ? '' : timestampForExport(row.expiresAt)),
     },
   ];
 
@@ -307,7 +314,7 @@ export function OrdersPage({ route, denied }: { route: Route; denied: boolean })
       render: (row) => (
         <a href={`/orders/${encodeURIComponent(row.id)}`} onClick={onLink} className="strong">
           {/* The SNAPSHOT title, not a lookup. What the customer bought. */}
-          {row.lineTitle}
+          {titleText(row.lineTitle)}
         </a>
       ),
     },
@@ -550,7 +557,7 @@ export function OrderDetailPage({
         <PageHead title={t('web.order_detail')} />
       ) : (
         <PageHead
-          title={row.lineTitle}
+          title={titleText(row.lineTitle)}
           // Demo parity: the h1 is the line's title and the state only; the purpose
           // («خرید سرویس جدید», …) stays in the order's details card below.
           badge={
@@ -579,7 +586,7 @@ export function OrderDetailPage({
               <span>
                 {t('web.order_product')}{' '}
                 {row.purpose === 'DIGITAL_PRODUCT' ? (
-                  <span>{row.lineTitle}</span>
+                  <span>{titleText(row.lineTitle)}</span>
                 ) : row.productId === null ? (
                   <span className="muted">{t('web.purpose_custom_service')}</span>
                 ) : (
@@ -1136,7 +1143,7 @@ function OrderPayments({ orderId, mayView }: { orderId: string; mayView: boolean
                 <a href={`/payments/${encodeURIComponent(one.id)}`} onClick={onLink}>
                   <Ltr>{paymentTrackingCode(one)}</Ltr>
                 </a>
-                <Badge tone="neutral">{t(PAYMENT_STATE_LABELS[one.state])}</Badge>
+                <Badge tone="neutral">{t(paymentOutcome(one).label)}</Badge>
                 <Money value={{ amountMinor: one.amount, currency: one.currency }} />
               </li>
             ))}
@@ -1156,22 +1163,6 @@ function OrderPayments({ orderId, mayView }: { orderId: string; mayView: boolean
     </Card>
   );
 }
-
-/**
- * The payment states, labelled HERE as well as on the payments page.
- *
- * A second map rather than an import, because importing a page into a page is how two
- * surfaces come to share a rendering decision neither owns. Both read the same FROZEN
- * `PAYMENT_STATES`, so a state added to the contract is a compile error in both.
- */
-const PAYMENT_STATE_LABELS: Readonly<Record<PaymentState, WebKey>> = {
-  PENDING: 'web.payment_state_pending',
-  CONFIRMED: 'web.payment_state_confirmed',
-  FAILED: 'web.payment_state_failed',
-  CANCELLED: 'web.payment_state_cancelled',
-  EXPIRED: 'web.payment_state_expired',
-  UNKNOWN: 'web.payment_state_unknown',
-};
 
 // ---------------------------------------------------------------------------
 // Pricing (WP8)
@@ -1380,7 +1371,7 @@ function OrderPricingBody({ pricing }: { pricing: OrderPricingResponse }) {
               [
                 t('web.order_cashback_percent'),
                 <span key="p" className="nowrap">
-                  <Num value={String(cashback.percent)} /> {t('web.discount_percent_unit')}
+                  <Num value={formatNumber(cashback.percent)} /> {t('web.discount_percent_unit')}
                 </span>,
               ],
               [t('web.order_cashback_promised'), money(cashback.promisedAmount)],
@@ -1480,7 +1471,7 @@ function ResellerTerms({
               <Dash key="p" />
             ) : (
               <span key="p" className="nowrap">
-                <Num value={String(terms.percent)} /> {t('web.discount_percent_unit')}
+                <Num value={formatNumber(terms.percent)} /> {t('web.discount_percent_unit')}
               </span>
             ),
           ],

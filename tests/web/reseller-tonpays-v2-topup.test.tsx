@@ -1,5 +1,5 @@
 import { fireEvent, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   RESELLER_API_PREFIX,
   RESELLER_PANEL_ROUTES,
@@ -93,7 +93,11 @@ const pending = {
   order: null,
 };
 
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => window.history.replaceState(null, '', '/r/wallet'));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
+});
 
 describe('reseller wallet Hosted TonPays V2', () => {
   it('reads the private view for an already-created attempt and shows both links and exact rials', async () => {

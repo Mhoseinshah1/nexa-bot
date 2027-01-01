@@ -34,7 +34,7 @@ import {
   setSupportAiCredential,
   testSupportAiProvider,
 } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { SettingRow, SettingsSection, StickySaveBar, SwitchSettingRow } from '../ui/redesign';
 import { useSubmissionKey } from '../submission-key';
@@ -732,7 +732,7 @@ function ConfigCard({
                     // Position IS the identity of a fallback: it is the order the chain tries.
                     key={index}
                     id={`sai-fallback-${index}`}
-                    label={`${t('web.sai_fallback')} ${index + 1}`}
+                    label={`${t('web.sai_fallback')} ${formatNumber(index + 1)}`}
                     step={step}
                     options={providerOptions}
                     onChange={(next) =>
@@ -860,7 +860,7 @@ function ConfigCard({
             <SettingRow
               key={field}
               title={<label htmlFor={`sai-${field}`}>{t(label)}</label>}
-              description={`${help === undefined ? '' : `${t(help)} `}${t('web.sai_range')} ${min} – ${max}`}
+              description={`${help === undefined ? '' : `${t(help)} `}${t('web.sai_range')} ${formatNumber(min)} – ${formatNumber(max)}`}
               changed={isChanged(field)}
               control={
                 <input

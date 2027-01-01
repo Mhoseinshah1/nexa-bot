@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   TABLE_OVERFLOW_MIN_WIDTH,
+  captureReady,
   needsTypeStripping,
   shotProblems,
 } from '../../scripts/web-shots/policy.mjs';
@@ -58,4 +59,14 @@ describe('what a capture reports', () => {
     expect(TABLE_OVERFLOW_MIN_WIDTH).toBeLessThanOrEqual(1440);
     expect(TABLE_OVERFLOW_MIN_WIDTH).toBeGreaterThan(1024);
   });
+});
+
+it('waits for mount, session and every skeleton even after an early quiet interval', () => {
+  const ready = { mounting: false, sessionPending: false, skeletons: 0 };
+  expect(captureReady({ ...ready, mounting: true }, 0, 600)).toBe(false);
+  expect(captureReady({ ...ready, sessionPending: true }, 0, 600)).toBe(false);
+  expect(captureReady({ ...ready, skeletons: 1 }, 0, 600)).toBe(false);
+  expect(captureReady(ready, 1, 600)).toBe(false);
+  expect(captureReady(ready, 0, 599)).toBe(false);
+  expect(captureReady(ready, 0, 600)).toBe(true);
 });

@@ -105,8 +105,8 @@ describe('«نگه داشتن نسخه روی سرور» on the schedule card', 
     const retention = screen.getByTestId('backup-retention');
     expect(retention).not.toHaveClass('is-off');
     expect(retention).not.toHaveAttribute('aria-disabled');
-    expect(retention.textContent).toContain('3');
-    expect(retention.textContent).toContain('7');
+    expect(retention.textContent).toContain('۳');
+    expect(retention.textContent).toContain('۷');
     expect(screen.queryByText(t('web.backup_keep_on_host_off_retention'))).toBeNull();
   });
 

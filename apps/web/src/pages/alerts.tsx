@@ -1,3 +1,4 @@
+import { persianDigits } from '../digits';
 import { Drawer } from '../ui/overlays';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -919,7 +920,9 @@ export function NotificationsPage({ mayTest, denied }: { mayTest: boolean; denie
                           </div>
                           <bdi className="small muted" dir="ltr">
                             {formatTimestamp(attempt.finishedAt)}:
-                            {String(new Date(attempt.finishedAt).getSeconds()).padStart(2, '0')}
+                            {persianDigits(
+                              String(new Date(attempt.finishedAt).getSeconds()).padStart(2, '0'),
+                            )}
                           </bdi>
                           {attempt.errorMessage !== null && (
                             <div className="nt-error-line">

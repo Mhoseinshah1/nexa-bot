@@ -1,3 +1,4 @@
+import { confirmedCount } from '../digits';
 import { Disclosure } from '../ui/kit';
 import type { ReactNode } from 'react';
 import { Modal } from '../ui/overlays';
@@ -31,7 +32,12 @@ import {
   previewBulkRetry,
   retryBulkOperation,
 } from '../api/client';
-import { formatNumber, formatTimestampNumeric, formatTrafficGbText } from '../format';
+import {
+  formatNumber,
+  formatTimestampNumeric,
+  formatTrafficGbText,
+  formatPercent,
+} from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { RecordLink, recordHref } from '../ui/record-ref';
 import { navigate, setQuery, useLinkHandler, type Route } from '../router';
@@ -263,7 +269,7 @@ export function BulkOperationsPage({
             label={t('web.bulk_progress')}
             tone={row.state === 'COMPLETED' ? 'ok' : 'info'}
           />
-          <span className="num small">{`${formatNumber(row.progressPercent)}%`}</span>
+          <span className="num small">{formatPercent(row.progressPercent)}</span>
         </span>
       ),
     },
@@ -422,10 +428,11 @@ export function BulkOperationNewPage({
       setConfirmed(false);
     },
   });
+  const typedCount = confirmedCount(typed, preview?.count);
   const execute = useMutation({
     mutationFn: () => {
       const g = grant();
-      if (g === null || preview === null) throw new Error('preview');
+      if (g === null || preview === null || typedCount === null) throw new Error('preview');
       const input = {
         grant: g,
         definition: wireAudience(audience),
@@ -436,7 +443,7 @@ export function BulkOperationNewPage({
         expectedCount: preview.count,
         expectedFingerprint: preview.fingerprint,
         expectedTotalMinor: preview.totalLiability?.amountMinor ?? null,
-        typedCount: Number(typed),
+        typedCount,
         notBefore: null,
       };
       return createBulkOperation({ ...input, idempotencyKey: submission.current(input) });
@@ -454,11 +461,7 @@ export function BulkOperationNewPage({
     },
   });
   const ready =
-    preview !== null &&
-    preview.count > 0 &&
-    confirmed &&
-    typed.trim() === String(preview.count) &&
-    note.trim() !== '';
+    preview !== null && preview.count > 0 && confirmed && typedCount !== null && note.trim() !== '';
 
   if (!mayWallet && !mayGrant && !mayStatus) {
     return <PermissionDeniedState />;
@@ -903,7 +906,7 @@ export function BulkOperationDetailPage({
                     tone={op.state === 'COMPLETED' ? 'ok' : 'info'}
                     size="lg"
                   />
-                  <span className="num">{`${formatNumber(op.progressPercent)}%`}</span>
+                  <span className="num">{formatPercent(op.progressPercent)}</span>
                 </div>
                 <KV
                   columns
@@ -1116,14 +1119,17 @@ function BulkRetryAction({ operation }: { operation: BulkOperationResponseItem }
   const [asking, setAsking] = useState(false);
   const preview = useMutation({ mutationFn: () => previewBulkRetry(operation.id) });
   const counted = preview.data?.preview;
+  const large = counted !== undefined && counted.count >= BULK_LARGE_OPERATION;
+  const typedCount = large ? confirmedCount(typed, counted.count) : null;
+  const typedOk = !large || typedCount !== null;
   const retry = useMutation({
     mutationFn: () => {
-      if (counted === undefined) throw new Error('preview');
+      if (counted === undefined || !typedOk) throw new Error('preview');
       const input = {
         note: note.trim(),
         expectedCount: counted.count,
         expectedFingerprint: counted.fingerprint,
-        typedCount: counted.count >= BULK_LARGE_OPERATION ? Number(typed) : null,
+        typedCount,
       };
       return retryBulkOperation(operation.id, {
         ...input,
@@ -1138,10 +1144,7 @@ function BulkRetryAction({ operation }: { operation: BulkOperationResponseItem }
     },
     onError: (error) => submission.settleOn(error),
   });
-  const typedOk =
-    counted === undefined ||
-    counted.count < BULK_LARGE_OPERATION ||
-    typed.trim() === String(counted.count);
+
   return (
     <>
       <Button size="sm" icon="refresh" onClick={() => setOpen(true)}>

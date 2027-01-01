@@ -1,3 +1,4 @@
+import { persianDigits } from '../digits';
 import { ChartTip, smoothPath } from './chart-tip';
 import { useId, useMemo, useState, type ReactNode } from 'react';
 import { useBoxWidth } from './box-width';
@@ -58,7 +59,7 @@ export function tightCeiling(max: number): number {
  */
 export function compactAxis(value: number): string {
   const abs = Math.abs(value);
-  const trim = (n: number) => String(Math.round(n * 10) / 10);
+  const trim = (n: number) => persianDigits(String(Math.round(n * 10) / 10));
   if (abs >= 1e9) return `${trim(value / 1e9)}B`;
   if (abs >= 1e6) return `${trim(value / 1e6)}M`;
   if (abs >= 1e4) return `${trim(value / 1e3)}K`;

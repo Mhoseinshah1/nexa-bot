@@ -160,7 +160,7 @@ describe('broadcast delivery per bot', () => {
     expect(rows).toHaveLength(3);
     // Each bot by its own name; the held one says until when; the disabled one says so.
     expect(rows[0]?.textContent).toContain('@shop_bot');
-    expect(rows[0]?.textContent).toContain('5 / 6');
+    expect(rows[0]?.textContent).toContain('۵ / ۶');
     expect(within(rows[0] as HTMLElement).getByText(/^تا /)).toBeInTheDocument();
     expect(rows[1]?.textContent).toContain('@support_bot');
     expect(within(rows[1] as HTMLElement).getByText('غیرفعال')).toBeInTheDocument();
@@ -190,7 +190,7 @@ describe('the broadcast’s own history', () => {
       },
     ]);
     renderPage(<BroadcastDetailPage id={ID} denied={false} maySend />);
-    expect(await screen.findByText(/4 گیرنده دوباره در صف/)).toBeInTheDocument();
+    expect(await screen.findByText(/۴ گیرنده دوباره در صف/)).toBeInTheDocument();
     expect(screen.getByText('اجازه داده نشد')).toBeInTheDocument();
     expect(screen.getByText('تأیید و شروع')).toBeInTheDocument();
     expect(screen.getByText(/پاسخ تلگرام نامشخص بود/)).toBeInTheDocument();
@@ -299,7 +299,7 @@ describe('the composer’s test and count', () => {
     renderPage(<BroadcastDetailPage id={ID} denied={false} maySend />);
     fireEvent.click(await screen.findByRole('button', { name: 'شمارش دقیق گیرندگان' }));
     expect(await screen.findByText('بدون ربات (نمی‌رسد)')).toBeInTheDocument();
-    expect(screen.getByText('3')).toBeInTheDocument();
+    expect(screen.getByText('۳')).toBeInTheDocument();
   });
 });
 
@@ -393,12 +393,12 @@ describe('failures and retries', () => {
     ]);
     renderPage(<BroadcastDetailPage id={ID} denied={false} maySend />);
     const retried = () => api.calls.filter((call) => call.url.includes('/retry-failed')).length;
-    fireEvent.click(await screen.findByRole('button', { name: 'ارسال دوباره به ناموفق‌ها (3)' }));
-    expect(await screen.findByText(/3 گیرندهٔ ناموفق دوباره در صف/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'ارسال دوباره به ناموفق‌ها (۳)' }));
+    expect(await screen.findByText(/۳ گیرندهٔ ناموفق دوباره در صف/)).toBeInTheDocument();
     expect(screen.getByText(/«نامشخص»ها \(شاید رسیده باشند\)/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'بازگشت' }));
     expect(retried()).toBe(0);
-    fireEvent.click(screen.getByRole('button', { name: 'ارسال دوباره به ناموفق‌ها (3)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'ارسال دوباره به ناموفق‌ها (۳)' }));
     fireEvent.click(await screen.findByRole('button', { name: 'بله، دوباره در صف بگذار' }));
     await waitFor(() => expect(retried()).toBe(1));
   });
@@ -423,7 +423,7 @@ describe('failures and retries', () => {
     await waitFor(() => expect(pause).toBeDisabled());
     fireEvent.click(pause);
     expect(screen.getByRole('button', { name: 'لغو باقی‌ماندهٔ ارسال' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'ارسال دوباره به ناموفق‌ها (1)' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'ارسال دوباره به ناموفق‌ها (۱)' })).toBeDisabled();
     held.release();
     await waitFor(() =>
       expect(api.calls.filter((call) => call.url.includes('/pause')).length).toBe(1),

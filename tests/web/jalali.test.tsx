@@ -116,9 +116,9 @@ describe('the wire values', () => {
     expect(parseTime('9:00')).toBeNull();
   });
 
-  it('writes Latin digits without grouping, and reads typed Persian digits back', () => {
-    expect(plainDigits(1405)).toBe('1405');
-    expect(plainDigits('۱۴۰۵')).toBe('1405');
+  it('writes Persian digits without grouping, and reads typed Persian digits back', () => {
+    expect(plainDigits(1405)).toBe('۱۴۰۵');
+    expect(plainDigits('۱۴۰۵')).toBe('۱۴۰۵');
     expect(latinDigits(plainDigits('09:30'))).toBe('09:30');
   });
 });

@@ -107,18 +107,18 @@ describe('the backup schedule card', () => {
   it('shows the effective schedule in words, its source, and where backups go — never milliseconds', async () => {
     stubApi(routes());
     const { container } = renderPage(<BackupScheduleCard status={STATUS} permissions={EDIT} />);
-    await screen.findByRole('button', { name: 'هر 6 ساعت' });
+    await screen.findByRole('button', { name: 'هر ۶ ساعت' });
     const text = container.textContent ?? '';
     expect(text).toContain('پیش‌فرض نصب');
     expect(text).toContain('تاپیک «💾 بکاپ‌ها» در گروه گزارش‌های مدیریتی');
     // The owner's presets, by name.
-    for (const label of ['هر 1 ساعت', 'هر 3 ساعت', 'هر 6 ساعت', 'هر 12 ساعت', 'هر 24 ساعت']) {
+    for (const label of ['هر ۱ ساعت', 'هر ۳ ساعت', 'هر ۶ ساعت', 'هر ۱۲ ساعت', 'هر ۲۴ ساعت']) {
       expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
     }
-    expect(text).not.toContain('86400000');
+    expect(text).not.toMatch(/86400000|۸۶۴۰۰۰۰۰/u);
     expect(text).not.toMatch(/\bms\b/);
     // The current interval is the 24-hour preset, already selected.
-    expect(screen.getByRole('button', { name: 'هر 24 ساعت' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'هر ۲۴ ساعت' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
@@ -127,7 +127,7 @@ describe('the backup schedule card', () => {
   it('saves a preset as whole minutes, with the version it read and a fresh key', async () => {
     const api = stubApi(routes());
     renderPage(<BackupScheduleCard status={STATUS} permissions={EDIT} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'هر 3 ساعت' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'هر ۳ ساعت' }));
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره‌ی فاصله' }));
     await waitFor(() => expect(api.calls.filter((call) => call.method === 'POST')).toHaveLength(1));
     const write = api.calls.find((call) => call.method === 'POST');
@@ -158,7 +158,7 @@ describe('the backup schedule card', () => {
     const unit = screen.getByLabelText('واحد');
     fireEvent.change(unit, { target: { value: 'minute' } });
     fireEvent.change(value, { target: { value: '5' } });
-    expect(await screen.findByText('فاصله نمی‌تواند کمتر از 15 دقیقه باشد.')).toBeInTheDocument();
+    expect(await screen.findByText('فاصله نمی‌تواند کمتر از ۱۵ دقیقه باشد.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'ذخیره‌ی فاصله' })).toBeDisabled();
 
     fireEvent.change(unit, { target: { value: 'day' } });
@@ -208,7 +208,7 @@ describe('the backup schedule card', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: t('web.backup_schedule_by_interval') }),
     );
-    expect(screen.getByRole('button', { name: 'هر 24 ساعت' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'هر ۲۴ ساعت' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );

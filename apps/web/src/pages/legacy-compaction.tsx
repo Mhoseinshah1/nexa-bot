@@ -12,7 +12,7 @@ import { t, type WebKey } from '../i18n/web.fa';
 import { Banner, KV, StateSwitch } from '../ui/kit';
 import { errorText } from '../error-text';
 import { ErrorRef } from '../ui/technical-details';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { BackupPartList } from './backup-delivery';
 
 /**
@@ -136,9 +136,9 @@ export function LegacyCompactionCard({ mayApply }: { mayApply: boolean }) {
                 ),
               ],
               [t('web.lcp_requested'), formatTimestamp(run.requestedAt)],
-              [t('web.lcp_deleted'), String(run.deleted)],
-              [t('web.lcp_deduplicated'), String(run.deduplicated)],
-              [t('web.lcp_stripped'), String(run.stripped)],
+              [t('web.lcp_deleted'), formatNumber(run.deleted)],
+              [t('web.lcp_deduplicated'), formatNumber(run.deduplicated)],
+              [t('web.lcp_stripped'), formatNumber(run.stripped)],
             ]}
           />
         )}

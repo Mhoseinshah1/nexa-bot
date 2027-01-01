@@ -3,6 +3,7 @@ import type { FastifyRequest } from 'fastify';
 import {
   API_PREFIX,
   DIGITAL_ADMIN_ORDER_ROUTES,
+  DIGITAL_ORDER_SUMMARY_HEADER,
   digitalAdminOrderPageQuerySchema,
   type DigitalAdminOrderPage,
 } from '@nexa/contracts';
@@ -33,6 +34,7 @@ export class DigitalAdminOrdersController {
       limit,
       cursor,
       filters,
+      request.headers[DIGITAL_ORDER_SUMMARY_HEADER] === '1',
     );
     return {
       businessDomain: 'DIGITAL',

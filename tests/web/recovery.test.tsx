@@ -311,7 +311,7 @@ describe('the recovery page', () => {
     stubApi(routes({ runs: [run({ archiveBytes: big })] }));
     renderPage(<RecoveryPage route={route} permissions={ALL} />);
     const unit = (await screen.findAllByText('مگابایت'))[0]!;
-    expect(unit.parentElement?.textContent).toBe('182 مگابایت');
+    expect(unit.parentElement?.textContent).toBe('۱۸۲ مگابایت');
   });
 
   it('Round 8 B3: shows the backup volume, and warns only when it is below what a run needs', async () => {

@@ -210,7 +210,7 @@
 .sr-layout .fee-input input {
   padding: 0 27px 0 11px;
   text-align: left;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .sr-layout .fee-input b {
   position: absolute;

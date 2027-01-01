@@ -233,7 +233,7 @@
     flex: 1;
   }
   .rt-cal bdi {
-    font-size: 11px;
+    font-size: 12px;
   }
   .rt-bar .rt-cal {
     padding-inline: 12px;
@@ -248,7 +248,7 @@
     font-size: var(--fs-xs);
   }
   .glass-ui #reports-panel .report-kpi .stat .delta {
-    font-size: 11px;
+    font-size: 12px;
     gap: 3px;
   }
   .rt-refresh {
@@ -258,7 +258,7 @@
 @media (max-width: 360px) {
   .rt-presets button,
   .rt-presets .rt-other {
-    font-size: 11px;
+    font-size: 12px;
     padding-inline: 3px;
   }
   .rt-type {

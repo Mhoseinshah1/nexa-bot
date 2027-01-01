@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { useId, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -10,7 +11,7 @@ import {
   type SalesCurrencyCode,
 } from '@nexa/contracts';
 import { fetchLuckyWheelEconomics } from '../api/client';
-import { currencyLabel } from '../format';
+import { currencyLabel, formatNumber } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { latinDigits } from '../ui/jalali';
 import {
@@ -64,7 +65,7 @@ export function LuckyWheelEconomics({
   onSave: (budget: LuckyWheelBudget | null) => void;
 }) {
   const report = useQuery({ queryKey: ECONOMICS_KEY, queryFn: fetchLuckyWheelEconomics });
-  const titles = new Map(config.published.map(({ id, title }) => [id, title]));
+  const titles = new Map(config.published.map(({ id, title }) => [id, titleText(title)]));
   const nameOf = (id: string) => titles.get(id) ?? id;
   const data = report.data;
   return (
@@ -111,7 +112,10 @@ export function LuckyWheelEconomics({
             />
             {data.unvaluedThisMonth > 0 && (
               <Banner tone="warn">
-                {t('web.lucky_wheel_unvalued').replace('{count}', String(data.unvaluedThisMonth))}
+                {t('web.lucky_wheel_unvalued').replace(
+                  '{count}',
+                  formatNumber(data.unvaluedThisMonth),
+                )}
               </Banner>
             )}
             {data.prizes.length > 0 && (

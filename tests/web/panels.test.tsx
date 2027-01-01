@@ -75,7 +75,7 @@ describe('the panel list', () => {
     await screen.findByText('Frankfurt A');
     expect(screen.getByText('Marzban')).toBeInTheDocument();
     expect(screen.getByText('سالم')).toBeInTheDocument();
-    expect(screen.getByText('42')).toBeInTheDocument();
+    expect(screen.getByText('۴۲')).toBeInTheDocument();
   });
 
   it('shows staleness as its own fact rather than folding it into the state', async () => {
@@ -326,7 +326,7 @@ describe('the panel list', () => {
     expect(within(healthCell).queryByText(t('web.failure_short_timeout'))).toBeNull();
     const failureCell = screen.getByText(t('web.failure_short_timeout')).closest('td');
     expect(failureCell).not.toBe(healthCell);
-    expect(screen.getByText('87').closest('td')).not.toBe(healthCell);
+    expect(screen.getByText('۸۷').closest('td')).not.toBe(healthCell);
   });
 
   it('distinguishes an empty fleet from a failed request', async () => {
@@ -611,8 +611,8 @@ describe('the panel detail', () => {
       const verdict = await screen.findByText(
         (text, element) =>
           element?.classList.contains('notice') === true &&
-          text.includes('23') &&
-          text.includes('20'),
+          text.includes('۲۳') &&
+          text.includes('۲۰'),
       );
       expect(verdict.textContent).toContain(t('web.panel_username_issue_TOO_LONG'));
     });
@@ -1651,7 +1651,7 @@ describe('the panel detail', () => {
     });
     // `Num` renders Western digits here, which is the shell's own choice and
     // not this test's to assert — what matters is that the COUNT is on screen.
-    expect(confirmation?.textContent).toContain('7');
+    expect(confirmation?.textContent).toContain('۷');
   });
 
   it('archives on the second press', async () => {
@@ -1781,7 +1781,7 @@ describe('the panel detail', () => {
       await screen.findByRole('button', { name: new RegExp(`^${t('web.panel_delete')}`) }),
     );
     expect(
-      await screen.findByText(t('web.panel_delete_live_services').replace('{count}', '3')),
+      await screen.findByText(t('web.panel_delete_live_services').replace('{count}', '۳')),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: t('web.panel_delete_go') })).toBeDisabled();
     expect(screen.queryByRole('textbox', { name: /Frankfurt A/ })).toBeNull();

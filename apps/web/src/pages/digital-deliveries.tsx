@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -171,7 +172,7 @@ export function DigitalDeliveriesPage({
                   header: t('web.digital_payment_for'),
                   render: (row) => (
                     <>
-                      <b>{row.productTitle}</b> · {row.variantTitle}
+                      <b>{titleText(row.productTitle)}</b> · {titleText(row.variantTitle)}
                     </>
                   ),
                 },
@@ -317,7 +318,10 @@ function DeliveryFacts({ detail }: { readonly detail: DigitalManualDetail }) {
               {t(STATES[detail.state])}
             </Badge>,
           ],
-          [t('web.digital_payment_for'), `${detail.productTitle} · ${detail.variantTitle}`],
+          [
+            t('web.digital_payment_for'),
+            titleText(`${detail.productTitle} · ${detail.variantTitle}`),
+          ],
           [t('web.order_quantity'), formatNumber(detail.quantity)],
           [
             t('web.digital_payment_order'),
@@ -860,7 +864,7 @@ function RefundRequest({ request }: { readonly request: DigitalRefundRequest }) 
   };
   const id = `digital-refund-note-${request.id}`;
   return (
-    <Card title={request.productTitle}>
+    <Card title={titleText(request.productTitle)}>
       <KV
         columns
         items={[

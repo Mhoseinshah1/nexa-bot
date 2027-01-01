@@ -96,7 +96,7 @@ describe('the action panel', () => {
     expect(details).not.toHaveAttribute('open');
     // N is the one disabled BUTTON, not the two reasons (PR #285 review, A4).
     expect(
-      within(details as HTMLElement).getByText(t('web.action_panel_why').replace('{n}', '1')),
+      within(details as HTMLElement).getByText(t('web.action_panel_why').replace('{n}', '۱')),
     ).toBeInTheDocument();
     expect(within(details as HTMLElement).getAllByRole('listitem')).toHaveLength(2);
   });
@@ -129,7 +129,7 @@ describe('the action panel', () => {
       />,
     );
     const summary = () => container.querySelector('details summary');
-    expect(summary()).toHaveTextContent(t('web.action_panel_why').replace('{n}', '3'));
+    expect(summary()).toHaveTextContent(t('web.action_panel_why').replace('{n}', '۳'));
     // A reason about an action whose button is not drawn at all: no number to give.
     rerender(
       <ActionPanel

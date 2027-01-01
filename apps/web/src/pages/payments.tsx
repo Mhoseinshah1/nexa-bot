@@ -56,7 +56,14 @@ import {
   reinquirePayment,
   requestRefund,
 } from '../api/client';
-import { formatNumber, formatDecimalText, formatTimestamp, splitBytes } from '../format';
+import {
+  formatNumber,
+  formatDecimalText,
+  formatTimestamp,
+  splitBytes,
+  timestampForExport,
+  formatPercent,
+} from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { mayRequest, queryState, staleAfterError } from '../view-state';
 import { t, type WebKey } from '../i18n/web.fa';
@@ -121,8 +128,11 @@ import {
   GATEWAY_RECEIPT_SUBMISSION_STATE_LABELS,
   providerPaidKey,
   PAYMENT_METHOD_LABELS as METHOD_LABELS,
-  PAYMENT_STATE_LABELS as STATE_LABELS,
+  DISPOSITION_LABELS,
+  DISPOSITION_TONES,
+  paymentOutcome,
   PAYMENT_STATE_TONES as STATE_TONES,
+  PAYMENT_STATE_LABELS as STATE_LABELS,
   TONPAYS_V2_REFUND_LABELS,
 } from '../payment-labels';
 import { ErrorCodeLabel, ErrorRef } from '../ui/technical-details';
@@ -249,14 +259,6 @@ function digitsOf(value: string): string {
   return /^[0-9]{1,19}$/u.test(trimmed) ? trimmed.replace(/^0+(?=[0-9])/u, '') : '0';
 }
 
-function StateBadge({ value }: { value: PaymentState }) {
-  return (
-    <Badge tone={STATE_TONES[value]} dot>
-      {t(STATE_LABELS[value])}
-    </Badge>
-  );
-}
-
 /**
  * How a card-to-card receipt left review (WP10 follow-up §5), derived by the server.
  *
@@ -264,23 +266,24 @@ function StateBadge({ value }: { value: PaymentState }) {
  * state badge alone reads exactly like a rejection. `ok` for the credit because money DID
  * reach the customer; the state badge beside it still says the order was not paid by it.
  */
-const DISPOSITION_LABELS: Readonly<Record<ReceiptDisposition, WebKey>> = {
-  APPROVED: 'web.payment_disposition_approved',
-  REJECTED: 'web.payment_disposition_rejected',
-  CREDITED_TO_WALLET: 'web.payment_disposition_credited',
-};
-
-const DISPOSITION_TONES: Readonly<Record<ReceiptDisposition, Tone>> = {
-  APPROVED: 'ok',
-  REJECTED: 'danger',
-  CREDITED_TO_WALLET: 'ok',
-};
-
 function DispositionBadge({ value }: { value: ReceiptDisposition | null }) {
   if (value === null) return <Dash />;
   return (
     <Badge tone={DISPOSITION_TONES[value]} outline>
       {t(DISPOSITION_LABELS[value])}
+    </Badge>
+  );
+}
+
+function OutcomeBadge({
+  row,
+}: {
+  row: Pick<PaymentSummaryResponse, 'state' | 'receiptDisposition'>;
+}) {
+  const outcome = paymentOutcome(row);
+  return (
+    <Badge tone={outcome.tone} dot>
+      {t(outcome.label)}
     </Badge>
   );
 }
@@ -502,9 +505,30 @@ export function SituationBadge({ value }: { value: PaymentSituationView | null }
  * classification rendered through a total map; the controls themselves stay on the cards
  * that hold the evidence (reconcile, refunds), each still gated by its own permission.
  */
-export function SituationCard({ value }: { value: PaymentSituationView | null }) {
+export function SituationCard({
+  value,
+  mayView = false,
+  mayReview = false,
+  mayCredit = false,
+}: {
+  value: PaymentSituationView | null;
+  mayView?: boolean;
+  mayReview?: boolean;
+  mayCredit?: boolean;
+}) {
   if (value === null) return null;
   const situation: PaymentSituation = value.situation;
+  const receipt = situation === 'RECEIPT_UNDER_REVIEW';
+  const actions = value.actions.filter(
+    (action) => action !== 'REVIEW_RECEIPT_IN_TELEGRAM' || (receipt && mayReview),
+  );
+  const guidance = (): WebKey => {
+    if (!receipt) return SITUATION_SAFE[situation];
+    if (!mayReview || !actions.includes('REVIEW_RECEIPT_IN_TELEGRAM'))
+      return mayView ? 'web.receipt_read_only' : 'web.receipt_wait';
+    if (!mayView) return 'web.receipt_evidence_hidden';
+    return mayCredit ? SITUATION_SAFE[situation] : 'web.receipt_check_bank';
+  };
   // ONE «وضعیت و اقدام» block: what happened, where the money is, what to tell the customer
   // and which existing actions apply. A callout only when the server says an action is needed.
   const body = (
@@ -522,16 +546,22 @@ export function SituationCard({ value }: { value: PaymentSituationView | null })
           <span>{t(CUSTOMER_GUIDANCE_LABELS[value.customer])}</span>
         </span>
       </p>
-      {value.actions.length === 0 ? (
+      {actions.length === 0 ? (
         <p className="muted small">{t('web.payment_situation_no_action')}</p>
       ) : (
         <ul className="plain pay-status-actions">
-          {value.actions.map((action) => (
-            <li key={action}>{t(OPERATOR_ACTION_LABELS[action])}</li>
+          {actions.map((action) => (
+            <li key={action}>
+              {t(
+                action === 'REVIEW_RECEIPT_IN_TELEGRAM' && !mayCredit
+                  ? 'web.receipt_review_only'
+                  : OPERATOR_ACTION_LABELS[action],
+              )}
+            </li>
           ))}
         </ul>
       )}
-      <p className="muted small">{t(SITUATION_SAFE[situation])}</p>
+      <p className="muted small">{t(guidance())}</p>
     </>
   );
   return value.needsAction ? (
@@ -654,7 +684,7 @@ export function AmountsCard({
                   t('web.payment_customer_fee_rate'),
                   <Num
                     key="b"
-                    value={`${formatBasisPointsPercent(value.customerFeeBasisPoints)}%`}
+                    value={formatPercent(formatBasisPointsPercent(value.customerFeeBasisPoints))}
                   />,
                 ],
               ] as [ReactNode, ReactNode][])),
@@ -898,6 +928,7 @@ function ReinquireButton({ paymentId }: { paymentId: string }) {
       });
       void queries.invalidateQueries({ queryKey: ['payments'] });
       void queries.invalidateQueries({ queryKey: ['payment-attention'] });
+      void queries.invalidateQueries({ queryKey: ['nav-counters'] });
       void queries.invalidateQueries({ queryKey: ['payment-timeline', paymentId] });
     },
     onError: (error) => {
@@ -1042,6 +1073,7 @@ function OperationDialog({
       for (const queryKey of [
         ['payments'],
         ['payment-attention'],
+        ['nav-counters'],
         ['payment'],
         ['payment-timeline'],
       ])
@@ -1305,7 +1337,7 @@ export function PaymentsPage({
     },
     { header: t('web.payment_amount'), value: (row) => row.amount },
     { header: t('web.payment_currency'), value: (row) => row.currency },
-    { header: t('web.order_created_at'), value: (row) => formatTimestamp(row.createdAt) },
+    { header: t('web.order_created_at'), value: (row) => timestampForExport(row.createdAt) },
   ];
 
   const columns: readonly Column<PaymentSummaryResponse>[] = [
@@ -1338,7 +1370,7 @@ export function PaymentsPage({
       wrap: true,
       render: (row) => (
         <span className="pay-state-cell">
-          <StateBadge value={row.state} />
+          <OutcomeBadge row={row} />
           {mayReconcile && row.caseReview && <CaseReviewBadge review={row.caseReview} />}
           {inProviderReview(row) && (
             <Badge tone="info">{t('web.payment_provider_review_badge')}</Badge>
@@ -1565,7 +1597,7 @@ export function PaymentsPage({
         }
       />
 
-      <Card className="ca-list">
+      <Card className="ca-list pay-list">
         <div hidden={toolbarHidden}>
           <ListFilterBar
             first="search"
@@ -1727,6 +1759,15 @@ export function PaymentsPage({
                 })}
                 rows={payments.data.payments}
                 rowKey={(row) => row.id}
+                // On a phone these facts sit behind the row's toggle, and an empty one is left out.
+                rowClassName={(row) =>
+                  [
+                    row.gatewayProvider === null ? 'pay-no-gateway' : '',
+                    row.receiptDisposition === null ? 'pay-no-disposition' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ') || undefined
+                }
                 dense
                 sticky
                 toolbar={
@@ -1734,6 +1775,7 @@ export function PaymentsPage({
                     selection={selection}
                     columns={exportColumns}
                     filename="payments"
+                    excel
                     allowed={!denied}
                   />
                 }
@@ -2591,8 +2633,15 @@ export function PaymentDetailPage({
     (row.method === 'MANUAL_TRANSFER' ||
       (row.gatewayInvoice !== null &&
         (row.gatewayInvoice.cardSeq !== null || row.gatewayInvoice.receiptSubmissions.length > 0)));
-  const hasReview =
-    mayReviewReceipts && row?.state === 'PENDING' && row.method === 'MANUAL_TRANSFER';
+  // Legacy responses have no situation. On newer ones the server must offer review.
+  const reviewOpen =
+    row?.state === 'PENDING' &&
+    row.method === 'MANUAL_TRANSFER' &&
+    row.receiptDisposition === null &&
+    (row.situation === null ||
+      (row.situation.situation === 'RECEIPT_UNDER_REVIEW' &&
+        row.situation.actions.includes('REVIEW_RECEIPT_IN_TELEGRAM')));
+  const hasReview = mayReviewReceipts && reviewOpen;
   const [casePreview, setCasePreview] = useState<PaymentSummaryResponse | null>(null);
   const hasLateDecision = mayReconcile && (row?.situation?.actions ?? []).includes('LATE_DELIVER');
   const jumpTo = (anchor: string) =>
@@ -2613,7 +2662,7 @@ export function PaymentDetailPage({
           // Demo parity: the state is part of the title, as the demo draws it.
           badge={
             <span className="ca-badges">
-              <StateBadge value={row.state} />
+              <OutcomeBadge row={row} />
               {inProviderReview(row) && (
                 <Badge tone="info">{t('web.payment_provider_review_badge')}</Badge>
               )}
@@ -2718,7 +2767,12 @@ export function PaymentDetailPage({
                     ]),
               ]}
             />
-            <SituationCard value={row.situation} />
+            <SituationCard
+              value={row.situation}
+              mayView={mayViewReceipts}
+              mayReview={hasReview}
+              mayCredit={mayCreditWallet}
+            />
             {(() => {
               // The receipts card exists only where receipts are part of the method or one was
               // sent. Anywhere else it is gone, not an empty state: it then draws nothing at all
@@ -2761,14 +2815,15 @@ export function PaymentDetailPage({
             */
                 [
                   'review',
-                  row.state === 'PENDING' && row.method === 'MANUAL_TRANSFER' && (
+                  reviewOpen && (
                     <div id="pay-card-review" className="pay-anchor">
                       <ReceiptReviewCard
                         paymentId={row.id}
                         amountMinor={row.amount}
                         payableMinor={row.customerFee?.payable ?? null}
                         currency={row.currency}
-                        mayReview={mayReviewReceipts}
+                        mayView={mayViewReceipts}
+                        mayReview={hasReview}
                         mayCredit={mayCreditWallet}
                       />
                     </div>
@@ -2830,7 +2885,7 @@ export function PaymentDetailPage({
                   row.topupCashbackPercent !== null && (
                     <Card title={t('web.payment_topup_gift')}>
                       <p className="strong">
-                        <Num value={`${String(row.topupCashbackPercent)}%`} />
+                        <Num value={formatPercent(row.topupCashbackPercent)} />
                       </p>
                       <p className="muted small">{t('web.payment_topup_gift_hint')}</p>
                     </Card>
@@ -3140,7 +3195,7 @@ export function PaymentDetailPage({
                               t('web.payment_gateway_invoice_webhook'),
                               <span key="wh">
                                 <Ltr>{row.gatewayInvoice.webhookStatusHint ?? '—'}</Ltr>
-                                {` · ${String(row.gatewayInvoice.webhookCount)}`}
+                                {` · ${formatNumber(row.gatewayInvoice.webhookCount)}`}
                               </span>,
                             ],
                             [
@@ -3606,6 +3661,7 @@ function ReconcileCard({
     void queries.invalidateQueries({ queryKey: ['payment', payment.id] });
     void queries.invalidateQueries({ queryKey: ['payments'] });
     void queries.invalidateQueries({ queryKey: ['payment-attention'] });
+    void queries.invalidateQueries({ queryKey: ['nav-counters'] });
     void queries.invalidateQueries({ queryKey: ['payment-timeline', payment.id] });
     void queries.invalidateQueries({ queryKey: ['order'] });
     void queries.invalidateQueries({ queryKey: ['wallet'] });

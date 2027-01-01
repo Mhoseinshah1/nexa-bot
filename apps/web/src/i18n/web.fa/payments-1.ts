@@ -133,7 +133,7 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_disposition_rejected': 'رد شد',
   'web.payment_disposition_credited': 'واریز به کیف پول',
   'web.payment_receipt_credit_hint':
-    'این رسید در تلگرام به‌جای تأیید یا رد، با مبلغی که مدیر وارد کرد به کیف پول مشتری واریز شد. این واریز پرداخت سفارش حساب نمی‌شود.',
+    'این رسید به‌جای تأیید یا رد، با مبلغی که مدیر وارد کرد به کیف پول مشتری واریز شد. این واریز پرداخت سفارش حساب نمی‌شود.',
   'web.payment_receipt_credit_amount': 'مبلغ واریزشده',
   'web.payment_receipt_credit_admin': 'مدیر تصمیم‌گیرنده',
   'web.payment_receipt_credit_at': 'زمان واریز',
@@ -265,7 +265,7 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_situation_safe_customer_signalled':
     'کاری لازم نیست تا رسید برسد؛ اگر نرسد، پرداخت در پایان مهلت خودش بسته می‌شود.',
   'web.payment_situation_safe_receipt_under_review':
-    'پیش از تأیید، واریز را در صورت‌حساب بانک ببینید. تأیید، رد یا واریز به کیف پول فقط در تلگرام انجام می‌شود.',
+    'پیش از تأیید، واریز را در صورت‌حساب بانک ببینید. تأیید، رد یا واریز به کیف پول از همین صفحه یا از تلگرام انجام می‌شود.',
   'web.payment_situation_safe_provider_review':
     'تا پایان مهلت بررسی درگاه منتظر بمانید و پرداخت را دستی تأیید یا رد نکنید.',
   'web.payment_situation_safe_outcome_unknown':
@@ -308,7 +308,7 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_customer_guidance_may_pay_again': 'در صورت تمایل دوباره پرداخت کند',
   'web.payment_customer_guidance_nothing': 'کاری لازم نیست',
   'web.payment_operator_action_review_receipt_in_telegram':
-    'بررسی رسید (تأیید، رد یا واریز به کیف پول) — فقط در تلگرام',
+    'بررسی رسید (تأیید، رد یا واریز به کیف پول) — از همین صفحه یا تلگرام',
   'web.payment_operator_action_ask_provider_again': 'پرسش دوباره از درگاه — کارت تطبیق',
   'web.payment_operator_action_reconcile': 'تطبیق از روی پاسخ ثبت‌شدهٔ درگاه — کارت تطبیق',
   'web.payment_operator_action_verify_at_provider': 'بررسی در پنل خود درگاه',
@@ -351,8 +351,8 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_ops_range_all': 'همهٔ زمان‌ها',
   'web.payment_ops_range_today': 'امروز',
   'web.payment_ops_range_yesterday': 'دیروز',
-  'web.payment_ops_range_7d': '7 روز اخیر',
-  'web.payment_ops_range_30d': '30 روز اخیر',
+  'web.payment_ops_range_7d': '۷ روز اخیر',
+  'web.payment_ops_range_30d': '۳۰ روز اخیر',
   'web.payment_ops_range_month': 'این ماه',
   'web.payment_ops_counts_error': 'شمار صف‌ها خوانده نشد.',
   'web.payment_ops_situation': 'وضعیت عملیاتی',
@@ -394,8 +394,13 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.receipt_credit_check': 'مبلغ رسیده را با حساب بانکی تطبیق داده‌ام',
   'web.receipt_credit_confirm': 'واریز به کیف پول',
   'web.receipt_done_credited': 'مبلغ به کیف پول مشتری واریز شد.',
-  'web.receipt_denied':
-    'بررسی رسید به دسترسی receipts.review نیاز دارد. در ربات تلگرام هم قابل انجام است.',
+  'web.receipt_wait': 'رسید در انتظار تصمیم بازبین است.',
+  'web.receipt_read_only': 'می‌توانید رسید را ببینید. تصمیم‌گیری با بازبین است.',
+  'web.receipt_evidence_hidden':
+    'اجازهٔ مشاهدهٔ تصویر رسید را ندارید. پیش از هر تصمیم، گردش حساب بانکی را بررسی کنید.',
+  'web.receipt_check_bank': 'پیش از تأیید یا رد رسید، گردش حساب بانکی را بررسی کنید.',
+  'web.receipt_review_only': 'بررسی رسید (تأیید یا رد) از همین صفحه یا تلگرام',
+  'web.receipt_denied': 'بررسی رسید به دسترسی receipts.review نیاز دارد.',
   'web.receipt_credit_denied': 'واریز به کیف پول به دسترسی users.wallet.credit هم نیاز دارد.',
   'web.payment_ops_queue_receipt_review': 'رسید در انتظار بررسی',
   'web.payment_ops_queue_hint_receipt_review':
@@ -462,12 +467,12 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_gateways_topup_block_no_receiving_account': 'هیچ کارت مقصد فعالی ندارد',
   'web.payment_gateways_topup_block_unpriceable': 'نسبت واحد نرخ مرکزی تنظیم نشده است',
   'web.payment_gateways_topup_block_hidden':
-    'سقف روزانهٔ درگاه پر شده است و تا ساعت 00:00 به وقت تهران پنهان می‌ماند',
+    'سقف روزانهٔ درگاه پر شده است و تا ساعت ۰۰:۰۰ به وقت تهران پنهان می‌ماند',
   'web.payment_gateway_provider': 'روش',
   'web.payment_gateway_provider_manual_transfer': 'کارت به کارت',
   'web.payment_gateway_provider_tonpays': 'درگاه پرداخت تون پی وبسایت',
   'web.payment_gateway_provider_tonpays_telegram': 'درگاه پرداخت تون پی تلگرام',
-  'web.payment_gateway_provider_tonpays_v2': 'درگاه پرداخت تون‌پیز نسخهٔ 2',
+  'web.payment_gateway_provider_tonpays_v2': 'درگاه پرداخت تون‌پیز نسخهٔ ۲',
   'web.payment_gateway_provider_telegram_stars': 'تلگرام استارز (⭐)',
   'web.payment_gateway_provider_nowpayments': 'درگاه ارز دیجیتال (NOWPayments)',
   'web.payment_gateway_provider_centralpay': 'درگاه CentralPay',
@@ -483,7 +488,7 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_gateway_rate_missing': 'نرخ تعیین نشده',
   'web.payment_gateway_invoice': 'فاکتور درگاه',
   'web.payment_gateway_invoice_hint':
-    'اطلاعات سمت درگاه برای پشتیبانی و بررسی. مبالغ درگاه فقط اطلاعات تکمیلی‌اند؛ تأیید پرداخت فقط با استعلام مستقیم (completed و paid=true) و پیش از پایان مهلت 70 دقیقه‌ای انجام می‌شود.',
+    'اطلاعات سمت درگاه برای پشتیبانی و بررسی. مبالغ درگاه فقط اطلاعات تکمیلی‌اند؛ تأیید پرداخت فقط با استعلام مستقیم (completed و paid=true) و پیش از پایان مهلت ۷۰ دقیقه‌ای انجام می‌شود.',
   'web.payment_gateway_invoice_order_id': 'شناسهٔ سفارش در درگاه',
   'web.payment_gateway_invoice_id': 'شناسهٔ فاکتور درگاه',
   'web.payment_gateway_charge_id': 'شناسهٔ پرداخت درگاه',
@@ -577,34 +582,34 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.tetrapay_production_underpayments': 'کم‌واریزی‌های محیط اصلی',
   'web.tetrapay_retention': 'مهلت نگهداری در تتراپی',
   'web.payment_gateway_tetrapay_hint':
-    'مبلغ‌ها در تتراپی به ریال ارسال می‌شود (تومان × 10). مشتری پس از پرداخت با لینک ربات برمی‌گردد و وضعیت را از خود پرداخت می‌بیند؛ بازگشت به‌تنهایی چیزی را تأیید نمی‌کند. پرداخت فقط پس از استعلام مستقیم با وضعیت «paid» و تطبیق شناسهٔ سفارش و مبلغ به ریال ثبت می‌شود. وب‌هوک اختیاری است و فقط استعلام را جلو می‌اندازد. نام کاربری رباتی که مشتری از آن پرداخت را آغاز می‌کند باید با ربات ثبت‌شده برای درگاه تتراپی مطابقت داشته باشد. در صورت خطای INVALID_CALLBACK، تنظیمات درگاه را در تتراپی بررسی کنید و برای تغییر ربات ثبت‌شده با پشتیبانی تتراپی تماس بگیرید.',
+    'مبلغ‌ها در تتراپی به ریال ارسال می‌شود (تومان × ۱۰). مشتری پس از پرداخت با لینک ربات برمی‌گردد و وضعیت را از خود پرداخت می‌بیند؛ بازگشت به‌تنهایی چیزی را تأیید نمی‌کند. پرداخت فقط پس از استعلام مستقیم با وضعیت «paid» و تطبیق شناسهٔ سفارش و مبلغ به ریال ثبت می‌شود. وب‌هوک اختیاری است و فقط استعلام را جلو می‌اندازد. نام کاربری رباتی که مشتری از آن پرداخت را آغاز می‌کند باید با ربات ثبت‌شده برای درگاه تتراپی مطابقت داشته باشد. در صورت خطای INVALID_CALLBACK، تنظیمات درگاه را در تتراپی بررسی کنید و برای تغییر ربات ثبت‌شده با پشتیبانی تتراپی تماس بگیرید.',
   'web.payment_gateway_tetrapay_secret_optional': 'رمز وب‌هوک (اختیاری) تنظیم نشده',
   'web.payment_gateway_tetrapay_secret_input': 'رمز وب‌هوک جدید (whsec_ — اختیاری)',
   'web.payment_gateway_tetrapay_secret_hint':
-    'رمز امضای وب‌هوک تتراپی که با «whsec_» شروع می‌شود. اگر وارد کنید، هر اعلان با امضای نامعتبر یا قدیمی (بیش از 5 دقیقه) نادیده گرفته می‌شود؛ اگر وارد نکنید، اعلان‌ها بدون احراز فقط استعلام را جلو می‌اندازند. رمز ذخیره‌شده هرگز نمایش داده نمی‌شود؛ ابتدا کلید API را تنظیم کنید.',
+    'رمز امضای وب‌هوک تتراپی که با «whsec_» شروع می‌شود. اگر وارد کنید، هر اعلان با امضای نامعتبر یا قدیمی (بیش از ۵ دقیقه) نادیده گرفته می‌شود؛ اگر وارد نکنید، اعلان‌ها بدون احراز فقط استعلام را جلو می‌اندازند. رمز ذخیره‌شده هرگز نمایش داده نمی‌شود؛ ابتدا کلید API را تنظیم کنید.',
   'web.payment_gateway_tonpays_signature_off':
     'امضای وب‌هوک تون‌پیز فعال نیست؛ سکرت وب‌هوک را تنظیم کنید',
   'web.payment_gateway_tonpays_secret_set_at': 'آخرین تنظیم:',
   'web.payment_gateway_tonpays_secret_input': 'سکرت وب‌هوک تون‌پیز',
   'web.payment_gateway_tonpays_secret_hint':
-    'اول سکرت جدید را اینجا ذخیره کنید، بعد در پنل تون‌پیز بچرخانید؛ دورهٔ هم‌پوشانی وجود ندارد. با ذخیرهٔ سکرت، هر اعلان بدون امضای معتبر (یا با زمان ارسال بیش از 5 دقیقه اختلاف) رد می‌شود؛ بدون سکرت، اعلان‌ها فقط استعلام را جلو می‌اندازند. سکرت ذخیره‌شده هرگز نمایش داده نمی‌شود.',
+    'اول سکرت جدید را اینجا ذخیره کنید، بعد در پنل تون‌پیز بچرخانید؛ دورهٔ هم‌پوشانی وجود ندارد. با ذخیرهٔ سکرت، هر اعلان بدون امضای معتبر (یا با زمان ارسال بیش از ۵ دقیقه اختلاف) رد می‌شود؛ بدون سکرت، اعلان‌ها فقط استعلام را جلو می‌اندازند. سکرت ذخیره‌شده هرگز نمایش داده نمی‌شود.',
   'web.payment_gateway_tonpays_secret_save': 'ذخیرهٔ سکرت وب‌هوک',
   'web.payment_gateway_tetrapay_secret_save': 'ذخیرهٔ رمز وب‌هوک',
   'web.payment_gateway_tetrapay_secret_saved': 'رمز وب‌هوک ذخیره شد.',
   'web.payment_gateway_rialit_hint':
-    'مبلغ‌ها در ریالیت به تومان ارسال می‌شود (50٬000 تا 10٬000٬000 تومان، همراه با کارمزد درگاه همین‌جا). فقط یک طرف کارمزد بگیرد: اگر کارمزد این درگاه را در ربات تنظیم کرده‌اید، کارمزد پرداخت‌کننده را در پنل ریالیت (تنظیمات پذیرنده) صفر کنید، یا برعکس؛ اگر هر دو روشن باشد لینک به مشتری داده نمی‌شود. وقتی فقط ریالیت کارمزد می‌گیرد، مبلغ نهایی ریالیت به مشتری نشان داده می‌شود و به کیف پول فقط اصل مبلغ واریز می‌شود. اگر فهرست «IPهای مجاز» را پر کرده‌اید، IP این سرور را اضافه کنید. پرداخت فقط پس از استعلام مستقیم (GET /status) با وضعیت «paid» و تطبیق شناسهٔ سفارش و مبلغ ثبت می‌شود. لینک پرداخت 30 دقیقه باز است.',
+    'مبلغ‌ها در ریالیت به تومان ارسال می‌شود (۵۰٬۰۰۰ تا ۱۰٬۰۰۰٬۰۰۰ تومان، همراه با کارمزد درگاه همین‌جا). فقط یک طرف کارمزد بگیرد: اگر کارمزد این درگاه را در ربات تنظیم کرده‌اید، کارمزد پرداخت‌کننده را در پنل ریالیت (تنظیمات پذیرنده) صفر کنید، یا برعکس؛ اگر هر دو روشن باشد لینک به مشتری داده نمی‌شود. وقتی فقط ریالیت کارمزد می‌گیرد، مبلغ نهایی ریالیت به مشتری نشان داده می‌شود و به کیف پول فقط اصل مبلغ واریز می‌شود. اگر فهرست «IPهای مجاز» را پر کرده‌اید، IP این سرور را اضافه کنید. پرداخت فقط پس از استعلام مستقیم (GET /status) با وضعیت «paid» و تطبیق شناسهٔ سفارش و مبلغ ثبت می‌شود. لینک پرداخت ۳۰ دقیقه باز است.',
   'web.payment_gateway_custom_hint':
-    'درگاه کاستوم پروتکل خود نکساست: سرویس کوچکی به نام «پل» که شخص ثالث می‌نویسد، درخواست‌های نکسا را به یک سرویس پرداخت می‌رساند. یک رمز مشترک (دست‌کم 32 نویسه) همهٔ درخواست‌ها و پاسخ‌ها و اعلان‌ها را در هر دو جهت امضا می‌کند. فقط پاسخ امضاشدهٔ استعلام پل می‌تواند پرداختی را تأیید کند؛ اعلان پل هرگز به‌تنهایی چیزی واریز نمی‌کند. مبلغ همیشه به ریال فرستاده می‌شود. نشانی پل فقط وقتی درگاه خاموش است قابل تغییر است.',
+    'درگاه کاستوم پروتکل خود نکساست: سرویس کوچکی به نام «پل» که شخص ثالث می‌نویسد، درخواست‌های نکسا را به یک سرویس پرداخت می‌رساند. یک رمز مشترک (دست‌کم ۳۲ نویسه) همهٔ درخواست‌ها و پاسخ‌ها و اعلان‌ها را در هر دو جهت امضا می‌کند. فقط پاسخ امضاشدهٔ استعلام پل می‌تواند پرداختی را تأیید کند؛ اعلان پل هرگز به‌تنهایی چیزی واریز نمی‌کند. مبلغ همیشه به ریال فرستاده می‌شود. نشانی پل فقط وقتی درگاه خاموش است قابل تغییر است.',
   'web.payment_gateway_custom_configure': 'تنظیم پل (رمز و نشانی)',
-  'web.payment_gateway_custom_secret_input': 'رمز مشترک پل (32 تا 512 نویسه)',
-  'web.payment_gateway_custom_secret_too_short': 'رمز مشترک پل باید دست‌کم 32 نویسه باشد.',
+  'web.payment_gateway_custom_secret_input': 'رمز مشترک پل (۳۲ تا ۵۱۲ نویسه)',
+  'web.payment_gateway_custom_secret_too_short': 'رمز مشترک پل باید دست‌کم ۳۲ نویسه باشد.',
   'web.payment_gateway_custom_endpoint_title': 'نشانی پل درگاه',
   'web.payment_gateway_custom_endpoint_hint':
     'ابتدا نشانی پایهٔ پل را با https و بدون پارامتر ذخیره کنید، مانند https://pay.example.com/nexa. ثبت نخستین نشانی یا تغییر میزبان یا پورت، رمز قبلی را پاک می‌کند. سپس رمز مشترک پل را وارد کنید.',
   'web.payment_gateway_custom_base_url': 'نشانی پایهٔ پل (https)',
   'web.payment_gateway_custom_allowlist': 'نشانی‌های مجاز اعلان پل (اختیاری)',
   'web.payment_gateway_custom_allowlist_hint':
-    'هر خط یک نشانی IP یا محدودهٔ CIDR (حداکثر 32 مورد). خالی یعنی بدون بررسی نشانی؛ امضای اعلان همیشه بررسی می‌شود.',
+    'هر خط یک نشانی IP یا محدودهٔ CIDR (حداکثر ۳۲ مورد). خالی یعنی بدون بررسی نشانی؛ امضای اعلان همیشه بررسی می‌شود.',
   'web.payment_gateway_custom_endpoint_save': 'ذخیرهٔ نشانی پل',
   'web.payment_gateway_custom_endpoint_saved': 'نشانی پل ذخیره شد.',
   'web.payment_gateway_custom_endpoint_active':
@@ -626,7 +631,7 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_gateway_endpoint_refused_address':
     'این نصب به این نشانی درخواست نمی‌فرستد (نشانی محلی، داخلی یا شبکهٔ خود نکسا).',
   'web.payment_gateway_endpoint_refused_allowlist':
-    'فهرست نشانی‌های مجاز پذیرفته نشد: هر خط یک IP یا CIDR، حداکثر 32 مورد.',
+    'فهرست نشانی‌های مجاز پذیرفته نشد: هر خط یک IP یا CIDR، حداکثر ۳۲ مورد.',
   'web.payment_gateway_hidden_until': 'پنهان‌شده تا (سقف روزانهٔ درگاه)',
   'web.payment_gateway_provider_payment_id': 'شناسهٔ پرداخت در درگاه',
   'web.payment_gateway_centralpay_hint':
@@ -645,7 +650,7 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_gateway_check_failed': 'اتصال ناموفق',
   'web.compensation_reason_panel_full': 'تکمیل ظرفیت پنل',
   'web.payment_account_holder_short': 'صاحب کارت',
-  'web.payment_account_card_format': '16 رقم، فارسی یا انگلیسی. فاصله و خط تیره مجاز است.',
+  'web.payment_account_card_format': '۱۶ رقم، فارسی یا انگلیسی. فاصله و خط تیره مجاز است.',
   'web.payment_account_iban_optional': 'شماره شبا (اختیاری)',
   'web.payment_account_iban_note': 'اگر خالی باشد، شبا به مشتری نشان داده نمی‌شود.',
   'web.payment_account_edit_note':

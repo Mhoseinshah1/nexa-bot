@@ -1,3 +1,4 @@
+import { persianDigits } from '../digits';
 import type { SupportAiProvider } from '@nexa/contracts';
 
 /**
@@ -28,5 +29,5 @@ export const SUPPORT_AI_OTHER_MODEL = '__other__';
 export function supportUsageEstimate(micros: string | null | undefined): string | null {
   if (micros == null) return null;
   const digits = micros.padStart(7, '0');
-  return `$${digits.slice(0, -6)}.${digits.slice(-6)}`;
+  return persianDigits(`$${digits.slice(0, -6)}.${digits.slice(-6)}`);
 }

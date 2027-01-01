@@ -296,7 +296,7 @@ export function ProductCategoriesPage({
       key: 'products',
       header: t('web.category_products'),
       align: 'end',
-      render: (row) => <span className="num">{row.productCount}</span>,
+      render: (row) => <span className="num">{formatNumber(row.productCount)}</span>,
     },
     {
       key: 'status',

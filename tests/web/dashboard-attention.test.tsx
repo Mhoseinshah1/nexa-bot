@@ -132,7 +132,7 @@ describe('the attention queue', () => {
     ]);
     // Stalled = LEASE_EXPIRED + UNANNOUNCED (disjoint reasons): 3.
     const stuck = within(list).getByText(t('web.dash_attn_stuck_operations')).closest('a');
-    expect(stuck?.textContent).toContain('3');
+    expect(stuck?.textContent).toContain('۳');
     expect(within(list).getByText(t('web.dash_attn_handoffs'))).toBeTruthy();
   });
 
@@ -142,7 +142,7 @@ describe('the attention queue', () => {
     const list = await queue();
     await waitFor(() => expect(hrefs(list)).toContain('/payments?queue=RECEIPT_REVIEW'));
     const row = within(list).getByText(t('web.dash_attn_receipts_review')).closest('a');
-    expect(row?.textContent).toContain('3');
+    expect(row?.textContent).toContain('۳');
     // After the UNKNOWN outcomes, before the reconcilable ones: money waiting on a person.
     expect(hrefs(list).slice(0, 2)).toEqual([
       '/payments?queue=UNKNOWN',

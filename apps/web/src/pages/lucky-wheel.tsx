@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { WheelPreview } from './wheel-preview';
 import type { ReactNode } from 'react';
 import { useId, useRef, useState } from 'react';
@@ -453,7 +454,10 @@ function WheelSettings({
           {config.publishedVersion !== null && (
             <KV
               items={[
-                [t('web.lucky_wheel_published_version'), <Num value={config.publishedVersion} />],
+                [
+                  t('web.lucky_wheel_published_version'),
+                  <Ltr mono={false}>{config.publishedVersion}</Ltr>,
+                ],
               ]}
             />
           )}
@@ -524,7 +528,7 @@ function PrizeTable({
     {
       key: 'title',
       header: t('web.lucky_wheel_row_title'),
-      render: (row) => row.title,
+      render: (row) => titleText(row.title),
       wrap: true,
     },
     {

@@ -1436,12 +1436,12 @@ export function setAdminTelegramBinding(input: {
 async function authedGet<T>(
   path: string,
   schema: { parse: (v: unknown) => T },
-  options: { absolute?: boolean; cache?: RequestCache } = {},
+  options: { absolute?: boolean; cache?: RequestCache; headers?: Record<string, string> } = {},
 ): Promise<T> {
   const response = await fetch(options.absolute === true ? path : `${API_PREFIX}${path}`, {
     ...(options.cache === undefined ? {} : { cache: options.cache }),
     credentials: 'same-origin',
-    headers: { accept: 'application/json' },
+    headers: { accept: 'application/json', ...options.headers },
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) throw toApiError(response.status, payload);
@@ -7340,6 +7340,7 @@ export function savePanelBlock(panelId: string, command: PanelBlockAdminCommand)
 
 import {
   DIGITAL_ADMIN_ORDER_ROUTES,
+  DIGITAL_ORDER_SUMMARY_HEADER,
   digitalAdminOrderDetailSchema,
   digitalAdminOrderPageSchema,
   type DigitalAdminOrderFilters,
@@ -7352,7 +7353,9 @@ export function fetchDigitalAdminOrders(cursor: string | null, filters: DigitalA
   }
   if (cursor !== null) params.set('cursor', cursor);
   const query = params.size === 0 ? '' : `?${params.toString()}`;
-  return authedGet(DIGITAL_ADMIN_ORDER_ROUTES.list + query, digitalAdminOrderPageSchema);
+  return authedGet(DIGITAL_ADMIN_ORDER_ROUTES.list + query, digitalAdminOrderPageSchema, {
+    headers: { [DIGITAL_ORDER_SUMMARY_HEADER]: '1' },
+  });
 }
 
 export function closeUncertainDigitalPayment(input: CloseUncertainDigitalPaymentRequest) {

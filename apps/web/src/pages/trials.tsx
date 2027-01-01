@@ -1,3 +1,4 @@
+import { confirmedCount, persianDigits } from '../digits';
 import { useLoadedSearch } from '../ui/loaded-search';
 import { useState } from 'react';
 import { ListFreshness } from '../ui/list-search';
@@ -23,7 +24,7 @@ import {
   fetchTrialResets,
   fetchTrialPanels,
 } from '../api/client';
-import { formatTimestampNumeric } from '../format';
+import { formatTimestampNumeric, formatNumber } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { t } from '../i18n/web.fa';
 import { useLinkHandler } from '../router';
@@ -152,13 +153,14 @@ function PanelTrialsCard({
       render: (row) => {
         if (row.trial.trafficBytes === null) return '—';
         const traffic = trafficInputOf(BigInt(row.trial.trafficBytes));
-        return `${traffic.amount} ${t(traffic.unit === 'GB' ? 'web.panel_trial_unit_gb' : 'web.panel_trial_unit_mb')}`;
+        return `${persianDigits(String(traffic.amount))} ${t(traffic.unit === 'GB' ? 'web.panel_trial_unit_gb' : 'web.panel_trial_unit_mb')}`;
       },
     },
     {
       key: 'hours',
       header: t('web.trials_panel_hours'),
-      render: (row) => (row.trial.durationHours === null ? '—' : String(row.trial.durationHours)),
+      render: (row) =>
+        row.trial.durationHours === null ? '—' : formatNumber(row.trial.durationHours),
     },
     {
       key: 'state',
@@ -270,13 +272,13 @@ function OverridesCard({ mayView }: { mayView: boolean }) {
         </a>
       ),
     },
-    { key: 'limit', header: t('web.trial_override'), render: (row) => String(row.limit) },
-    { key: 'used', header: t('web.trial_used'), render: (row) => String(row.used) },
+    { key: 'limit', header: t('web.trial_override'), render: (row) => formatNumber(row.limit) },
+    { key: 'used', header: t('web.trial_used'), render: (row) => formatNumber(row.used) },
     {
       key: 'remaining',
       header: t('web.trial_remaining'),
       render: (row) => (
-        <Badge tone={row.remaining > 0 ? 'ok' : 'neutral'}>{String(row.remaining)}</Badge>
+        <Badge tone={row.remaining > 0 ? 'ok' : 'neutral'}>{formatNumber(row.remaining)}</Badge>
       ),
     },
     {
@@ -346,13 +348,15 @@ function ResetButton({ mayReset }: { mayReset: boolean }) {
     },
   });
 
+  const expectedGrants = confirmedCount(typed, preview?.affectedGrants);
   const execute = useMutation({
     mutationFn: () => {
+      if (preview === null || expectedGrants === null) throw new Error('preview');
       // The fingerprint binds the confirmation to the SET the preview showed, not only
       // to its size (Codex, PR #65). It is the server's, carried back unchanged.
       const body = {
-        expectedGrants: Number(typed.trim()),
-        expectedFingerprint: preview?.fingerprint ?? '',
+        expectedGrants,
+        expectedFingerprint: preview.fingerprint,
         reason: reason.trim(),
       };
       return executeTrialReset({ ...body, idempotencyKey: submission.current(body) });
@@ -402,7 +406,7 @@ function ResetButton({ mayReset }: { mayReset: boolean }) {
   const confirmed =
     preview !== null &&
     preview.affectedGrants > 0 &&
-    typed.trim() === String(preview.affectedGrants) &&
+    expectedGrants !== null &&
     reason.trim() !== '';
 
   return (
@@ -432,8 +436,8 @@ function ResetButton({ mayReset }: { mayReset: boolean }) {
               <>
                 <KV
                   items={[
-                    [t('web.trials_reset_affected'), String(preview.affectedGrants)],
-                    [t('web.trials_reset_customers'), String(preview.affectedCustomers)],
+                    [t('web.trials_reset_affected'), formatNumber(preview.affectedGrants)],
+                    [t('web.trials_reset_customers'), formatNumber(preview.affectedCustomers)],
                   ]}
                 />
                 <h3 className="ca-subhead">{t('web.trials_reset_sample')}</h3>
@@ -449,7 +453,7 @@ function ResetButton({ mayReset }: { mayReset: boolean }) {
                     {
                       key: 'grants',
                       header: t('web.trials_reset_grants'),
-                      render: (row) => String(row.grants),
+                      render: (row) => formatNumber(row.grants),
                     },
                   ]}
                   rows={preview.sample}
@@ -529,12 +533,12 @@ function HistoryCard({ mayView }: { mayView: boolean }) {
     {
       key: 'grants',
       header: t('web.trials_reset_affected'),
-      render: (row) => String(row.affectedGrants),
+      render: (row) => formatNumber(row.affectedGrants),
     },
     {
       key: 'customers',
       header: t('web.trials_reset_customers'),
-      render: (row) => String(row.affectedCustomers),
+      render: (row) => formatNumber(row.affectedCustomers),
     },
     { key: 'reason', header: t('web.trials_history_reason'), render: (row) => row.reason },
     {

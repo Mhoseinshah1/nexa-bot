@@ -39,6 +39,22 @@ describe('the touch tokens', () => {
    * not in the gate; this keeps a revert of any one of them from passing it silently.
    */
   it.each([
+    ['glass-touch.css', '.glass-ui #main .action-panel .ws-actions button'],
+    ['glass-touch.css', '.glass-ui #main .r3-cat .cicon-cell'],
+    ['glass-touch.css', '.glass-ui #main .record-ref a.lk'],
+    ['glass-touch.css', '.glass-ui #main .ops-chips button'],
+    ['glass-touch.css', '.glass-ui #main .ident-block .meta > a'],
+    ['glass-touch.css', '.glass-ui #main .settings-section-head > button'],
+    ['glass-touch.css', '.glass-ui #main .more-toggle'],
+    ['glass-touch.css', '.glass-ui #main #appearance-panel .ba-test .toolbar .btn'],
+    ['glass-touch.css', '.glass-ui #main .miniapp-appearance-visible'],
+    ['glass-touch.css', '.glass-ui #main .sr-compact-select'],
+    ['glass-touch.css', '.glass-ui #main .sr-category'],
+    ['glass-touch.css', '.glass-ui #main .sr-feature-link'],
+    ['glass-touch.css', '.glass-ui #main .fee-line input'],
+    ['glass-touch.css', '.glass-ui #main .fee-line select'],
+    ['glass-touch.css', '.glass-ui #main .r3-excerpt > button'],
+    ['glass-touch.css', '.glass-ui #main .date-field-clear'],
     ['pages/commerce-b.css', '.aud-segment'],
     ['pages/commerce-a.css', '.c360-nav a'],
     ['pages/commerce-a.css', '.c360ws-half-head a'],

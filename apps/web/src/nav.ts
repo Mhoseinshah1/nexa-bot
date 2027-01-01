@@ -689,6 +689,16 @@ export const NAV: readonly NavEntry[] = [
     group: 'web.navgroup_system',
   },
   {
+    // R11: the look of this console on this device. Nothing here reaches the server, so every
+    // administrator has it.
+    id: 'admin-themes',
+    path: '/admin-themes',
+    label: 'web.nav_admin_themes',
+    icon: 'palette',
+    permission: null,
+    group: 'web.navgroup_system',
+  },
+  {
     id: 'features',
     path: '/features',
     label: 'web.nav_features',

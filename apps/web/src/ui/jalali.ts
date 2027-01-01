@@ -10,6 +10,7 @@
  * Pure functions only. No Persian text lives here: month and weekday names are catalogue
  * keys (`JALALI_MONTH_KEYS`, `JALALI_WEEKDAY_KEYS`) that `date-field.tsx` renders.
  */
+import { persianDigits } from '../digits';
 import type { WebKey } from '../i18n/web.fa';
 
 export interface JalaliDate {
@@ -223,12 +224,11 @@ export const JALALI_WEEKDAY_KEYS: readonly WebKey[] = [
 ];
 
 /**
- * A number or text as the admin draws digits: Latin, never grouped (a year reads as four digits).
- * The owner's decision (R11): Latin digits everywhere; only the Jalali CALENDAR stays. Any
- * Persian digit that reaches here is normalised, so a date field never draws U+06F0-U+06F9.
+ * A number or text as the admin draws digits, never grouped (a year reads as four digits). Any
+ * Arabic-Indic digit that reaches here is normalised first.
  */
 export function plainDigits(value: number | string): string {
-  return latinDigits(String(value));
+  return persianDigits(latinDigits(String(value)));
 }
 
 /** Persian or Arabic-Indic digits back to Latin ones, for typed input. */

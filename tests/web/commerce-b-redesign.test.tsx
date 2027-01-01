@@ -185,7 +185,7 @@ describe('the broadcast send', () => {
     fireEvent.click(send);
 
     const dialog = screen.getByRole('alertdialog');
-    expect(dialog.textContent).toContain('12');
+    expect(dialog.textContent).toContain('۱۲');
     fireEvent.click(within(dialog).getByRole('button', { name: t('web.cb_cancel') }));
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(posts(api, '/launch')).toHaveLength(0);

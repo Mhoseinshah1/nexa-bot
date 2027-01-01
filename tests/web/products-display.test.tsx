@@ -51,30 +51,30 @@ describe('the product display editors', () => {
     fireEvent.click(addLocation);
     fireEvent.click(addLocation);
     fireEvent.click(addLocation);
-    fireEvent.change(screen.getByLabelText('لوکیشن 1'), { target: { value: 'Germany' } });
-    fireEvent.change(screen.getByLabelText('لوکیشن 2'), { target: { value: 'Netherlands' } });
-    fireEvent.change(screen.getByLabelText('لوکیشن 3'), { target: { value: 'Finland' } });
+    fireEvent.change(screen.getByLabelText('لوکیشن ۱'), { target: { value: 'Germany' } });
+    fireEvent.change(screen.getByLabelText('لوکیشن ۲'), { target: { value: 'Netherlands' } });
+    fireEvent.change(screen.getByLabelText('لوکیشن ۳'), { target: { value: 'Finland' } });
 
     // Two features, and the second is then moved above the first.
     const addFeature = screen.getByRole('button', { name: /افزودن ویژگی/u });
     fireEvent.click(addFeature);
     fireEvent.click(addFeature);
-    fireEvent.change(screen.getByLabelText('ویژگی 1'), { target: { value: 'No logs' } });
-    fireEvent.change(screen.getByLabelText('ویژگی 2'), { target: { value: 'Unlimited devices' } });
+    fireEvent.change(screen.getByLabelText('ویژگی ۱'), { target: { value: 'No logs' } });
+    fireEvent.change(screen.getByLabelText('ویژگی ۲'), { target: { value: 'Unlimited devices' } });
 
     /*
      * The move buttons are the ListEditor's, labelled by position. Both lists are on
      * the page, so the feature editor's buttons are found INSIDE the feature row rather
      * than by name alone — the location editor has a "move up — 2" too.
      */
-    const featureRow = screen.getByLabelText('ویژگی 2').closest('.list-editor-row');
+    const featureRow = screen.getByLabelText('ویژگی ۲').closest('.list-editor-row');
     if (featureRow === null) throw new Error('no editor row around the second feature');
     fireEvent.click(
       within(featureRow as HTMLElement).getByRole('button', { name: /انتقال به بالا/u }),
     );
 
     // And the third location is moved up once, so the list is no longer typing order.
-    const locationRow = screen.getByLabelText('لوکیشن 3').closest('.list-editor-row');
+    const locationRow = screen.getByLabelText('لوکیشن ۳').closest('.list-editor-row');
     if (locationRow === null) throw new Error('no editor row around the third location');
     fireEvent.click(
       within(locationRow as HTMLElement).getByRole('button', { name: /انتقال به بالا/u }),
@@ -119,8 +119,8 @@ describe('the product display editors', () => {
     renderPage(<ProductDetailPage id={ID} mayEdit denied={false} />);
     await openTab('نمایش در ربات');
 
-    expect(screen.queryByLabelText('لوکیشن 1')).toBeNull();
-    expect(screen.queryByLabelText('ویژگی 1')).toBeNull();
+    expect(screen.queryByLabelText('لوکیشن ۱')).toBeNull();
+    expect(screen.queryByLabelText('ویژگی ۱')).toBeNull();
     expect(screen.getByText(/لوکیشنی نوشته نشده است/u)).toBeInTheDocument();
     expect(screen.getByText(/ویژگی‌ای نوشته نشده است/u)).toBeInTheDocument();
     expect((screen.getByLabelText('برچسب لوکیشن سرویس') as HTMLInputElement).value).toBe('');
@@ -156,9 +156,9 @@ describe('the product display editors', () => {
     ]);
 
     // The editors hold the same values in the same order.
-    expect((screen.getByLabelText('لوکیشن 1') as HTMLInputElement).value).toBe('🇫🇮 Finland');
-    expect((screen.getByLabelText('لوکیشن 2') as HTMLInputElement).value).toBe('🇩🇪 Germany');
-    expect((screen.getByLabelText('ویژگی 1') as HTMLInputElement).value).toBe('• No logs');
+    expect((screen.getByLabelText('لوکیشن ۱') as HTMLInputElement).value).toBe('🇫🇮 Finland');
+    expect((screen.getByLabelText('لوکیشن ۲') as HTMLInputElement).value).toBe('🇩🇪 Germany');
+    expect((screen.getByLabelText('ویژگی ۱') as HTMLInputElement).value).toBe('• No logs');
     const label = screen.getByLabelText('برچسب لوکیشن سرویس') as HTMLInputElement;
     expect(label.value).toBe('Helsinki');
 
@@ -181,7 +181,7 @@ describe('the product display editors', () => {
     expect(await screen.findByText(/هر لوکیشن باید یک خط غیرخالی/u)).toBeInTheDocument();
     expect(screen.getByText('ذخیرهٔ تغییرات')).toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText('لوکیشن 1'), { target: { value: 'Germany' } });
+    fireEvent.change(screen.getByLabelText('لوکیشن ۱'), { target: { value: 'Germany' } });
     expect(screen.getByText('ذخیرهٔ تغییرات')).not.toBeDisabled();
 
     // `maxLength` stops typing past the bound; a pasted value is refused by the same rule.

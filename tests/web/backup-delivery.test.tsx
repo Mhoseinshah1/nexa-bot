@@ -81,7 +81,7 @@ describe('a backup run’s delivery, part by part (NEXA-BACKUP-DELIVERY)', () =>
     const items = within(list).getAllByRole('listitem');
     expect(items).toHaveLength(5);
     expect(items[0]?.textContent).toContain(t('web.backup_reason_connection_reset'));
-    expect(items[0]?.textContent).toContain(t('web.backup_part_attempts').replace('{n}', '3'));
+    expect(items[0]?.textContent).toContain(t('web.backup_part_attempts').replace('{n}', '۳'));
     expect(items[1]?.textContent).toContain(t('web.backup_part_waiting'));
     // Without backup.run there is no button, whatever the server says.
     expect(screen.queryByRole('button', { name: t('web.backup_redeliver') })).toBeNull();

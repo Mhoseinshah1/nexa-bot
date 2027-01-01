@@ -41,7 +41,7 @@ export const WEB_FA_PRODUCTS = {
     'متن ساده. خطی که با - شروع شود فهرست می‌شود، خطی که با عدد و نقطه شروع شود یک مرحله است، و [متن](https://…) یک پیوند. خط خالی پاراگراف‌ها را جدا می‌کند.',
   'web.client_apps_order': 'ترتیب',
   'web.client_apps_sort_hint': 'عدد کوچک‌تر بالاتر نشان داده می‌شود.',
-  'web.client_apps_sort_invalid': 'ترتیب باید عددی صحیح از 0 تا 100٬000 باشد.',
+  'web.client_apps_sort_invalid': 'ترتیب باید عددی صحیح از ۰ تا ۱۰۰٬۰۰۰ باشد.',
   'web.client_apps_status': 'وضعیت',
   'web.client_apps_enabled': 'فعال',
   'web.client_apps_disabled': 'غیرفعال',
@@ -80,7 +80,7 @@ export const WEB_FA_PRODUCTS = {
   'web.client_apps_image_save_first': 'برای افزودن تصویر، ابتدا برنامه را ذخیره کنید.',
   'web.client_apps_image_file': 'فایل تصویر',
   'web.client_apps_image_file_hint':
-    'PNG یا JPEG، حداکثر 512 کیلوبایت، هر ضلع بین 16 تا 2048 پیکسل. SVG پذیرفته نمی‌شود.',
+    'PNG یا JPEG، حداکثر ۵۱۲ کیلوبایت، هر ضلع بین ۱۶ تا ۲۰۴۸ پیکسل. SVG پذیرفته نمی‌شود.',
   'web.client_apps_image_upload': 'بارگذاری تصویر',
   'web.client_apps_image_uploading': 'در حال بارگذاری…',
   'web.client_apps_image_clear': 'حذف تصویر',
@@ -93,11 +93,11 @@ export const WEB_FA_PRODUCTS = {
   'web.client_apps_image_dimensions': 'ابعاد (پیکسل)',
   'web.client_apps_image_invalid_type': 'فقط فایل PNG یا JPEG پذیرفته می‌شود.',
   'web.client_apps_image_empty': 'فایل خالی است.',
-  'web.client_apps_image_too_large': 'اندازهٔ فایل بیش از 512 کیلوبایت است.',
+  'web.client_apps_image_too_large': 'اندازهٔ فایل بیش از ۵۱۲ کیلوبایت است.',
   'web.client_apps_image_mismatch': 'محتوای فایل با نوع اعلام‌شده‌اش هم‌خوانی ندارد.',
   'web.client_apps_image_unreadable': 'ابعاد تصویر خوانده نشد؛ فایل ناقص یا خراب است.',
   'web.client_apps_image_bad_dimensions':
-    'هر ضلع تصویر باید بین 16 تا 2048 پیکسل باشد و ضلع بلندتر بیش از 20 برابر ضلع کوتاه‌تر نباشد.',
+    'هر ضلع تصویر باید بین ۱۶ تا ۲۰۴۸ پیکسل باشد و ضلع بلندتر بیش از ۲۰ برابر ضلع کوتاه‌تر نباشد.',
   // UX Batch 01 item 6 — «افزودن ویدیو از تلگرام».
   'web.client_apps_video_title': 'ویدیوی آموزشی',
   'web.client_apps_video_hint':
@@ -304,26 +304,26 @@ export const WEB_FA_PRODUCTS = {
    */
   'web.product_display_locations': 'لوکیشن‌ها',
   'web.product_display_locations_hint':
-    'دادهٔ داخلی محصول؛ پیش‌فاکتور پیش‌فرض به جای آن «توضیح» را نشان می‌دهد. هر خط یک لوکیشن، حداکثر 30 خط و هر خط تا 60 نویسه. سرویس روی پنلِ انتخاب‌شده در بالا ساخته می‌شود، نه بر اساس این متن.',
+    'دادهٔ داخلی محصول؛ پیش‌فاکتور پیش‌فرض به جای آن «توضیح» را نشان می‌دهد. هر خط یک لوکیشن، حداکثر ۳۰ خط و هر خط تا ۶۰ نویسه. سرویس روی پنلِ انتخاب‌شده در بالا ساخته می‌شود، نه بر اساس این متن.',
   'web.product_display_locations_empty':
     'لوکیشنی نوشته نشده است؛ این بخش در پیش‌فاکتور نمایش داده نمی‌شود.',
   'web.product_display_add_location': 'افزودن لوکیشن',
   'web.product_display_location_n': 'لوکیشن',
   'web.product_display_features': 'ویژگی‌ها',
   'web.product_display_features_hint':
-    'دادهٔ داخلی محصول؛ پیش‌فاکتور پیش‌فرض به جای آن «توضیح» را نشان می‌دهد. هر خط یک ویژگی، حداکثر 30 خط و هر خط تا 200 نویسه.',
+    'دادهٔ داخلی محصول؛ پیش‌فاکتور پیش‌فرض به جای آن «توضیح» را نشان می‌دهد. هر خط یک ویژگی، حداکثر ۳۰ خط و هر خط تا ۲۰۰ نویسه.',
   'web.product_display_features_empty':
     'ویژگی‌ای نوشته نشده است؛ این بخش در پیش‌فاکتور نمایش داده نمی‌شود.',
   'web.product_display_add_feature': 'افزودن ویژگی',
   'web.product_display_feature_n': 'ویژگی',
   'web.product_display_location_label': 'برچسب لوکیشن سرویس',
   'web.product_display_location_label_hint':
-    'برچسب کوتاهی که کارت تحویل و کارت سرویس به‌عنوان لوکیشن سرویس نشان می‌دهند، تا 60 نویسه. خالی یعنی نمایش داده نمی‌شود.',
+    'برچسب کوتاهی که کارت تحویل و کارت سرویس به‌عنوان لوکیشن سرویس نشان می‌دهند، تا ۶۰ نویسه. خالی یعنی نمایش داده نمی‌شود.',
   'web.product_display_problem_locations':
-    'هر لوکیشن باید یک خط غیرخالی و حداکثر 60 نویسه باشد و بیش از 30 لوکیشن مجاز نیست.',
+    'هر لوکیشن باید یک خط غیرخالی و حداکثر ۶۰ نویسه باشد و بیش از ۳۰ لوکیشن مجاز نیست.',
   'web.product_display_problem_features':
-    'هر ویژگی باید یک خط غیرخالی و حداکثر 200 نویسه باشد و بیش از 30 ویژگی مجاز نیست.',
-  'web.product_display_problem_label': 'برچسب لوکیشن سرویس باید یک خط و حداکثر 60 نویسه باشد.',
+    'هر ویژگی باید یک خط غیرخالی و حداکثر ۲۰۰ نویسه باشد و بیش از ۳۰ ویژگی مجاز نیست.',
+  'web.product_display_problem_label': 'برچسب لوکیشن سرویس باید یک خط و حداکثر ۶۰ نویسه باشد.',
   'web.trial_card_title': 'سرویس آزمایشی',
   'web.trial_feature_off':
     'سرویس تست فعلاً روی هیچ پنلی روشن نیست؛ این اعداد تا روشن شدن آن روی دست‌کم یک پنل به کار نمی‌آیند.',
@@ -409,7 +409,7 @@ export const WEB_FA_PRODUCTS = {
   'web.rule_cancel_edit': 'انصراف',
   'web.rule_created_inactive':
     'قاعدهٔ تازه غیرفعال ساخته می‌شود و تا فعالش نکنید روی هیچ سفارشی اثر ندارد.',
-  'web.rule_problem_label': 'عنوان نمی‌تواند خالی یا بلندتر از 80 نویسه باشد.',
+  'web.rule_problem_label': 'عنوان نمی‌تواند خالی یا بلندتر از ۸۰ نویسه باشد.',
   'web.rule_problem_applies_to': 'دست‌کم یک کاربرد را انتخاب کنید.',
   'web.rule_problem_product': 'یک محصول انتخاب کنید یا شناسهٔ معتبرش را وارد کنید.',
   'web.rule_problem_category': 'یک دسته انتخاب کنید یا شناسهٔ معتبرش را وارد کنید.',
@@ -463,8 +463,8 @@ export const WEB_FA_PRODUCTS = {
     'تا بسته‌ای تعریف و فعال نشود، دکمهٔ خرید آن در ربات برای مشتری نمایش داده نمی‌شود.',
   'web.extra_packages_amount_gb': 'مقدار (گیگابایت)',
   'web.extra_packages_amount_days': 'مقدار (روز)',
-  'web.extra_packages_amount_gb_hint': 'عدد مثبت، حداکثر با دو رقم اعشار؛ مثلاً 10 یا 2٫5.',
-  'web.extra_packages_amount_days_hint': 'عدد صحیح مثبت (روز)؛ مثلاً 30.',
+  'web.extra_packages_amount_gb_hint': 'عدد مثبت، حداکثر با دو رقم اعشار؛ مثلاً ۱۰ یا ۲٫۵.',
+  'web.extra_packages_amount_days_hint': 'عدد صحیح مثبت (روز)؛ مثلاً ۳۰.',
   'web.extra_packages_price': 'قیمت بسته',
   'web.extra_packages_price_hint':
     'عدد صحیح بیشتر از صفر. قیمت را خودتان تعیین می‌کنید؛ بدون قیمت، بسته فعال نمی‌شود.',
@@ -489,7 +489,7 @@ export const WEB_FA_PRODUCTS = {
   'web.extra_devices_currency': 'واحد پول',
   'web.extra_devices_max_quantity': 'حداکثر قابل خرید',
   'web.extra_devices_max_quantity_hint':
-    'بیشترین تعداد کاربر اضافه‌ای که یک سرویس روی هم می‌تواند بخرد؛ عددی بین 1 تا {max}.',
+    'بیشترین تعداد کاربر اضافه‌ای که یک سرویس روی هم می‌تواند بخرد؛ عددی بین ۱ تا {max}.',
   'web.extra_devices_scope': 'پنل / محصول',
   'web.extra_devices_scope_panel': 'پنل',
   'web.extra_devices_scope_product': 'محصول',
@@ -605,22 +605,22 @@ export const WEB_FA_PRODUCTS = {
   'web.custom_service_minimum_days': 'حداقل مدت (روز)',
   'web.custom_service_maximum_days': 'حداکثر مدت (روز)',
   'web.custom_service_bound_gb_hint':
-    'حداکثر با دو رقم اعشار، بزرگ‌تر از صفر، مثلاً 10.25. هر دو مرز جزو بازه‌اند.',
-  'web.custom_service_bound_days_hint': 'عدد صحیح از 1 تا 3650. هر دو مرز جزو بازه‌اند.',
+    'حداکثر با دو رقم اعشار، بزرگ‌تر از صفر، مثلاً ۱۰٫۲۵. هر دو مرز جزو بازه‌اند.',
+  'web.custom_service_bound_days_hint': 'عدد صحیح از ۱ تا ۳۶۵۰. هر دو مرز جزو بازه‌اند.',
   'web.custom_service_price_per_gb': 'قیمت هر گیگابایت',
   'web.custom_service_price_per_day': 'قیمت هر روز',
   'web.custom_service_price_hint':
     'به کوچک‌ترین واحد پول فروش، عدد صحیح مثبت؛ قیمت صفر پذیرفته نمی‌شود.',
   'web.custom_service_problem_label': 'عنوان بیش از حد بلند است.',
   'web.custom_service_problem_volume_bound':
-    'مرزهای حجم باید عددی بزرگ‌تر از صفر با حداکثر دو رقم اعشار باشند (مثلاً 10.25).',
-  'web.custom_service_problem_days_bound': 'مرزهای مدت باید عدد صحیح از 1 تا 3650 روز باشند.',
+    'مرزهای حجم باید عددی بزرگ‌تر از صفر با حداکثر دو رقم اعشار باشند (مثلاً ۱۰٫۲۵).',
+  'web.custom_service_problem_days_bound': 'مرزهای مدت باید عدد صحیح از ۱ تا ۳۶۵۰ روز باشند.',
   'web.custom_service_problem_range': 'بیشینه نباید از کمینه کمتر باشد.',
   'web.custom_service_problem_price': 'قیمت باید عدد صحیح مثبت باشد.',
   'web.custom_service_problem_tier': 'یک سطح نمایندگی انتخاب کنید.',
   'web.custom_service_problem_customer': 'شناسهٔ مشتری معتبر نیست.',
   'web.custom_service_problem_panel': 'پنل معتبری انتخاب کنید.',
-  'web.custom_service_problem_location_label': 'عنوان لوکیشن را وارد کنید (حداکثر 64 نویسه).',
+  'web.custom_service_problem_location_label': 'عنوان لوکیشن را وارد کنید (حداکثر ۶۴ نویسه).',
   'web.custom_service_volume': 'حجم',
   'web.custom_service_days': 'مدت',
   'web.custom_service_volume_price': 'قیمت حجم',

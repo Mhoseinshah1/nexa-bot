@@ -1,0 +1,37 @@
+/*
+ * Figures (R11): Persian digits keep their natural width in text and on cards, and equal widths
+ * where a column of them is compared.
+ */
+:root
+  :is(.tbl, table, [role='table'], [role='grid'])
+  :is(
+    th,
+    td,
+    [role='cell'],
+    [role='gridcell'],
+    .num,
+    .money,
+    .signed,
+    .order-user,
+    .record-ref,
+    .val,
+    bdi,
+    .badge
+  ),
+:root .mono {
+  font-variant-numeric: tabular-nums !important;
+}
+:root
+  :is(.dash-kpi, .dash-ops, .stat, .head-stats, .dash-updated, .ap-total, h1, h2, h3)
+  :is(.num, .money, .val, .signed, bdi, .v, .dash-kpi-val),
+:root .dash-kpi-val {
+  font-variant-numeric: proportional-nums;
+  letter-spacing: normal;
+}
+
+/* A list drawn as cards has no column of figures to line up. */
+@media (max-width: 820px) {
+  :root .tbl-wrap.stack .tbl :is(td, .num, .money, .val, .signed, bdi) {
+    font-variant-numeric: proportional-nums !important;
+  }
+}

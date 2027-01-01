@@ -1,3 +1,4 @@
+import { typedFigure } from '../../apps/web/src/digits';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -61,12 +62,12 @@ describe('«متن‌ها» is paged ten at a time (S8)', () => {
     stubApi([{ url: '/templates', body: { templates: keys.map(view), total: 23 } }]);
     renderPage(<ContentPage mayEdit denied={false} />);
     const info = await screen.findByTestId('counted-pager-info');
-    expect(info.textContent).toContain('1–10');
-    expect(info.textContent).toContain('23');
+    expect(info.textContent).toContain('۱–۱۰');
+    expect(info.textContent).toContain('۲۳');
     const shownOnFirst = keys.filter((key) => !itemHidden(key));
     expect(shownOnFirst).toHaveLength(10);
     fireEvent.click(screen.getByRole('button', { name: t('web.page_next_aria') }));
-    expect(screen.getByTestId('counted-pager-info').textContent).toContain('11–20');
+    expect(screen.getByTestId('counted-pager-info').textContent).toContain('۱۱–۲۰');
     const shownOnSecond = keys.filter((key) => !itemHidden(key));
     expect(shownOnSecond).toHaveLength(10);
     expect(shownOnSecond.some((key) => shownOnFirst.includes(key))).toBe(false);
@@ -114,12 +115,12 @@ describe('«گروه گزارش‌ها»: the report types are accordions (item 
     expect(topics.every((one) => !(one as HTMLDetailsElement).open)).toBe(true);
     // The topic holding the switched-off type counts one fewer than it has.
     const counts = topics.map((one) => one.querySelector('.ops-log-topic-count')?.textContent);
-    expect(counts.some((text) => /(\d+) \/ (\d+)/u.test(text ?? ''))).toBe(true);
+    expect(counts.some((text) => /([۰-۹]+) \/ ([۰-۹]+)/u.test(text ?? ''))).toBe(true);
     const short = topics.filter((one) => {
-      const match = /(\d+)\s*\/\s*(\d+)/u.exec(
+      const match = /([۰-۹]+)\s*\/\s*([۰-۹]+)/u.exec(
         one.querySelector('.ops-log-topic-count')?.textContent ?? '',
       );
-      return match !== null && Number(match[1]) < Number(match[2]);
+      return match !== null && Number(typedFigure(match[1]!)) < Number(typedFigure(match[2]!));
     });
     expect(short).toHaveLength(1);
   });
@@ -191,7 +192,7 @@ describe('the small rules', () => {
       { key: 'b', label: 'کیف پول', value: 1 },
     ];
     const { container, rerender } = renderPage(<Donut caption="c" slices={slices} />);
-    expect(container.textContent).toContain('75');
+    expect(container.textContent).toContain('۷۵');
     rerender(<Donut caption="c" slices={slices} shares={false} />);
     expect(container.querySelector('.donut-legend')?.textContent).not.toContain(
       t('web.percent_sign'),
@@ -215,8 +216,8 @@ describe('the small rules', () => {
   });
 
   it('groups a decimal rate like every other figure (the FX card drew 98450 and 1640.83)', () => {
-    expect(formatDecimalText('98450')).toBe('98,450');
-    expect(formatDecimalText('1640.83')).toBe('1,640.83');
+    expect(formatDecimalText('98450')).toBe('۹۸٬۴۵۰');
+    expect(formatDecimalText('1640.83')).toBe('۱٬۶۴۰٫۸۳');
   });
 
   it('zeroes the sibling margin of the dashboard grids, so the KPI cards are level (B4)', () => {

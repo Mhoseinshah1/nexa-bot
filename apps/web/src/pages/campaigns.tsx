@@ -1,3 +1,6 @@
+import { latinDigits } from '../ui/jalali';
+import { persianDigits, confirmedCount } from '../digits';
+import { formatNumber } from '../format';
 import { useLoadedSearch } from '../ui/loaded-search';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -185,11 +188,7 @@ function KindTags({ kinds }: { kinds: readonly CampaignActionKind[] }) {
 }
 
 function Moment({ value }: { value: { date: string; time: string } }) {
-  return (
-    <Ltr>
-      {value.date.replaceAll('-', '/')} {value.time}
-    </Ltr>
-  );
+  return <Ltr>{persianDigits(`${value.date.replaceAll('-', '/')} ${value.time}`)}</Ltr>;
 }
 
 function kindsText(kinds: readonly CampaignActionKind[]): string {
@@ -1110,7 +1109,7 @@ function CampaignForm({
                     dir="ltr"
                     placeholder="1405-07-10"
                     value={state.startDate}
-                    onChange={(event) => set('startDate', event.target.value.trim())}
+                    onChange={(event) => set('startDate', latinDigits(event.target.value.trim()))}
                   />
                   <TimeField24
                     label={`${t('web.campaign_start')} — ${t('web.cb_time')}`}
@@ -1130,7 +1129,7 @@ function CampaignForm({
                     dir="ltr"
                     placeholder="1405-07-20"
                     value={state.endDate}
-                    onChange={(event) => set('endDate', event.target.value.trim())}
+                    onChange={(event) => set('endDate', latinDigits(event.target.value.trim()))}
                   />
                   <TimeField24
                     label={`${t('web.campaign_end')} — ${t('web.cb_time')}`}
@@ -2069,13 +2068,30 @@ function ConfirmCard({
     preview.data.walletGift !== null &&
     preview.data.walletGift.totalLiability === null;
 
+  const counts = (p: CampaignPreviewResponse) => {
+    const required = p.typedCountRequired;
+    const answers = {
+      audience: required.audience ? confirmedCount(typed.audience, p.audience.customers) : null,
+      walletGift: required.walletGift
+        ? confirmedCount(typed.walletGift, p.walletGift?.count)
+        : null,
+      trafficGift: required.trafficGift
+        ? confirmedCount(typed.trafficGift, p.trafficGift?.count)
+        : null,
+      timeGift: required.timeGift ? confirmedCount(typed.timeGift, p.timeGift?.count) : null,
+    };
+    return (Object.keys(answers) as (keyof typeof answers)[]).some(
+      (key) => required[key] && answers[key] === null,
+    )
+      ? null
+      : answers;
+  };
   const confirm = useMutation({
     mutationFn: (p: CampaignPreviewResponse) => {
-      const typedOf = (raw: string) => (raw.trim() === '' ? null : Number(raw.trim()));
-      const binding = (gift: CampaignPreviewResponse['walletGift'], typedRaw: string) =>
-        gift === null
-          ? null
-          : { count: gift.count, fingerprint: gift.fingerprint, typedCount: typedOf(typedRaw) };
+      const checked = counts(p);
+      if (checked === null || !reviewed || walletTotalUnknown) throw new Error('preview');
+      const binding = (gift: CampaignPreviewResponse['walletGift'], typedCount: number | null) =>
+        gift === null ? null : { count: gift.count, fingerprint: gift.fingerprint, typedCount };
       const body = {
         expectedDefinitionHash: p.audience.definitionHash,
         expectedRecipients: p.audience.customers,
@@ -2086,12 +2102,12 @@ function ConfirmCard({
             : {
                 count: p.walletGift.count,
                 fingerprint: p.walletGift.fingerprint,
-                typedCount: typedOf(typed.walletGift),
+                typedCount: checked.walletGift,
                 totalMinor: knownWalletTotal(p.walletGift),
               },
-        trafficGift: binding(p.trafficGift, typed.trafficGift),
-        timeGift: binding(p.timeGift, typed.timeGift),
-        typedCount: typedOf(typed.audience),
+        trafficGift: binding(p.trafficGift, checked.trafficGift),
+        timeGift: binding(p.timeGift, checked.timeGift),
+        typedCount: checked.audience,
         confirmed: true as const,
       };
       return scheduleCampaign(campaign.id, { ...body, idempotencyKey: submission.current(body) });
@@ -2121,7 +2137,7 @@ function ConfirmCard({
     <Field
       htmlFor={`campaign-typed-${key}`}
       label={t('web.campaign_type_count')}
-      hint={`${t('web.campaign_type_count_hint')} ${String(count)}`}
+      hint={`${t('web.campaign_type_count_hint')} ${formatNumber(count)}`}
     >
       <input
         id={`campaign-typed-${key}`}
@@ -2216,7 +2232,9 @@ function ConfirmCard({
               <Button
                 variant="primary"
                 icon="check"
-                disabled={!reviewed || confirm.isPending || walletTotalUnknown}
+                disabled={
+                  !reviewed || confirm.isPending || walletTotalUnknown || counts(p) === null
+                }
                 onClick={() => confirm.mutate(p)}
               >
                 {t('web.campaign_confirm')}

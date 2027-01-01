@@ -95,20 +95,20 @@ export const WEB_FA_PANELS = {
   'web.panel_username_policy': 'یوزرنیم سرویس‌ها',
   'web.panel_username_custom': 'یوزرنیم دلخواه مشتری',
   'web.panel_username_custom_hint':
-    'مشتری خودش نام کاربری را می‌نویسد: 4 تا 20 نویسه از a-z، A-Z، 0-9، - و _ ، با حداقل یک حرف و یک رقم. حروف بزرگ و کوچک فرقی ندارند و با حروف کوچک ذخیره می‌شود.',
+    'مشتری خودش نام کاربری را می‌نویسد: ۴ تا ۲۰ نویسه از a-z، A-Z، 0-9، - و _ ، با حداقل یک حرف و یک رقم. حروف بزرگ و کوچک فرقی ندارند و با حروف کوچک ذخیره می‌شود.',
   'web.panel_username_automatic': 'انتخاب خودکار',
   'web.panel_username_automatic_hint':
     'سامانه خودش نام کاربری می‌سازد، بر اساس روشی که پایین انتخاب می‌کنید.',
   'web.panel_username_strategy': 'روش ساخت خودکار',
   'web.panel_username_strategy_hint':
-    'هر نام کاربری جدید بین 4 تا 20 نویسه و فقط از حروف کوچک انگلیسی، رقم، خط تیره و زیرخط ساخته می‌شود.',
-  'web.panel_username_strategy_RANDOM': 'تصادفی 12 نویسه‌ای',
+    'هر نام کاربری جدید بین ۴ تا ۲۰ نویسه و فقط از حروف کوچک انگلیسی، رقم، خط تیره و زیرخط ساخته می‌شود.',
+  'web.panel_username_strategy_RANDOM': 'تصادفی ۱۲ نویسه‌ای',
   'web.panel_username_strategy_PREFIX_RANDOM': 'پیشوند + تصادفی',
   'web.panel_username_strategy_TELEGRAM_ID_RANDOM': 'شناسهٔ تلگرام + تصادفی',
   'web.panel_username_strategy_CUSTOM_TEMPLATE': 'الگوی دلخواه',
   'web.panel_username_prefix': 'پیشوند',
   'web.panel_username_prefix_hint':
-    'با یک حرف کوچک انگلیسی شروع شود و حداکثر 14 نویسه باشد، تا دست‌کم 6 نویسهٔ تصادفی جا بماند. پیش‌فرض nx است.',
+    'با یک حرف کوچک انگلیسی شروع شود و حداکثر ۱۴ نویسه باشد، تا دست‌کم ۶ نویسهٔ تصادفی جا بماند. پیش‌فرض nx است.',
   'web.panel_username_template': 'الگوی نام کاربری',
   'web.panel_username_template_hint':
     'باید دست‌کم یکی از {order4}، {random4}، {random6} یا {random10} را داشته باشد، وگرنه دو خرید یک نام می‌گیرند.',
@@ -125,8 +125,8 @@ export const WEB_FA_PANELS = {
     'متن ثابت الگو فقط می‌تواند حرف کوچک انگلیسی، رقم، خط تیره و زیرخط داشته باشد.',
   'web.panel_username_issue_NO_UNIQUENESS_TOKEN':
     'الگو باید دست‌کم یکی از {order4}، {random4}، {random6} یا {random10} را داشته باشد، وگرنه همه‌ی مشتری‌ها یک نام کاربری می‌گیرند.',
-  'web.panel_username_issue_TOO_LONG': 'بلندترین خروجی این الگو از 20 نویسه بیشتر می‌شود.',
-  'web.panel_username_issue_TOO_SHORT': 'کوتاه‌ترین خروجی این الگو از 4 نویسه کمتر می‌شود.',
+  'web.panel_username_issue_TOO_LONG': 'بلندترین خروجی این الگو از ۲۰ نویسه بیشتر می‌شود.',
+  'web.panel_username_issue_TOO_SHORT': 'کوتاه‌ترین خروجی این الگو از ۴ نویسه کمتر می‌شود.',
   'web.panel_username_policy_empty': 'دست‌کم یکی از دو حالت باید روشن باشد.',
   'web.panel_max_services_hint': 'یک عدد مثبت، یا خالی برای بدون محدودیت.',
   'web.panel_id': 'شناسه',
@@ -257,7 +257,7 @@ export const WEB_FA_PANELS = {
   'web.panel_base_url_https_hint': 'فقط نشانی https پذیرفته می‌شود، همراه با مسیر پایه اگر دارد.',
   'web.panel_request_timeout': 'مهلت پاسخ (ثانیه)',
   'web.panel_request_timeout_hint':
-    'اختیاری، از 1 تا 30 ثانیه. هرگز بیشتر از مهلت کلی این نصب منتظر نمی‌ماند؛ کمتر از 5 ثانیه ممکن است پاسخ‌های کُند را «نامعلوم» کند.',
+    'اختیاری، از ۱ تا ۳۰ ثانیه. هرگز بیشتر از مهلت کلی این نصب منتظر نمی‌ماند؛ کمتر از ۵ ثانیه ممکن است پاسخ‌های کُند را «نامعلوم» کند.',
   'web.api_token_hint':
     'برای دسترسی بدون دخالت انسان، توکن بر گذرواژه ترجیح دارد: پنلی که کد دومرحله‌ای می‌خواهد با گذرواژه قابل استفاده نیست.',
   'web.capability': 'قابلیت',
@@ -304,9 +304,9 @@ export const WEB_FA_PANELS = {
   'web.diagnostics_outbox_failing_banner':
     'برخی رویدادها دست‌کم یک بار ناموفق شده‌اند و دوباره تلاش می‌شوند. متن خطا کوتاه شده و نشانی‌ها از آن حذف شده‌اند.',
   // WP20 (brief §3.2): after twelve real failures a message is kept but no longer retried.
-  'web.diagnostics_outbox_exhausted': 'متوقف‌شده پس از 12 تلاش ناموفق',
+  'web.diagnostics_outbox_exhausted': 'متوقف‌شده پس از ۱۲ تلاش ناموفق',
   'web.diagnostics_outbox_exhausted_banner':
-    'برخی رویدادها پس از 12 تلاش ناموفق دیگر خودکار تلاش نمی‌شوند. نگه داشته شده‌اند و در گزارش عملیات ثبت شده‌اند؛ علت خطا باید رفع شود.',
+    'برخی رویدادها پس از ۱۲ تلاش ناموفق دیگر خودکار تلاش نمی‌شوند. نگه داشته شده‌اند و در گزارش عملیات ثبت شده‌اند؛ علت خطا باید رفع شود.',
   'web.diagnostics_next_attempt': 'تلاش بعدی',
   'web.diagnostics_no_more_attempts': 'تلاش خودکار متوقف شده',
   'web.diagnostics_event': 'رویداد',
@@ -373,18 +373,18 @@ export const WEB_FA_PANELS = {
   'web.panel_trial_enabled': 'ارائهٔ سرویس تست روی این پنل',
   'web.panel_trial_traffic': 'حجم سرویس تست',
   'web.panel_trial_traffic_hint':
-    'مثلاً 100 مگابایت یا 1 گیگابایت؛ بیشتر از صفر و حداکثر 100 گیگابایت، با حداکثر دو رقم اعشار.',
+    'مثلاً ۱۰۰ مگابایت یا ۱ گیگابایت؛ بیشتر از صفر و حداکثر ۱۰۰ گیگابایت، با حداکثر دو رقم اعشار.',
   'web.panel_trial_unit_label': 'واحد حجم',
   'web.panel_trial_unit_gb': 'گیگابایت',
   'web.panel_trial_unit_mb': 'مگابایت',
   'web.panel_trial_hours': 'مدت سرویس تست',
-  'web.panel_trial_hours_hint': 'به ساعت، از 1 تا 720؛ مثلاً 72 ساعت برای سه روز.',
+  'web.panel_trial_hours_hint': 'به ساعت، از ۱ تا ۷۲۰؛ مثلاً ۷۲ ساعت برای سه روز.',
   'web.panel_trial_hours_unit': 'ساعت',
   'web.panel_trial_label': 'نام نمایشی برای مشتری (اختیاری)',
   'web.panel_trial_label_hint':
     'وقتی چند پنل سرویس تست دارند، روی دکمهٔ انتخاب سرور نشان داده می‌شود. خالی یعنی نام همین پنل.',
   'web.panel_trial_invalid':
-    'حجم باید بیشتر از صفر و حداکثر 100 گیگابایت و مدت باید عددی صحیح از 1 تا 720 ساعت باشد.',
+    'حجم باید بیشتر از صفر و حداکثر ۱۰۰ گیگابایت و مدت باید عددی صحیح از ۱ تا ۷۲۰ ساعت باشد.',
   'web.panel_trial_updated_at': 'آخرین تغییر',
   'web.panel_trial_stale':
     'تنظیمات سرویس تست این پنل در این فاصله تغییر کرده است. مقادیر تازه را بررسی و دوباره ذخیره کنید.',
@@ -675,7 +675,7 @@ export const WEB_FA_PANELS = {
   'web.provcode_tetrapay_rate_limited':
     'سقف تعداد درخواست تتراپی پر شد؛ پس از مهلت اعلام‌شده دوباره تلاش می‌شود',
   'web.provcode_tetrapay_daily_limit_reached':
-    'سقف روزانهٔ تتراپی پر شد؛ درگاه تا 00:00 به وقت تهران پنهان است',
+    'سقف روزانهٔ تتراپی پر شد؛ درگاه تا ۰۰:۰۰ به وقت تهران پنهان است',
   'web.provcode_tetrapay_validation': 'تتراپی درخواست را نامعتبر دانست',
   'web.provcode_tetrapay_unsupported_media_type': 'تتراپی نوع محتوای درخواست را نپذیرفت',
   'web.provcode_tetrapay_bad_json': 'تتراپی بدنهٔ درخواست را نخواند',
@@ -690,7 +690,7 @@ export const WEB_FA_PANELS = {
   'web.provcode_rialit_bad_request':
     'ریالیت درخواست را نامعتبر دانست؛ همان درخواست دوباره فرستاده نمی‌شود',
   'web.provcode_rialit_amount_out_of_range':
-    'مبلغ قابل پرداخت خارج از محدودهٔ 50٬000 تا 10٬000٬000 تومان ریالیت است',
+    'مبلغ قابل پرداخت خارج از محدودهٔ ۵۰٬۰۰۰ تا ۱۰٬۰۰۰٬۰۰۰ تومان ریالیت است',
   'web.provcode_rialit_invalid_order_id': 'ریالیت شناسهٔ سفارش را نپذیرفت',
   'web.provcode_rialit_invalid_payer_id': 'ریالیت شناسهٔ تلگرام پرداخت‌کننده را نپذیرفت',
   'web.provcode_rialit_not_found': 'ریالیت این پرداخت (یا این مسیر) را نمی‌شناسد',
@@ -708,7 +708,7 @@ export const WEB_FA_PANELS = {
   'web.provcode_custom_signature_invalid':
     'پل درگاه کاستوم امضای درخواست نکسا را نپذیرفت؛ رمز مشترک دو طرف یکی نیست',
   'web.provcode_custom_timestamp_out_of_window':
-    'ساعت سرور نکسا و پل درگاه کاستوم بیش از 5 دقیقه اختلاف دارد',
+    'ساعت سرور نکسا و پل درگاه کاستوم بیش از ۵ دقیقه اختلاف دارد',
   'web.provcode_custom_nonce_replayed': 'پل درگاه کاستوم این درخواست را تکراری دانست',
   'web.provcode_custom_forbidden': 'حساب پذیرندهٔ پشت پل درگاه کاستوم غیرفعال است یا اجازه ندارد',
   'web.provcode_custom_not_found': 'پل درگاه کاستوم این پرداخت را نمی‌شناسد',
@@ -747,7 +747,7 @@ export const WEB_FA_PANELS = {
   'web.qr_kind_singbox': 'QR مخصوص sing-box',
   'web.qr_kind_both': 'هر دو QR',
   'web.singbox_interval_label': 'فاصلهٔ به‌روزرسانی خودکار sing-box (دقیقه)',
-  'web.singbox_interval_hint': 'عدد صحیح بین {min} و {max}. پیش‌فرض 360 دقیقه.',
+  'web.singbox_interval_hint': 'عدد صحیح بین {min} و {max}. پیش‌فرض ۳۶۰ دقیقه.',
   'web.singbox_interval_invalid': 'فاصله باید عددی صحیح در بازهٔ مجاز باشد.',
   'web.singbox_name_label': 'نام پروفایل در sing-box',
   'web.singbox_name_hint':

@@ -59,7 +59,7 @@ describe('the referral banner card', () => {
     expect(within(section).getByText('3')).toBeInTheDocument();
     expect(within(section).getByText('a'.repeat(64))).toBeInTheDocument();
     // 24,576 bytes is 24 KiB, shown in the unit the contract's splitter chooses.
-    expect(section.textContent).toContain('24');
+    expect(section.textContent).toContain('۲۴');
     expect(api.calls.filter((call) => call.url.includes('/media/')).map((c) => c.method)).toEqual([
       'GET',
     ]);

@@ -1,3 +1,5 @@
+import { persianDigits } from '../digits';
+import { formatNumber } from '../format';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -236,7 +238,8 @@ export function BackupScheduleCard({
           </Badge>{' '}
           {status.dailyTime !== null ? (
             <>
-              {t('web.backup_schedule_daily_at')} <Ltr>{status.dailyTime}</Ltr>
+              {t('web.backup_schedule_daily_at')}{' '}
+              <bdi dir="ltr">{persianDigits(status.dailyTime)}</bdi>
             </>
           ) : (
             <>
@@ -265,7 +268,11 @@ export function BackupScheduleCard({
         [
           t('web.backup_schedule_daily'),
           <span key="daily">
-            {status.dailyTime === null ? t('web.word_unset') : <Ltr>{status.dailyTime}</Ltr>}{' '}
+            {status.dailyTime === null ? (
+              t('web.word_unset')
+            ) : (
+              <bdi dir="ltr">{persianDigits(status.dailyTime)}</bdi>
+            )}{' '}
             <Badge tone={status.scheduleSource.dailyTime === 'SETTING' ? 'info' : 'neutral'}>
               {t(SOURCE_LABEL[status.scheduleSource.dailyTime])}
             </Badge>
@@ -546,7 +553,8 @@ export function BackupScheduleCard({
             t('web.backup_schedule_interval'),
             <Ltr key="i">
               BACKUP_INTERVAL_MS · {BACKUP_SCHEDULE_SETTING_KEYS.intervalMinutes} (
-              {BACKUP_INTERVAL_MINUTES_MIN}–{BACKUP_INTERVAL_MINUTES_MAX})
+              {formatNumber(BACKUP_INTERVAL_MINUTES_MIN)}–
+              {formatNumber(BACKUP_INTERVAL_MINUTES_MAX)})
             </Ltr>,
           ],
         ]}

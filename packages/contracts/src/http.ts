@@ -53,6 +53,7 @@ import {
   topupCashbackPercentSchema,
   customerFeeBasisPointsSchema,
 } from './payment-gateways.js';
+import { digitalOrderSummaryShape } from './digital-admin-orders.js';
 import { PAYMENT_RECEIPT_KINDS, RECEIPT_DISPOSITIONS } from './payment-receipts.js';
 import {
   GATEWAY_INVOICE_CREATION_STATES,
@@ -4526,7 +4527,7 @@ export const orderListResponseSchema = z.object({
 });
 export type OrderListResponse = z.infer<typeof orderListResponseSchema>;
 
-/** A unified list keeps the digital projection as narrow as its own admin list. */
+/** A digital row carries what `digitalOrderSummaryShape` says, each part under its own key. */
 export const unifiedOrderRowSchema = z.discriminatedUnion('businessDomain', [
   z.object({ businessDomain: z.literal('VPN'), order: orderSummarySchema }),
   z.object({
@@ -4536,6 +4537,7 @@ export const unifiedOrderRowSchema = z.discriminatedUnion('businessDomain', [
       code: z.string().nullable(),
       state: z.enum(ORDER_STATES),
       createdAt: z.iso.datetime(),
+      ...digitalOrderSummaryShape,
     }),
   }),
 ]);

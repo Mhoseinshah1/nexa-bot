@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
@@ -427,7 +428,7 @@ function Purchases({ rows }: { rows: readonly Purchase[] }) {
       render: (row) => (
         <>
           <a className="strong" href={orderPath(row.section, row.orderId)} onClick={follow}>
-            {row.title}
+            {titleText(row.title)}
           </a>
           <span className="muted small">
             {' '}

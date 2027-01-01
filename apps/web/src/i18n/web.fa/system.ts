@@ -43,7 +43,7 @@ export const WEB_FA_SYSTEM = {
   'web.backup_password_change_note':
     'تغییر رمز فقط روی بکاپ‌های بعدی اثر می‌گذارد؛ بکاپ قدیمی همچنان با همان رمزی باز می‌شود که با آن ساخته شده است. بکاپی که با رمز ساخته شده باشد، روی هر سرور دیگری هم فقط با خودِ فایل و همان رمز بازیابی می‌شود.',
   'web.backup_password_again': 'تکرار رمز',
-  'web.backup_password_short': 'رمز باید دست‌کم 12 نویسه باشد.',
+  'web.backup_password_short': 'رمز باید دست‌کم ۱۲ نویسه باشد.',
   'web.backup_password_mismatch': 'دو رمز یکسان نیستند.',
   'web.backup_password_warning':
     'این رمز را جایی امن و جدا از سرور نگه دارید. بدون آن هیچ‌کس — حتی پشتیبانی — نمی‌تواند فایل بکاپ را باز کند.',
@@ -53,7 +53,7 @@ export const WEB_FA_SYSTEM = {
   'web.backup_password_reauth_failed': 'رمز حساب شما پذیرفته نشد؛ رمز فایل بکاپ تغییر نکرد.',
   // E4: restoring a backup delivered in parts.
   'web.recovery_parts_invalid':
-    'بخش‌های انتخاب‌شده کامل یا هم‌نام نیستند. همه‌ی بخش‌های یک بکاپ، از ‎.001 تا آخر، را بی‌کم‌وکاست انتخاب کنید.',
+    'بخش‌های انتخاب‌شده کامل یا هم‌نام نیستند. همه‌ی بخش‌های یک بکاپ، از ‎.۰۰۱ تا آخر، را بی‌کم‌وکاست انتخاب کنید.',
   'web.recovery_parts_joined': '{n} بخش به ترتیب به هم چسبانده شد.',
   'web.recovery_archive_password': 'رمز فایل بکاپ',
   'web.recovery_archive_password_hint':
@@ -66,23 +66,23 @@ export const WEB_FA_SYSTEM = {
   'web.backup_schedule_on': 'روشن',
   'web.backup_schedule_off': 'خاموش',
   'web.backup_schedule_interval': 'فاصله‌ی بکاپ‌ها',
-  'web.backup_interval_1h': 'هر 1 ساعت',
-  'web.backup_interval_3h': 'هر 3 ساعت',
-  'web.backup_interval_6h': 'هر 6 ساعت',
-  'web.backup_interval_12h': 'هر 12 ساعت',
-  'web.backup_interval_24h': 'هر 24 ساعت',
+  'web.backup_interval_1h': 'هر ۱ ساعت',
+  'web.backup_interval_3h': 'هر ۳ ساعت',
+  'web.backup_interval_6h': 'هر ۶ ساعت',
+  'web.backup_interval_12h': 'هر ۱۲ ساعت',
+  'web.backup_interval_24h': 'هر ۲۴ ساعت',
   'web.backup_interval_custom': 'سفارشی',
   'web.backup_interval_value': 'مقدار',
   'web.backup_interval_unit': 'واحد',
   'web.backup_schedule_daily': 'ساعت بکاپ روزانه',
   'web.backup_schedule_daily_hint':
     'وقتی ساعتی تعیین شود، هر روز یک بار در همان ساعت (به وقت تهران) بکاپ گرفته می‌شود و فاصله‌ی بالا کنار گذاشته می‌شود.',
-  'web.backup_schedule_daily_invalid': 'ساعت را به‌صورت 24 ساعته و مثل 04:00 بنویسید.',
+  'web.backup_schedule_daily_invalid': 'ساعت را به‌صورت ۲۴ ساعته و مثل ۰۴:۰۰ بنویسید.',
   'web.backup_schedule_daily_save': 'ذخیره‌ی ساعت',
-  'web.backup_interval_bounds': 'کمترین فاصله 15 دقیقه و بیشترین 30 روز است.',
+  'web.backup_interval_bounds': 'کمترین فاصله ۱۵ دقیقه و بیشترین ۳۰ روز است.',
   'web.backup_interval_invalid': 'یک عدد صحیح وارد کنید.',
-  'web.backup_interval_too_short': 'فاصله نمی‌تواند کمتر از 15 دقیقه باشد.',
-  'web.backup_interval_too_long': 'فاصله نمی‌تواند بیشتر از 30 روز باشد.',
+  'web.backup_interval_too_short': 'فاصله نمی‌تواند کمتر از ۱۵ دقیقه باشد.',
+  'web.backup_interval_too_long': 'فاصله نمی‌تواند بیشتر از ۳۰ روز باشد.',
   'web.backup_interval_save': 'ذخیره‌ی فاصله',
   'web.backup_schedule_saved': 'ذخیره شد. از نوبت بعدی بررسی زمان‌بندی اعمال می‌شود.',
   'web.backup_schedule_read_only': 'برای تغییر زمان‌بندی، دسترسی ویرایش تنظیمات لازم است.',
@@ -99,8 +99,8 @@ export const WEB_FA_SYSTEM = {
   // NEXA-BACKUP-DELIVERY: the split size (backup.part_mb) on the schedule card.
   'web.backup_part_size': 'اندازهٔ هر بخش فایل بکاپ (مگابایت)',
   'web.backup_part_size_hint':
-    'فایل بکاپ بزرگ در بخش‌هایی با این اندازه به تلگرام فرستاده می‌شود (بین 10 تا 45 مگابایت). روی اینترنت کند یا ناپایدار، عدد کوچک‌تر یعنی آپلود کوتاه‌تر و ارسال دوبارهٔ ارزان‌تر. از بکاپ بعدی اعمال می‌شود.',
-  'web.backup_part_size_invalid': 'یک عدد صحیح بین 10 و 45 وارد کنید.',
+    'فایل بکاپ بزرگ در بخش‌هایی با این اندازه به تلگرام فرستاده می‌شود (بین ۱۰ تا ۴۵ مگابایت). روی اینترنت کند یا ناپایدار، عدد کوچک‌تر یعنی آپلود کوتاه‌تر و ارسال دوبارهٔ ارزان‌تر. از بکاپ بعدی اعمال می‌شود.',
+  'web.backup_part_size_invalid': 'یک عدد صحیح بین ۱۰ و ۴۵ وارد کنید.',
   'web.backup_part_size_save': 'ذخیرهٔ اندازه',
   // NEXA-BACKUP-DELIVERY: why a delivery ended where it did (BACKUP_DELIVERY_REASONS).
   'web.backup_reason_local_only_import': 'طبق طراحی فقط روی سرور نگه داشته شد (بکاپ ایمپورت)',
@@ -504,12 +504,12 @@ export const WEB_FA_SYSTEM = {
   'web.opslog_storm_enabled_hint':
     'خاموش (پیش‌فرض): هر خطا پیام جدا دارد. روشن: وقتی بیش از حد مجاز خطای یکسان در یک بازه بیاید، بقیه هر بازه یک‌جا گزارش می‌شود.',
   'web.opslog_storm_threshold': 'حد مجاز خطای یکسان در هر بازه',
-  'web.opslog_storm_threshold_hint': 'پیش‌فرض 20 خطا.',
+  'web.opslog_storm_threshold_hint': 'پیش‌فرض ۲۰ خطا.',
   'web.opslog_storm_window': 'طول بازه (دقیقه)',
-  'web.opslog_storm_window_hint': 'پیش‌فرض 5 دقیقه.',
+  'web.opslog_storm_window_hint': 'پیش‌فرض ۵ دقیقه.',
   'web.opslog_report_time': 'ساعت گزارش شبانه (به وقت تهران)',
   'web.opslog_report_time_hint':
-    'به شکل ساعت:دقیقه؛ پیش‌فرض 00:05. گزارش همیشه مربوط به روز کامل قبل است: ساعت 00:05 روز 21ام، گزارش روز 20ام را می‌فرستد.',
+    'به شکل ساعت:دقیقه؛ پیش‌فرض ۰۰:۰۵. گزارش همیشه مربوط به روز کامل قبل است: ساعت ۰۰:۰۵ روز ۲۱ام، گزارش روز ۲۰ام را می‌فرستد.',
   'web.opslog_admin_url': 'نشانی پنل مدیریت برای دکمه‌های پیام',
   'web.opslog_admin_url_hint':
     'نشانی امن پنل مدیریت. خالی یعنی نخستین نشانی مجاز تنظیم‌شده در سرور؛ بدون نشانی امن پیام‌ها بدون دکمه فرستاده می‌شوند.',
@@ -556,7 +556,7 @@ export const WEB_FA_SYSTEM = {
   'web.opsgroup_queue_pending': 'در انتظار ارسال',
   'web.opsgroup_queue_preserved': 'ارسال‌نشده (نگه‌داشته‌شده)',
   'web.opsgroup_queue_hint':
-    'هر گزارش پیش از ارسال ثبت می‌شود و هیچ گزارشی حذف نمی‌شود، حتی وقتی گروه متصل نیست. گزارشی که پس از 10 بار تلاش ارسال نشود اینجا نگه داشته می‌شود و پس از اتصال مجدد یا رفع مشکل، خودکار دوباره ارسال می‌شود؛ این دکمه همین کار را همین حالا انجام می‌دهد.',
+    'هر گزارش پیش از ارسال ثبت می‌شود و هیچ گزارشی حذف نمی‌شود، حتی وقتی گروه متصل نیست. گزارشی که پس از ۱۰ بار تلاش ارسال نشود اینجا نگه داشته می‌شود و پس از اتصال مجدد یا رفع مشکل، خودکار دوباره ارسال می‌شود؛ این دکمه همین کار را همین حالا انجام می‌دهد.',
   'web.opsgroup_requeue': 'ارسال مجدد گزارش‌های ارسال‌نشده',
   'web.opsgroup_requeued_done': 'تعداد گزارش‌هایی که دوباره در صف ارسال قرار گرفت:',
   'web.opsgroup_connect_title': 'اتصال گروه تلگرام',
@@ -714,7 +714,7 @@ export const WEB_FA_SYSTEM = {
   'web.password_current': 'گذرواژهٔ فعلی',
   'web.password_new': 'گذرواژهٔ تازه',
   'web.password_again': 'تکرار گذرواژهٔ تازه',
-  'web.password_too_short': 'گذرواژه باید دست‌کم 12 نویسه باشد.',
+  'web.password_too_short': 'گذرواژه باید دست‌کم ۱۲ نویسه باشد.',
   'web.password_mismatch': 'دو گذرواژهٔ تازه یکسان نیستند.',
   'web.password_reused': 'گذرواژهٔ تازه باید با گذرواژهٔ فعلی فرق داشته باشد.',
   'web.password_change': 'تغییر گذرواژه',
@@ -1028,7 +1028,7 @@ export const WEB_FA_SYSTEM = {
   'web.backup_keep_recent': 'نسخه‌های اخیر',
   'web.backup_keep_days_short': 'مدت نگهداری (روز)',
   'web.backup_part_size_mb': 'اندازهٔ هر بخش (مگابایت)',
-  'web.backup_part_size_range': '10 تا 45 مگابایت برای ارسال به تلگرام',
+  'web.backup_part_size_range': '۱۰ تا ۴۵ مگابایت برای ارسال به تلگرام',
   'web.backup_daily_time_label': 'ساعت روزانه به وقت تهران',
   'web.backup_daily_time_note': 'با ذخیرهٔ ساعت، هر روز یک بکاپ گرفته می‌شود.',
   'web.backup_daily_time_default': 'ساعت پیش‌فرض',

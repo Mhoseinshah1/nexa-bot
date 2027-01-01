@@ -45,7 +45,7 @@
   box-shadow: var(--shadow-sm);
 }
 :is(.hosting-page, .ops-bulk) .ops-chips button span {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   opacity: 0.82;
 }
 :is(.hosting-page, .ops-system, .ops-group-work, .ops-bulk) .btn.sm {
@@ -329,7 +329,7 @@
 }
 .ops-bulk .ops-bulk-report .kv dd {
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .ops-bulk .ops-bulk-report .kv dt {
   font-size: 13px;

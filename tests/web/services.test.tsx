@@ -186,7 +186,7 @@ describe('the service list', () => {
     const { container } = renderPage(<ServicesPage route={LIST_ROUTE} denied={false} />);
     await waitFor(() => {
       const chip = container.querySelector('.page-head .count-chip');
-      expect(chip?.textContent).toBe('حدود 180,000');
+      expect(chip?.textContent).toBe('حدود ۱۸۰٬۰۰۰');
     });
   });
 
@@ -387,7 +387,7 @@ describe('the service detail', () => {
     const label = await screen.findByText('آخرین اتصال ثبت‌شده');
     const time = label.parentElement?.querySelector('time');
     expect(time).toHaveAttribute('datetime', at);
-    expect(time).toHaveTextContent(/1405\/07\/01/);
+    expect(time).toHaveTextContent(/۱۴۰۵\/۰۷\/۰۱/);
   });
 
   /**
@@ -466,16 +466,16 @@ describe('the service detail', () => {
     expect(screen.getByText('4821')).toBeInTheDocument();
     // 50 GiB, formatted from the string the contract carries because a byte count
     // passes 2^53 and JSON has one number type.
-    expect(screen.getByText(/50/)).toBeInTheDocument();
+    expect(screen.getByText(/۵۰/)).toBeInTheDocument();
   });
 
   it('shows the limit and the used traffic in GB, never a switched unit (Package C)', async () => {
     stubApi(detail({ trafficLimitBytes: '11005853696', trafficUsedBytes: '536870912' }));
     renderPage(<ServiceDetailPage id={SERVICE_ID} denied={false} mayEdit mayTerminate />);
 
-    expect(await screen.findByText('10.25')).toBeInTheDocument();
+    expect(await screen.findByText('۱۰٫۲۵')).toBeInTheDocument();
     // Half a GB used reads 0.5 GB, where the old rule read 512 MB.
-    expect(screen.getByText('0.5')).toBeInTheDocument();
+    expect(screen.getByText('۰٫۵')).toBeInTheDocument();
     expect(screen.queryByText('مگابایت')).toBeNull();
   });
 
@@ -529,7 +529,7 @@ describe('the service detail', () => {
     const line = await screen.findByTestId('service-original-purchase');
     expect(line.textContent).toContain('محصول اصلی: پلن طلایی');
     expect(line.textContent).toContain('مبلغ اصلی:');
-    expect(line.textContent).toContain('150,000');
+    expect(line.textContent).toContain('۱۵۰٬۰۰۰');
   });
 
   it('draws no original-purchase line for a service that has none', async () => {

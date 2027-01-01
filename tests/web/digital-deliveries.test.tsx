@@ -99,7 +99,7 @@ describe('manual deliveries', () => {
     const open3 = screen.getByRole('button', {
       name: new RegExp(`^${t('web.digital_delivery_open')}`),
     });
-    expect(open3).toHaveTextContent('3');
+    expect(open3).toHaveTextContent('۳');
     expect(screen.getByText('buyer@example.test')).toBeVisible();
     expect(screen.getByText(t('web.digital_delivery_private_hidden'))).toBeVisible();
     press('web.digital_delivery_claim');

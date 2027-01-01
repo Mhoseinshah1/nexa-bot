@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -611,7 +612,7 @@ function PaymentState({ value }: { readonly value: PaymentRow['state'] }) {
 function Subject({ row }: { readonly row: PaymentRow | ReceiptRow }) {
   return (
     <span className="ld-main">
-      <b>{row.productTitle}</b>
+      <b>{titleText(row.productTitle)}</b>
       {row.orderCode !== null && <CodeText code={row.orderCode} />}
     </span>
   );

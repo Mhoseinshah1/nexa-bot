@@ -9,7 +9,7 @@ import {
   regenerateHostingRecoveryCodes,
 } from '../api/client';
 import { errorText } from '../error-text';
-import { formatNumber, formatTimestamp, splitBytes } from '../format';
+import { formatNumber, formatTimestamp, splitBytes, formatPercent } from '../format';
 import { t } from '../i18n/web.fa';
 import { Banner, Button, Card, Disclosure, KV, Ltr, Meter, PageHead, StateSwitch } from '../ui/kit';
 import { ErrorRef } from '../ui/technical-details';
@@ -234,7 +234,7 @@ function ServerFigures({ server }: { server: HostingServerResponse }) {
         <div className="stack-sm">
           <Meter
             label={t('web.hosting_server_cpu')}
-            used={`${formatNumber(Math.round(cpu.loadPercent))}%`}
+            used={formatPercent(Math.round(cpu.loadPercent))}
             total={`${formatNumber(cpu.cores)} ${t('web.hosting_server_cpu_detail')} ${cpu.loadAverage1m.toFixed(2)}`}
             value={cpu.loadPercent}
             max={100}
@@ -259,7 +259,7 @@ function ServerFigures({ server }: { server: HostingServerResponse }) {
           <div className="stack-sm" key={disk.path}>
             <Meter
               label={`${t('web.hosting_server_disk')} ${disk.path}`}
-              used={`${formatNumber(Math.round(disk.usedPercent))}% ${t('web.hosting_server_disk_used')}`}
+              used={`${formatPercent(Math.round(disk.usedPercent))} ${t('web.hosting_server_disk_used')}`}
               total={bytesText(disk.totalBytes)}
               value={disk.usedPercent}
               max={100}

@@ -1,3 +1,4 @@
+import { formatNumber } from '../../apps/web/src/format';
 import { describe, expect, it } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import {
@@ -293,7 +294,9 @@ describe('the settings page', () => {
     const range = settingIntegerRange('sales.payment_window_minutes');
     expect(range).not.toBeNull();
     expect(
-      screen.getByText(new RegExp(`${t('web.settings_range_from')} ${range?.min ?? ''} `)),
+      screen.getByText(
+        new RegExp(`${t('web.settings_range_from')} ${formatNumber(range?.min ?? -1)} `),
+      ),
     ).toBeInTheDocument();
 
     // Persian digits are a way of writing the same number, and are sent as one.

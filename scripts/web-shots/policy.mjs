@@ -61,3 +61,18 @@ export function shotProblems(entry) {
     entry.errors.length > 0 && `console: ${entry.errors.join(' | ')}`,
   ].filter((line) => typeof line === 'string');
 }
+
+/**
+ * @param {{mounting: boolean, sessionPending: boolean, skeletons: number}} state
+ * @param {number} inflight
+ * @param {number} quietMs
+ */
+export function captureReady(state, inflight, quietMs) {
+  return (
+    !state.mounting &&
+    !state.sessionPending &&
+    state.skeletons === 0 &&
+    inflight === 0 &&
+    quietMs >= 600
+  );
+}

@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { t } from '../i18n/web.fa';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -141,7 +142,7 @@ export function WheelPreview({
           {slices.map(({ p, index: i }) => (
             <div key={p.id} className={winner === i ? 'gr-win' : ''}>
               <span className={`gr-marker gr-tone-${i % TONES}`}>{formatNumber(i + 1)}</span>
-              <span>{p.title}</span>
+              <span>{titleText(p.title)}</span>
               <b>
                 {share(p.chanceBps)}
                 {t('web.percent_sign')}
@@ -164,7 +165,8 @@ export function WheelPreview({
               : busy
                 ? t('web.wheel_preview_turning')
                 : winner >= 0
-                  ? `${t('web.wheel_preview_stopped_on')} ` + slices[winner]?.p.title
+                  ? `${t('web.wheel_preview_stopped_on')} ` +
+                    titleText(slices[winner]?.p.title ?? '')
                   : t('web.wheel_preview_note')}
           </p>
           <button className="btn primary" type="button" disabled={!valid || busy} onClick={spin}>

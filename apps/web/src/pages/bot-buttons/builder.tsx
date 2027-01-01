@@ -651,7 +651,7 @@ export function MenuBuilder({
       <Banner tone="info">{t('web.bb_draft_note')}</Banner>
       <p className="muted small" data-testid="bb-source">
         {view.source === 'EXPLICIT' && view.published !== null
-          ? fill(t('web.bb_source_explicit'), { n: view.published.revision })
+          ? fill(t('web.bb_source_explicit'), { n: String(view.published.revision) })
           : t('web.bb_source_legacy')}
       </p>
       {!mayEdit && <Banner tone="info">{t('web.bb_read_only')}</Banner>}
@@ -683,7 +683,7 @@ export function MenuBuilder({
       {seed.basis.storedValueInvalid && <Banner tone="warn">{t('web.bb_stored_invalid')}</Banner>}
       {seed.basis.restoredFrom !== null && (
         <Banner tone="info">
-          {fill(t('web.bb_restored_from'), { n: seed.basis.restoredFrom.revision })}
+          {fill(t('web.bb_restored_from'), { n: String(seed.basis.restoredFrom.revision) })}
         </Banner>
       )}
       {serverMoved && dirty && (
@@ -891,7 +891,7 @@ export function MenuBuilder({
       )}
       {asking?.kind === 'restore' && (
         <ConfirmDialog
-          title={fill(t('web.bb_restore_title'), { n: asking.revision.revision })}
+          title={fill(t('web.bb_restore_title'), { n: String(asking.revision.revision) })}
           question={t('web.bb_restore_question')}
           {...(dirty ? { detail: t('web.bb_discard_detail') } : {})}
           confirmLabel={t('web.bb_restore')}

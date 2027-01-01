@@ -1,3 +1,4 @@
+import { formatNumber } from '../format';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -285,8 +286,9 @@ export function SupplierReportPanel({
               ].join(' · ')}
             >
               <p>
-                {t(status.EXECUTED)} {total.executed} · {t(status.NOT_EXECUTED)} {total.failed} ·{' '}
-                {t(status.COMMITTED)} {total.pending} · {t(status.UNCERTAIN)} {total.uncertain}
+                {t(status.EXECUTED)} {formatNumber(total.executed)} · {t(status.NOT_EXECUTED)}{' '}
+                {formatNumber(total.failed)} · {t(status.COMMITTED)} {formatNumber(total.pending)} ·{' '}
+                {t(status.UNCERTAIN)} {formatNumber(total.uncertain)}
               </p>
               <div className="form-grid">
                 {(Object.keys(money) as Array<keyof typeof money>).map((key) => (

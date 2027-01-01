@@ -1,4 +1,5 @@
 import type {
+  CurrencyCode,
   ListSearchTerm,
   ListTotal,
   Money,
@@ -154,6 +155,17 @@ export interface UnifiedOrderPage {
           readonly code: string | null;
           readonly state: OrderState;
           readonly createdAt: string;
+          /** The order-time name from the order's own line; null when no line was recorded. */
+          readonly lineTitle: string | null;
+          /** Present only under `digital.payments.view`. */
+          readonly total?: { readonly amountMinor: string; readonly currency: CurrencyCode };
+          /** Present only under `users.view`. */
+          readonly customer?: {
+            readonly id: string;
+            readonly telegramUserId: string | null;
+            readonly username: string | null;
+          };
+          readonly restricted: readonly ('TOTAL' | 'CUSTOMER')[];
         };
       }
   )[];
@@ -258,6 +270,7 @@ export interface OrderRepository {
     domains: readonly ('VPN' | 'DIGITAL')[],
     mayViewUsers: boolean,
     productIds: readonly string[],
+    mayViewDigitalAmounts: boolean,
   ): Promise<UnifiedOrderPage>;
 
   /** The ids of this tenant's products whose current title contains the folded text. */

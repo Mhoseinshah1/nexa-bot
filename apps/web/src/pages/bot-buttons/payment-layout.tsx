@@ -1,3 +1,4 @@
+import { formatNumber } from '../../format';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import {
@@ -226,7 +227,7 @@ export function PaymentLayoutSection({
                     <Icon name="layers" size={16} />
                     {t('web.bx_layout_order')}
                     <small>
-                      {editorRows.flat().length} {t('web.bx_button_count')}
+                      {formatNumber(editorRows.flat().length)} {t('web.bx_button_count')}
                     </small>
                   </h3>
                   <LayoutDnd

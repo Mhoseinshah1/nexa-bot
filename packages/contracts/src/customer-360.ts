@@ -12,6 +12,7 @@ import { uuidV7Schema } from './ids.js';
 import { LEDGER_DIRECTIONS, LEDGER_REASONS } from './ledger.js';
 import { CURRENCY_CODES } from './money.js';
 import { PAYMENT_METHODS, PAYMENT_STATES } from './payment.js';
+import { RECEIPT_DISPOSITIONS } from './payment-receipts.js';
 import type { PermissionKey } from './permissions.js';
 import { AUDIT_RESULTS } from './ports.js';
 import {
@@ -638,6 +639,8 @@ export const customerWorkspacePaymentSchema = z.object({
   reference: z.string(),
   method: z.enum(PAYMENT_METHODS),
   state: z.enum(PAYMENT_STATES),
+  /** How the receipt left review: a credited or rejected receipt leaves the payment FAILED. */
+  receiptDisposition: z.enum(RECEIPT_DISPOSITIONS).nullable().optional(),
   amount: z.string().regex(/^\d+$/),
   currency: z.enum(CURRENCY_CODES),
   createdAt: z.iso.datetime(),

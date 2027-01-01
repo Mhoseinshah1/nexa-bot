@@ -1,3 +1,4 @@
+import { persianDigits } from '../digits';
 import { FutureCostEditor, futureCostSummary } from './future-cost-editor';
 import { GatewayCostRateEditor, MayReadGateways } from './gateway-cost-editor';
 import { SettingsFind } from '../workspace';
@@ -883,7 +884,15 @@ function CurrentValue({ control, value }: { control: SettingControl | null; valu
       );
     case 'text':
     case 'decimal':
-      return typeof value === 'string' && value !== '' ? <Ltr>{value}</Ltr> : unset;
+      if (typeof value !== 'string' || value === '') return unset;
+      // A decimal and an hour are quantities; any other text is the stored value itself.
+      return control.kind === 'decimal' || /^\d{1,2}:\d{2}$/u.test(value) ? (
+        <bdi dir="ltr" className="num">
+          {persianDigits(value)}
+        </bdi>
+      ) : (
+        <Ltr>{value}</Ltr>
+      );
     case 'select': {
       const option = control.options.find((candidate) => candidate.value === value);
       if (option !== undefined) return <>{t(option.label)}</>;

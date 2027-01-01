@@ -1665,7 +1665,7 @@ function ResumeAllButton() {
       setIncludeHard(false);
       notify({
         tone: result.failed > 0 ? 'warn' : 'ok',
-        message: `${t('web.bchat_resume_all_done')} ${result.resumed} · ${t('web.bchat_resume_all_skipped')} ${result.skippedHard} · ${t('web.bchat_resume_all_failed')} ${result.failed}${result.more ? ` — ${t('web.bchat_resume_all_more')}` : ''}`,
+        message: `${t('web.bchat_resume_all_done')} ${formatNumber(result.resumed)} · ${t('web.bchat_resume_all_skipped')} ${formatNumber(result.skippedHard)} · ${t('web.bchat_resume_all_failed')} ${formatNumber(result.failed)}${result.more ? ` — ${t('web.bchat_resume_all_more')}` : ''}`,
       });
       void queries.invalidateQueries({ queryKey: ['business-chats'] });
     },

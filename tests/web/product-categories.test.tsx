@@ -57,7 +57,7 @@ describe('the category list', () => {
     renderPage(<ProductCategoriesPage denied={false} mayEdit />);
 
     await screen.findByText('عمومی');
-    expect(within(rowFor('عمومی')).getByText('11')).toBeTruthy();
+    expect(within(rowFor('عمومی')).getByText('۱۱')).toBeTruthy();
   });
 
   it('shows the emoji when there is one, and renders fine without', async () => {

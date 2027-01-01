@@ -75,7 +75,7 @@ export const WEB_FA_LUCKY_WHEEL = {
   'web.lucky_wheel_quota_help': 'خالی یعنی بدون سقف. این سقف‌ها با انتشار مجموعه اعمال می‌شوند.',
   'web.lucky_wheel_worth': 'هزینهٔ جایزه برای فروشگاه ({currency})',
   'web.lucky_wheel_worth_help':
-    'برای کنترل بودجه لازم است. اگر هزینه‌ای ندارد 0 وارد کنید؛ خالی یعنی نامشخص.',
+    'برای کنترل بودجه لازم است. اگر هزینه‌ای ندارد ۰ وارد کنید؛ خالی یعنی نامشخص.',
   'web.lucky_wheel_try': 'آزمایش یک جایزه',
   'web.lucky_wheel_try_help': 'هیچ جایزه، اعتبار، سهمیه یا سرویس واقعی تغییر نمی‌کند.',
   'web.lucky_wheel_try_prize': 'جایزهٔ آزمایش',
@@ -147,9 +147,9 @@ export const WEB_FA_LUCKY_WHEEL = {
   'web.lucky_wheel_media_stored': 'حجم فایل فعلی',
   'web.lucky_wheel_media_updated': 'آخرین تغییر',
   'web.lucky_wheel_media_file': 'فایل تازه',
-  'web.lucky_wheel_media_file_hint': 'PNG، JPEG، GIF یا MP4 بدون صدا، حداکثر 1 مگابایت.',
+  'web.lucky_wheel_media_file_hint': 'PNG، JPEG، GIF یا MP4 بدون صدا، حداکثر ۱ مگابایت.',
   'web.lucky_wheel_media_spin_hint':
-    'GIF یا MP4 بدون صدا، حداکثر 1 مگابایت. نتیجهٔ مشخصی را در انیمیشن نشان ندهید.',
+    'GIF یا MP4 بدون صدا، حداکثر ۱ مگابایت. نتیجهٔ مشخصی را در انیمیشن نشان ندهید.',
   'web.lucky_wheel_media_upload': 'ثبت فایل',
   'web.lucky_wheel_media_clear': 'حذف فایل فعلی',
   'web.lucky_wheel_media_clear_question': 'فایل فعلی این بخش حذف شود؟',
@@ -157,7 +157,7 @@ export const WEB_FA_LUCKY_WHEEL = {
   'web.lucky_wheel_media_cleared': 'فایل حذف شد.',
   'web.lucky_wheel_media_preview': 'پیش‌نمایش فایل انتخاب‌شده',
   'web.lucky_wheel_file_type': 'نوع این فایل برای این بخش پذیرفته نمی‌شود.',
-  'web.lucky_wheel_file_size': 'حجم فایل بیشتر از 1 مگابایت است.',
+  'web.lucky_wheel_file_size': 'حجم فایل بیشتر از ۱ مگابایت است.',
   'web.lucky_wheel_file_unreadable': 'فایل خوانده نشد. دوباره انتخابش کنید.',
   'web.lucky_wheel_test': 'تست ادمین در تلگرام',
   'web.lucky_wheel_test_help':
@@ -172,9 +172,9 @@ export const WEB_FA_LUCKY_WHEEL = {
   'web.lucky_wheel_draft_empty': 'پیش‌نویس جایزه‌ای ندارد.',
   'web.lucky_wheel_published_empty': 'هنوز مجموعه‌ای منتشر نشده است.',
   'web.lucky_wheel_total': 'جمع شانس ردیف‌های شرکت‌کننده',
-  'web.lucky_wheel_delta': 'اختلاف با 100٪',
+  'web.lucky_wheel_delta': 'اختلاف با ۱۰۰٪',
   'web.lucky_wheel_valid_total':
-    'برای انتشار، جمع شانس ردیف‌های شرکت‌کننده باید دقیقاً 100.00٪ باشد.',
+    'برای انتشار، جمع شانس ردیف‌های شرکت‌کننده باید دقیقاً ۱۰۰٫۰۰٪ باشد.',
   'web.lucky_wheel_positive_chance':
     'برای ردیف شرکت‌کننده شانس بزرگ‌تر از صفر وارد کنید یا آن را غیرفعال کنید.',
   'web.lucky_wheel_add': 'افزودن جایزه',

@@ -83,7 +83,7 @@
 }
 .glass-ui .rgoal-list .rgoal-goal,
 .glass-ui .rgoal-expiry {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .glass-ui .rgoal-expiry {
   display: block;

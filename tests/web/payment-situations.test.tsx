@@ -144,7 +144,7 @@ describe('the payment situation guide', () => {
     const chips = within(group).getAllByRole('button');
     // "All" first, then the attention queue.
     expect(chips[1]?.textContent).toContain(t('web.payment_ops_queue_needs_action'));
-    expect(await within(group).findByText('7')).toBeTruthy();
+    expect(await within(group).findByText('۷')).toBeTruthy();
     expect(screen.getByText(t('web.payment_ops_queue_hint_needs_action'))).toBeTruthy();
     const list = api.calls.find((call) => call.url.includes('/payments?'))?.url ?? '';
     expect(list).toContain('queue=NEEDS_ACTION');

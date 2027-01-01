@@ -153,7 +153,7 @@ describe('the reseller standing cards', () => {
     expect(await screen.findByText(LEGACY_DEBT)).toBeInTheDocument();
     const card = screen.getByText('کیف پول نماینده').closest('section') ?? document.body;
     const text = card.textContent ?? '';
-    expect(text).toContain('−80,000');
+    expect(text).toContain('−۸۰٬۰۰۰');
     expect(text).toContain('بدهی پیشین (مانده منفی)');
     // No credit line is drawn: no limit, no allowance, nothing "available on credit".
     expect(text).not.toContain('سقف');
@@ -163,7 +163,7 @@ describe('the reseller standing cards', () => {
 
     const purchases = await screen.findByRole('table', { name: 'خریدهای نماینده' });
     expect(within(purchases).getByText('پرداخت‌شده')).toBeInTheDocument();
-    expect(purchases.textContent).toContain('80,000');
+    expect(purchases.textContent).toContain('۸۰٬۰۰۰');
     expect(purchases.textContent).not.toContain('margin');
 
     await openResellerTab('expiry');
@@ -191,7 +191,7 @@ describe('the reseller standing cards', () => {
     fireEvent.click(screen.getByText('Reza Reseller'));
     await openResellerTab('credit');
     const card = (await screen.findByText('کیف پول نماینده')).closest('section') ?? document.body;
-    await waitFor(() => expect(card.textContent).toContain('5,000'));
+    await waitFor(() => expect(card.textContent).toContain('۵٬۰۰۰'));
     expect(card.textContent).not.toContain('بدهی پیشین (مانده منفی)');
     expect(screen.queryByText(LEGACY_DEBT)).toBeNull();
   });

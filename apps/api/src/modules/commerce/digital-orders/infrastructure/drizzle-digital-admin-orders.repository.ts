@@ -1,6 +1,7 @@
-import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
   orderStateSchema,
+  type CurrencyCode,
   type DigitalAdminOrderRow,
   type DigitalAdminOrderFilters,
   type TenantContext,
@@ -18,6 +19,7 @@ import {
 import type {
   DigitalAdminOrdersRepository,
   DigitalOrderPosition,
+  DigitalOrderSummary,
 } from '../application/digital-admin-orders.service.js';
 
 const projection = {
@@ -122,6 +124,47 @@ export class DrizzleDigitalAdminOrdersRepository implements DigitalAdminOrdersRe
       .orderBy(desc(orders.createdAt), desc(orders.id))
       .limit(limit);
     return rows.map(wireRow);
+  }
+
+  async summaries(scope: TenantContext, ids: readonly string[], tx: TransactionScope) {
+    const summaries = new Map<string, DigitalOrderSummary>();
+    if (ids.length === 0) return summaries;
+    const sold = await tx.tx
+      .select({ orderId: lines.orderId, product: lines.productTitle, variant: lines.variantTitle })
+      .from(lines)
+      .where(and(eq(lines.tenantId, requireTenantId(scope)), inArray(lines.orderId, [...ids])))
+      .orderBy(asc(lines.id));
+    // The first line names the order, under the name it was sold by.
+    const titles = new Map<string, string>();
+    for (const { orderId, product, variant } of sold)
+      if (!titles.has(orderId))
+        titles.set(orderId, product === variant ? product : `${product} · ${variant}`);
+    const rows = await tx.tx
+      .select({
+        id: orders.id,
+        amount: orders.totalAmount,
+        currency: orders.currency,
+        customerId: orders.customerId,
+        telegramUserId: customers.telegramUserId,
+        username: customers.username,
+      })
+      .from(orders)
+      .leftJoin(
+        customers,
+        and(eq(customers.tenantId, orders.tenantId), eq(customers.id, orders.customerId)),
+      )
+      .where(and(digitalScope(scope), inArray(orders.id, [...ids])));
+    for (const row of rows)
+      summaries.set(row.id, {
+        lineTitle: titles.get(row.id) ?? null,
+        total: { amountMinor: row.amount.toString(), currency: row.currency as CurrencyCode },
+        customer: {
+          id: row.customerId,
+          telegramUserId: row.telegramUserId?.toString() ?? null,
+          username: row.username,
+        },
+      });
+    return summaries;
   }
 
   async totals(scope: TenantContext, filters: DigitalAdminOrderFilters, tx: TransactionScope) {

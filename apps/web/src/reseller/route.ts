@@ -49,9 +49,7 @@ export const NAV_ITEMS: readonly { screen: PanelScreen; label: WebKey; icon: Ico
   { screen: 'settings', label: 'web.rp_nav_settings', icon: 'settings' },
 ];
 
-export function isResellerPath(pathname: string): boolean {
-  return pathname === '/r' || pathname.startsWith('/r/');
-}
+export { isResellerPath } from './path';
 
 export function isLoginPath(pathname: string): boolean {
   return pathname.replace(/\/+$/u, '') === RESELLER_WEB_LOGIN_PAGE_PATH;

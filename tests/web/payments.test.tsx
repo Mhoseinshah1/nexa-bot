@@ -156,7 +156,7 @@ describe('the payment list', () => {
     stubApi(list([payment({ amount: '9007199254740993' })]));
     const { container } = renderPage(<PaymentsPage route={LIST_ROUTE} denied={false} />);
     await screen.findByText('a1b2c3d4e5f60718');
-    expect(container.textContent).not.toContain('9007199254740992');
+    expect(container.textContent).not.toMatch(/9007199254740992|۹٬۰۰۷٬۱۹۹٬۲۵۴٬۷۴۰٬۹۹۲/u);
   });
 
   it('offers every FROZEN state and method as a filter', async () => {
@@ -1619,7 +1619,7 @@ describe('the payment diagnostics (§21)', () => {
   it('shows the gift a top-up promised, and no gift card for an order payment', async () => {
     const topup = renderDetail({ orderId: null, topupCashbackPercent: 10 });
     await screen.findByText('هدیهٔ شارژ این پرداخت');
-    expect(topup.container.textContent).toContain('10%');
+    expect(topup.container.textContent).toContain('۱۰٪');
     topup.unmount();
 
     const order = renderDetail({ topupCashbackPercent: null });
@@ -1647,7 +1647,7 @@ describe('the payment diagnostics (§21)', () => {
       amounts: amounts(525, '10500', '210500'),
     });
     await screen.findByText('نرخ کارمزد مشتری');
-    expect(gateway.container.textContent).toContain('5.25%');
+    expect(gateway.container.textContent).toContain('۵٫۲۵٪');
     expect(gateway.container.textContent).toContain('مبلغ قابل پرداخت');
     expect(gateway.container.textContent).toContain('قابل بازگشت نیست');
     // ONE card shows the fee (review of PR #247): the rate, the fee and the payable once each.
@@ -1668,7 +1668,7 @@ describe('the payment diagnostics (§21)', () => {
       customerFee: { basisPoints: 1000, fee: '20000', payable: '220000' },
     });
     await screen.findByText(t('web.payment_transfer_payable'));
-    expect(withFee.container.textContent).toContain('220,000');
+    expect(withFee.container.textContent).toContain('۲۲۰٬۰۰۰');
     withFee.unmount();
     const none = renderDetail({ method: 'MANUAL_TRANSFER', customerFee: null });
     await screen.findAllByText('a1b2c3d4e5f60718');
@@ -2169,6 +2169,61 @@ describe('the redesigned payment detail (PR-2)', () => {
       />,
     );
   };
+
+  it.each([
+    [false, false, true, 'web.receipt_wait'],
+    [true, false, false, 'web.receipt_read_only'],
+    [true, true, false, 'web.receipt_review_only'],
+    [true, true, true, 'web.payment_operator_action_review_receipt_in_telegram'],
+    [false, true, false, 'web.receipt_evidence_hidden'],
+  ] as const)(
+    'guides a pending receipt with view=%s review=%s credit=%s',
+    async (mayViewReceipts, mayReviewReceipts, mayCreditWallet, hint) => {
+      const view = renderWith(
+        {
+          situation: {
+            situation: 'RECEIPT_UNDER_REVIEW',
+            money: 'CLAIMED',
+            customer: 'WAIT_DO_NOT_PAY_AGAIN',
+            actions: ['REVIEW_RECEIPT_IN_TELEGRAM'],
+            needsAction: true,
+          },
+        },
+        { mayViewReceipts, mayReviewReceipts, mayCreditWallet },
+      );
+      await screen.findByText(t('web.payment_situation_what_receipt_under_review'));
+      const guide = view.container.querySelector('.pay-status')!;
+      expect(guide).toHaveTextContent(t(hint));
+      if (!mayReviewReceipts || !mayCreditWallet) {
+        expect(guide).not.toHaveTextContent('واریز به کیف پول');
+        expect(screen.queryByText(t('web.receipt_review_hint'))).toBeNull();
+      }
+      expect(Boolean(screen.queryByRole('button', { name: t('web.receipt_approve') }))).toBe(
+        mayReviewReceipts,
+      );
+      expect(Boolean(screen.queryByRole('button', { name: t('web.receipt_credit') }))).toBe(
+        mayReviewReceipts && mayCreditWallet,
+      );
+    },
+  );
+
+  it('offers no decision before a receipt is filed', async () => {
+    const view = renderWith(
+      {
+        situation: {
+          situation: 'CUSTOMER_SIGNALLED',
+          money: 'CLAIMED',
+          customer: 'WAIT_DO_NOT_PAY_AGAIN',
+          actions: [],
+          needsAction: false,
+        },
+      },
+      { mayReviewReceipts: true, mayCreditWallet: true },
+    );
+    await screen.findByText(t('web.payment_situation_what_customer_signalled'));
+    expect(view.container.querySelector('#pay-card-review')).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.pay_attn_review') })).toBeNull();
+  });
 
   it('puts the state in the title, the route and the meta links in a header card and the amount in a KPI row', async () => {
     const view = renderWith({ state: 'CONFIRMED', amount: '250000' });

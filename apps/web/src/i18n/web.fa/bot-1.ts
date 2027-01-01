@@ -8,7 +8,7 @@ export const WEB_FA_BOT_1 = {
   'web.bx_labels_custom_only': 'فقط سفارشی‌ها',
   'web.bx_display_all': 'همه',
   'web.bx_layout_service_guide':
-    'دکمه‌ها را جابه‌جا کنید یا برای پنهان کردن به بخش آزاد بکشید. هر ردیف تا 3 دکمه می‌پذیرد.',
+    'دکمه‌ها را جابه‌جا کنید یا برای پنهان کردن به بخش آزاد بکشید. هر ردیف تا ۳ دکمه می‌پذیرد.',
   'web.bx_preview_note': 'هر سرویس فقط دکمه‌های مجاز خود را نشان می‌دهد.',
   'web.bx_layout_pay_guide':
     'برای ویرایش، یک دکمه را انتخاب کنید. با کشیدن دکمه‌ها می‌توانید ترتیب را برای همهٔ روش‌های پرداخت تغییر دهید.',
@@ -54,7 +54,7 @@ export const WEB_FA_BOT_1 = {
   'web.cmb_edit_title': 'ویرایش دکمه',
   'web.cmb_label_label': 'نام دکمه',
   'web.cmb_label_hint': 'همین نوشته روی کیبورد مشتری دیده می‌شود. یک خط، بدون «/» در ابتدا',
-  'web.cmb_label_too_long': 'نام دکمه بلندتر از 64 نویسه است.',
+  'web.cmb_label_too_long': 'نام دکمه بلندتر از ۶۴ نویسه است.',
   'web.cmb_label_slash': 'نام دکمه نباید با «/» شروع شود.',
   'web.cmb_kind_label': 'نوع دکمه',
   'web.cmb_kind_fixed':
@@ -66,8 +66,8 @@ export const WEB_FA_BOT_1 = {
   'web.cmb_caption_label': 'توضیح زیر عکس یا فایل (اختیاری)',
   'web.cmb_body_too_long': 'متن از حد مجاز بلندتر است.',
   'web.cmb_file_label': 'فایل',
-  'web.cmb_photo_hint': 'عکس JPEG یا PNG تا 5 مگابایت',
-  'web.cmb_document_hint': 'PDF تا 10 مگابایت یا متن ساده (txt) تا 1 مگابایت',
+  'web.cmb_photo_hint': 'عکس JPEG یا PNG تا ۵ مگابایت',
+  'web.cmb_document_hint': 'PDF تا ۱۰ مگابایت یا متن ساده (txt) تا ۱ مگابایت',
   'web.cmb_current_file': 'فایل فعلی: {name}. برای عوض کردنش فایل تازه‌ای انتخاب کنید.',
   'web.bb_custom_badge': 'دلخواه',
   'web.bb_custom_inspector_note':
@@ -92,8 +92,8 @@ export const WEB_FA_BOT_1 = {
   'web.preview_sample_customer':
     'این فقط پیش‌نمایش با «مشتری نمونه» است. در ربات، هر مشتری نام و اطلاعات خودش را می‌بیند و متن ساخته‌شده در هیچ‌جا ذخیره نمی‌شود.',
   'web.sample_customer_first_name': 'علی',
-  'web.sample_customer_date': '2 آبان 1405',
-  'web.sample_customer_time': '18:30',
+  'web.sample_customer_date': '۲ آبان ۱۴۰۵',
+  'web.sample_customer_time': '۱۸:۳۰',
   'web.sample_customer_weekday': 'جمعه',
   'web.preview_sample_badge': 'پیش‌نمایش با مشتری نمونه',
   'web.preview_note': 'پیش‌نمایش هیچ چیزی را ذخیره نمی‌کند و مقادیر آن از حساب شما گرفته نمی‌شود.',
@@ -436,9 +436,9 @@ export const WEB_FA_BOT_1 = {
   'web.ci_before_placeholder': 'شناسهٔ ایموجی سفارشی (فقط رقم)',
   'web.ci_after_placeholder': 'مثلاً 🔥',
   'web.ci_remove': 'حذف',
-  'web.ci_before_invalid': 'شناسهٔ ایموجی سفارشی فقط از رقم است (حداکثر 32 رقم).',
+  'web.ci_before_invalid': 'شناسهٔ ایموجی سفارشی فقط از رقم است (حداکثر ۳۲ رقم).',
   'web.ci_after_invalid':
-    'فقط ایموجی معمولی؛ بدون متن، عدد، فاصله یا نشانه‌گذاری. سقف 8 واحد یونیکد است، نه 8 ایموجی قابل‌مشاهده: یک پرچم یا ایموجی ترکیبی (مثل خانواده) خودش چند واحد حساب می‌شود.',
+    'فقط ایموجی معمولی؛ بدون متن، عدد، فاصله یا نشانه‌گذاری. سقف ۸ واحد یونیکد است، نه ۸ ایموجی قابل‌مشاهده: یک پرچم یا ایموجی ترکیبی (مثل خانواده) خودش چند واحد حساب می‌شود.',
   'web.ci_mark_title': 'جای آیکون پریمیوم؛ خود ایموجی فقط در تلگرام دیده می‌شود',
   'web.ci_preview': 'پیش‌نمایش دکمه',
   'web.ci_stored_invalid':
@@ -480,17 +480,17 @@ export const WEB_FA_BOT_1 = {
   'web.qrt_dimensions': 'ابعاد (پیکسل)',
   'web.qrt_file': 'فایل PNG پس‌زمینه',
   'web.qrt_file_hint':
-    'فقط PNG، حداکثر 1 مگابایت، هر ضلع بین {min} و {max} پیکسل، 8 بیتی و بدون پویش درهم‌تنیده.',
+    'فقط PNG، حداکثر ۱ مگابایت، هر ضلع بین {min} و {max} پیکسل، ۸ بیتی و بدون پویش درهم‌تنیده.',
   'web.qrt_upload': 'بارگذاری پس‌زمینه',
   'web.qrt_replace': 'جایگزینی پس‌زمینه',
   'web.qrt_uploaded': 'پس‌زمینهٔ QR ذخیره شد.',
   'web.qrt_problem_empty': 'فایل خالی است.',
-  'web.qrt_problem_too_large': 'فایل بزرگ‌تر از 1 مگابایت است.',
+  'web.qrt_problem_too_large': 'فایل بزرگ‌تر از ۱ مگابایت است.',
   'web.qrt_problem_not_png': 'پس‌زمینهٔ QR فقط می‌تواند PNG باشد.',
   'web.qrt_problem_unreadable': 'سرآیند فایل خوانده نشد.',
   'web.qrt_problem_dimensions': 'ابعاد تصویر خارج از محدودهٔ مجاز است.',
   'web.qrt_problem_format':
-    'این نوع PNG پشتیبانی نمی‌شود (16 بیتی، کمتر از 8 بیت یا درهم‌تنیده). آن را به PNG معمولی 8 بیتی تبدیل کنید.',
+    'این نوع PNG پشتیبانی نمی‌شود (۱۶ بیتی، کمتر از ۸ بیت یا درهم‌تنیده). آن را به PNG معمولی ۸ بیتی تبدیل کنید.',
   'web.qrt_problem_bomb': 'دادهٔ تصویر بیش از اندازهٔ اعلام‌شده باز می‌شود و پذیرفته نشد.',
   'web.qrt_problem_corrupt': 'فایل PNG آسیب دیده است.',
   'web.qrt_placement_title': 'جای QR',
@@ -509,12 +509,12 @@ export const WEB_FA_BOT_1 = {
   'web.qrt_size_hint': 'دست‌کم {min} پیکسل.',
   'web.qrt_quiet': 'حاشیهٔ سفید (خانه)',
   'web.qrt_quiet_hint':
-    'عدد صحیح بین {min} و {max} خانه؛ 0 یعنی بدون حاشیه. کمتر از {recommended} ممکن است اسکن را دشوارتر کند.',
+    'عدد صحیح بین {min} و {max} خانه؛ ۰ یعنی بدون حاشیه. کمتر از {recommended} ممکن است اسکن را دشوارتر کند.',
   'web.qrt_invalid_fields': 'همهٔ مقادیر باید عدد صحیح و در محدودهٔ مجاز باشند.',
   'web.qrt_needs_background': 'برای تعیین جای QR ابتدا پس‌زمینه را بارگذاری کنید.',
   'web.qrt_outside': 'مربع QR باید کاملاً داخل تصویر پس‌زمینه باشد.',
   'web.qrt_too_small':
-    'این مربع برای یک لینک معمولی کوچک است: هر خانهٔ QR، آن‌طور که تلگرام عکس را نشان می‌دهد (حداکثر 1280 پیکسل در ضلع بلند)، کمتر از 4 پیکسل می‌شود. مربع را بزرگ‌تر یا تصویر را کوچک‌تر کنید.',
+    'این مربع برای یک لینک معمولی کوچک است: هر خانهٔ QR، آن‌طور که تلگرام عکس را نشان می‌دهد (حداکثر ۱۲۸۰ پیکسل در ضلع بلند)، کمتر از ۴ پیکسل می‌شود. مربع را بزرگ‌تر یا تصویر را کوچک‌تر کنید.',
   'web.qrt_save': 'ذخیرهٔ جای QR',
   'web.qrt_saved': 'جای QR ذخیره شد.',
   'web.qrt_unchanged': 'جای QR تغییری نکرده بود.',
@@ -535,7 +535,7 @@ export const WEB_FA_BOT_1 = {
   'web.qrt_fallback_unreadable': 'پس‌زمینه خوانده نشد: QR ساده فرستاده می‌شود.',
   'web.qrt_fallback_outside': 'مربع QR داخل پس‌زمینه جا نمی‌شود: QR ساده فرستاده می‌شود.',
   'web.qrt_fallback_too_small':
-    'این مربع برای این لینک کوچک است (کمتر از 4 پیکسل برای هر خانه): QR ساده فرستاده می‌شود.',
+    'این مربع برای این لینک کوچک است (کمتر از ۴ پیکسل برای هر خانه): QR ساده فرستاده می‌شود.',
   'web.qrt_fallback_too_large': 'تصویر نهایی بیش از حد بزرگ است: QR ساده فرستاده می‌شود.',
   'web.qrt_fallback_config_unreadable': 'تنظیم جای QR خوانده نشد: QR ساده فرستاده می‌شود.',
   'web.ib_title': 'دکمه‌های شیشه‌ای ربات',
@@ -578,7 +578,7 @@ export const WEB_FA_BOT_1 = {
   'web.ib_icon_placeholder': 'شناسهٔ شکلک سفارشی، مثلاً 5368324170671202286',
   'web.ib_icon_none': 'بدون آیکون',
   'web.ib_icon_remove': 'حذف آیکون',
-  'web.ib_icon_invalid': 'شناسهٔ شکلک سفارشی فقط از رقم تشکیل می‌شود (حداکثر 32 رقم).',
+  'web.ib_icon_invalid': 'شناسهٔ شکلک سفارشی فقط از رقم تشکیل می‌شود (حداکثر ۳۲ رقم).',
   'web.ib_icon_count': '{n} دکمه آیکون پریمیوم دارد.',
   'web.bot_cause_route_disabled_short': 'اتصال وب‌هوک فعال نیست. تنظیمات سرور را بررسی کنید.',
   'web.bot_cause_stopped_short': 'ربات متوقف است و پیامی دریافت نمی‌کند.',

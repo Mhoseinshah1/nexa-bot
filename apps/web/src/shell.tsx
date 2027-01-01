@@ -20,7 +20,10 @@ import { Icon, type IconName } from './ui/icons';
 import { Menu, confirmDialogOpen, useFocusTrap } from './ui/kit';
 import { formatNumber } from './format';
 import { GROUP_ORDER, NAV_STANDALONE_GROUP, isCurrent, navGroupOf, type NavEntry } from './nav';
-import type { NavCounter, NavCounters } from './nav-counters';
+import { sumCounters, type NavCounters } from './nav-counters';
+import { CounterFigure, TaskNav } from './task-nav';
+import { navMatches } from './task-nav-map';
+import type { MenuLayout } from './appearance/store';
 import { roleLabel } from './rbac-labels';
 
 /**
@@ -48,28 +51,6 @@ function useBuildInfo(refresh = false) {
 
 /* ----------------------------------------------------------------- sidebar --- */
 
-/**
- * What a CLOSED group's header shows: its children's counters, summed, so a waiting ticket or
- * a payment to review is not hidden by folding the group away. The most severe tone wins, and
- * a sum including a capped count is itself a floor.
- */
-export function sumCounters(
-  members: readonly NavEntry[],
-  counters: NavCounters,
-): NavCounter | undefined {
-  const present = members
-    .map((entry) => counters[entry.id])
-    .filter((counter): counter is NavCounter => counter !== undefined && counter.count > 0);
-  if (present.length === 0) return undefined;
-  const tones = present.map((counter) => counter.tone);
-  const tone = tones.includes('danger') ? 'danger' : tones.includes('warn') ? 'warn' : undefined;
-  return {
-    count: present.reduce((sum, counter) => sum + counter.count, 0),
-    ...(tone === undefined ? {} : { tone }),
-    ...(present.some((counter) => counter.atLeast === true) ? { atLeast: true as const } : {}),
-  };
-}
-
 const THEME_ORDER: readonly ThemeChoice[] = ['system', 'dark', 'light'];
 const THEME_LABEL: Readonly<Record<ThemeChoice, WebKey>> = {
   system: 'web.theme_system',
@@ -93,6 +74,7 @@ export function Sidebar({
   onIntent,
   drawer = false,
   onDismiss,
+  menu = 'classic',
 }: {
   entries: readonly NavEntry[];
   currentPath: string;
@@ -105,6 +87,8 @@ export function Sidebar({
    */
   drawer?: boolean;
   onDismiss?: () => void;
+  /** Which arrangement of the same entries is drawn: by task, or the accordion. */
+  menu?: MenuLayout;
   counters: NavCounters;
   theme: ThemeChoice;
   onTheme: (next: ThemeChoice) => void;
@@ -134,9 +118,7 @@ export function Sidebar({
     return () => cancelAnimationFrame(id);
   }, [currentPath, collapsed]);
   const q = !collapsed ? foldText(filter) : '';
-  const matches = entries.filter(
-    (n) => !q || foldText(t(n.group) + ' ' + t(n.label) + n.path).includes(q),
-  );
+  const matches = entries.filter((entry) => !q || navMatches(entry, filter));
   useEffect(() => {
     setFilter('');
   }, [collapsed, currentPath]);
@@ -200,26 +182,9 @@ export function Sidebar({
           <span
             className={`cnt${counter.tone === undefined ? '' : ` ${counter.tone}`}`}
             id={countId}
+            title={counter.detail}
           >
-            {counter.atLeast === true ? (
-              /*
-                At the server's cap the number is a floor: drawn with a
-                plus, and described as "or more" rather than as a total.
-              */
-              <>
-                <span aria-hidden="true">
-                  {t('web.nav_counter_at_least').replace('{count}', formatNumber(counter.count))}
-                </span>
-                <span className="visually-hidden">
-                  {t('web.nav_counter_at_least_spoken').replace(
-                    '{count}',
-                    formatNumber(counter.count),
-                  )}
-                </span>
-              </>
-            ) : (
-              formatNumber(counter.count)
-            )}
+            <CounterFigure counter={counter} />
           </span>
         )}
       </a>
@@ -227,7 +192,7 @@ export function Sidebar({
   };
 
   return (
-    <aside className="sidebar" id="app-sidebar" ref={ref}>
+    <aside className={`sidebar${menu === 'tasks' ? ' tn-sidebar' : ''}`} id="app-sidebar" ref={ref}>
       {/*
         The brand block, as the reference draws it: the N tile, the letter-spaced wordmark and
         the console's subtitle. The installation this console is connected to is no longer a card of its
@@ -284,7 +249,22 @@ export function Sidebar({
         {q && !matches.length && (
           <p className="small muted ws-zero">{t('web.workspace_page_none')}</p>
         )}
-        {GROUP_ORDER.map((group) => {
+        {menu === 'tasks' && (
+          <TaskNav
+            entries={matches}
+            currentPath={currentPath}
+            counters={counters}
+            collapsed={collapsed}
+            drawer={drawer}
+            searching={q !== ''}
+            onIntent={onIntent}
+            onVisit={() => {
+              setFilter('');
+              if (drawer) onDismiss?.();
+            }}
+          />
+        )}
+        {(menu === 'classic' ? GROUP_ORDER : []).map((group) => {
           const members = matches.filter((entry) => entry.group === group);
           // Permission filtering happened before this point (`entries`): a group with no
           // link the actor may see is not drawn at all, header included.
@@ -346,7 +326,12 @@ export function Sidebar({
                     still HEARD in the header's name, a capped one as a floor.
                   */
                   <>
-                    <span className={'ws-count ' + total.tone} dir="ltr" aria-hidden="true">
+                    <span
+                      className={'ws-count ' + total.tone}
+                      dir="ltr"
+                      aria-hidden="true"
+                      title={total.detail}
+                    >
                       {formatNumber(total.count)}
                       {total.atLeast ? '+' : ''}
                     </span>
@@ -460,24 +445,7 @@ export function BottomNav({
                   className={`cnt${shown.tone === undefined ? '' : ` ${shown.tone}`}`}
                   id={countId}
                 >
-                  {shown.atLeast === true ? (
-                    <>
-                      <span aria-hidden="true">
-                        {t('web.nav_counter_at_least').replace(
-                          '{count}',
-                          formatNumber(shown.count),
-                        )}
-                      </span>
-                      <span className="visually-hidden">
-                        {t('web.nav_counter_at_least_spoken').replace(
-                          '{count}',
-                          formatNumber(shown.count),
-                        )}
-                      </span>
-                    </>
-                  ) : (
-                    formatNumber(shown.count)
-                  )}
+                  <CounterFigure counter={shown} />
                 </span>
               )}
             </span>
@@ -527,6 +495,7 @@ export function Topbar({
   theme,
   onTheme,
   bell,
+  appearance,
 }: {
   collapsed: boolean;
   /** The ≡ button: folds the sidebar to its rail at a desk, opens it as a drawer below that. */
@@ -538,6 +507,8 @@ export function Topbar({
   onTheme: (next: ThemeChoice) => void;
   /** Phase B3: the notification bell. */
   bell?: React.ReactNode;
+  /** R11: the appearance button and its quick panel. */
+  appearance?: React.ReactNode;
 }) {
   const info = useBuildInfo();
   const initial = Array.from(admin.displayName.trim())[0] ?? '·';
@@ -588,6 +559,8 @@ export function Topbar({
       />
 
       {bell}
+
+      {appearance}
 
       <button
         type="button"
@@ -709,6 +682,9 @@ export function codeSearchEntries(query: string, entries: readonly NavEntry[]): 
   ];
 }
 
+const named = (entry: NavEntry, needle: string): boolean =>
+  foldText(t(entry.label)).includes(needle);
+
 /**
  * Ctrl+K: the top-bar search. It does two things for one string.
  *
@@ -735,17 +711,16 @@ export function CommandSearch({
   useFocusTrap(ref, true, onClose, input);
 
   const results = useMemo(() => {
-    const needle = query.trim().toLowerCase();
+    const needle = foldText(query.trim());
     if (needle === '') return entries;
     return [
       // PR-C: a short public code goes straight to the lists it can name.
       ...codeSearchEntries(query, entries),
-      ...entries.filter(
-        (entry) =>
-          t(entry.label).toLowerCase().includes(needle) ||
-          t(entry.group).toLowerCase().includes(needle) ||
-          entry.path.toLowerCase().includes(needle),
-      ),
+      // The menus' own search, so a page is found here by exactly what finds it there.
+      // A page NAMED by the text comes before one found by its group or another word for it.
+      ...entries
+        .filter((entry) => navMatches(entry, query))
+        .sort((a, b) => Number(named(b, needle)) - Number(named(a, needle))),
     ];
   }, [entries, query]);
 

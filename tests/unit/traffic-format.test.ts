@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { persianDigits } from '../../apps/web/src/digits';
+import { describe, expect, it, vi } from 'vitest';
 import {
   UNLIMITED_TRAFFIC_BYTES,
   formatTrafficGb,
@@ -26,6 +27,19 @@ const GIB = 1_073_741_824n;
 function render(key: TemplateKey, values: TemplateValues): string {
   return renderTemplateBody(templateDefinition(key), CATALOGUE_FA[key], values);
 }
+
+it('formats without a DOM and preserves Latin figures only under the reseller route', () => {
+  expect(persianDigits('1,250')).toBe('۱٬۲۵۰');
+  try {
+    for (const pathname of ['/r', '/r/wallet', '/resellers', '/reports']) {
+      vi.stubGlobal('location', { pathname });
+      const expected = pathname === '/r' || pathname === '/r/wallet' ? '1,250' : '۱٬۲۵۰';
+      expect(persianDigits('1,250'), pathname).toBe(expected);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 describe('the shared traffic rule: GB, at most two decimals (Package C)', () => {
   it('shows every allowance in GB, with no noisy .00', () => {
@@ -85,6 +99,7 @@ describe('the shared traffic rule: GB, at most two decimals (Package C)', () => 
     expect(formatTrafficLimit(53_687_091_200n)).toBe('50 گیگابایت');
   });
 
+  // The bot writes Latin digits and the Web Admin draws Persian ones (R11): the same figure.
   it('is the Web Admin’s rule too, so one figure reads the same on both surfaces', () => {
     for (const bytes of [
       0n,
@@ -94,10 +109,10 @@ describe('the shared traffic rule: GB, at most two decimals (Package C)', () => 
       2n * 1_099_511_627_776n,
       500n * 1_048_576n,
     ]) {
-      expect(`${formatTrafficGbText(bytes)} گیگابایت`).toBe(formatBytes(bytes));
+      expect(`${formatTrafficGbText(bytes)} گیگابایت`).toBe(persianDigits(formatBytes(bytes)));
     }
     // `splitBytes` is left to file sizes, which keep their unit.
-    expect(splitBytes(5n)).toEqual({ value: '5', unit: 'web.unit_bytes' });
+    expect(splitBytes(5n)).toEqual({ value: '۵', unit: 'web.unit_bytes' });
   });
 });
 

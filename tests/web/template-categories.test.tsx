@@ -94,10 +94,10 @@ describe('«متن‌ها» by category', () => {
     );
     expect(chips).toEqual(['all', ...TEMPLATE_CATEGORIES]);
     expect(chip('all').getAttribute('aria-pressed')).toBe('true');
-    expect(countOf('all')).toBe('5');
-    expect(countOf('services')).toBe('1');
-    expect(countOf('service_changes')).toBe('1');
-    expect(countOf('referral')).toBe('0');
+    expect(countOf('all')).toBe('۵');
+    expect(countOf('services')).toBe('۱');
+    expect(countOf('service_changes')).toBe('۱');
+    expect(countOf('referral')).toBe('۰');
     // A key no category claims is not in this catalogue, so «سایر» is not offered.
     expect(chip('other')).toBeNull();
   });
@@ -128,8 +128,8 @@ describe('«متن‌ها» by category', () => {
     // Not in this category: nothing listed, and the way to widen the search is offered.
     expect(hidden(BALANCE)).toBe(true);
     expect(hidden(RECEIPT)).toBe(true);
-    expect(countOf('payment')).toBe('1');
-    expect(countOf('wallet')).toBe('0');
+    expect(countOf('payment')).toBe('۱');
+    expect(countOf('wallet')).toBe('۰');
     const hint = screen.getByTestId('templates-elsewhere');
     fireEvent.click(within(hint).getByRole('button', { name: t('web.templates_search_all') }));
     expect(chip('all').getAttribute('aria-pressed')).toBe('true');
@@ -144,7 +144,7 @@ describe('«متن‌ها» by category', () => {
     expect(hidden(RENEW)).toBe(false);
     expect(hidden(CARD)).toBe(false);
     expect(hidden(BALANCE)).toBe(true);
-    expect(countOf('all')).toBe('2');
+    expect(countOf('all')).toBe('۲');
   });
 
   it('offers only the sections of the chosen category, and clearing resets the category', async () => {

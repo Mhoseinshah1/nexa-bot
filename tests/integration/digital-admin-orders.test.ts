@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { legacyPage } from '../../packages/contracts/test/legacy-digital-orders';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -9,6 +10,8 @@ import {
   SESSION_COOKIE_NAME,
   digitalAdminOrderDetailSchema,
   digitalAdminOrderPageSchema,
+  ORDER_ROUTES,
+  unifiedOrderListResponseSchema,
 } from '@nexa/contracts';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
@@ -225,6 +228,106 @@ describe('digital administration order reads', () => {
     expect(response.body).not.toContain('synthetic-form-envelope');
     expect(response.body).not.toContain('synthetic-private-reference');
     expect(response.body).not.toContain(sourcePayment);
+  });
+
+  it('names a digital order in the unified list, and says what each role is not shown', async () => {
+    const unified = `${API_PREFIX}${ORDER_ROUTES.unified}`;
+    const digital = async (cookie: string) => {
+      const response = await get(unified, cookie);
+      expect(response.statusCode).toBe(200);
+      const rows = unifiedOrderListResponseSchema.parse(response.json()).orders;
+      return {
+        body: response.body,
+        find: (id: string) => {
+          const row = rows.find((one) => one.order.id === id);
+          if (row?.businessDomain !== 'DIGITAL') throw new Error('expected a digital row');
+          return row.order;
+        },
+      };
+    };
+
+    // Every digital permission: the order-time name, the amount with its currency, the customer.
+    // Not the owner: this fixture's VPN row is a bare row the VPN list was never meant to read.
+    const role = randomUUID();
+    await db.query(
+      "INSERT INTO roles (id, tenant_id, key, name, is_system) VALUES ($1, $2, 'digital_desk', 'Synthetic digital desk', false)",
+      [role, tenantA.tenantId],
+    );
+    await db.query(
+      `INSERT INTO role_permissions (tenant_id, role_id, permission_key)
+       SELECT $1, $2, unnest(ARRAY['digital.orders.view', 'digital.payments.view', 'users.view'])`,
+      [tenantA.tenantId, role],
+    );
+    const desk = await digital(await login('digitaldesk', 'digital_desk'));
+    expect(desk.find(paid)).toMatchObject({
+      lineTitle: 'Frozen synthetic title · Frozen variant',
+      total: { amountMinor: '100', currency: 'IRT' },
+      customer: { telegramUserId: '66601' },
+      restricted: [],
+    });
+    // An order with no recorded line is unnamed, not restricted.
+    expect(desk.find(pending)).toMatchObject({ lineTitle: null, restricted: [] });
+    expect(desk.body).not.toContain(foreign);
+
+    // Digital orders alone: the name its own page already shows, and neither of the others.
+    const narrow = await digital(ordersOnlyCookie);
+    expect(narrow.find(paid)).toEqual({
+      id: paid,
+      code: expect.any(String),
+      state: 'PAID',
+      createdAt: expect.any(String),
+      lineTitle: 'Frozen synthetic title · Frozen variant',
+      restricted: ['TOTAL', 'CUSTOMER'],
+    });
+    expect(narrow.body).not.toContain('66601');
+    expect(narrow.body).not.toContain('amountMinor');
+  });
+
+  it('keeps strict pre-R11 clients working for full and limited roles, including empty pages', async () => {
+    for (const cookie of [ownerCookie, ordersOnlyCookie]) {
+      const old = await get(route, cookie);
+      expect(old.statusCode).toBe(200);
+      const page = legacyPage.parse(old.json());
+      expect(page.items.map((row) => row.id)).toEqual([paid, pending]);
+      expect(digitalAdminOrderPageSchema.parse(old.json())).toEqual(page);
+      const empty = await get(route + '?product=unrecorded-title', cookie);
+      expect(legacyPage.parse(empty.json()).items).toEqual([]);
+      expect(digitalAdminOrderPageSchema.parse(empty.json()).items).toEqual([]);
+    }
+  });
+
+  it('names the product, the amount and the customer on the digital list by the same keys', async () => {
+    const rows = async (cookie?: string) => {
+      const response = await inject({
+        method: 'GET',
+        url: route,
+        headers: { cookie: cookie ?? ownerCookie, 'x-nexa-order-summary': '1' },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(legacyPage.safeParse(response.json()).success).toBe(false);
+      return {
+        body: response.body,
+        of: (id: string) =>
+          digitalAdminOrderPageSchema.parse(response.json()).items.find((one) => one.id === id),
+      };
+    };
+    const owner = await rows();
+    expect(owner.of(paid)).toMatchObject({
+      lineTitle: 'Frozen synthetic title · Frozen variant',
+      total: { amountMinor: '100', currency: 'IRT' },
+      customer: { telegramUserId: '66601' },
+      restricted: [],
+    });
+    expect(owner.of(pending)).toMatchObject({ lineTitle: null, restricted: [] });
+    expect(owner.of(foreign)).toBeUndefined();
+
+    const narrow = await rows(ordersOnlyCookie);
+    expect(narrow.of(paid)).toMatchObject({
+      lineTitle: 'Frozen synthetic title · Frozen variant',
+      restricted: ['TOTAL', 'CUSTOMER'],
+    });
+    expect(narrow.body).not.toContain('66601');
+    expect(narrow.body).not.toContain('amountMinor');
   });
 
   it('does not grant legacy VPN readers or unauthenticated callers digital order access', async () => {

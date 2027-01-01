@@ -81,7 +81,7 @@
   min-height: 36px;
   font-size: 14px;
   cursor: pointer;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .db-days button[aria-current='date'] {
   border-color: var(--line-2);
@@ -111,7 +111,7 @@
 .db-period,
 .db-applied {
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .db-live {
   display: flex;
@@ -163,7 +163,7 @@
 }
 .db-audit-bar small,
 .db-audit-nav bdi {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   color: var(--fg-3);
   font-size: var(--fs-sm);
 }
@@ -209,7 +209,7 @@
   grid-row: 1;
   text-align: end;
   font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .db-audit .timeline > li > div:nth-child(2) {
   font-weight: 600;
@@ -232,7 +232,7 @@
   }
   .db-audit .timeline > li > .t {
     order: 3;
-    font-size: 11px;
+    font-size: 12px;
   }
   .db-audit-bar [role='group'] {
     max-width: 100%;
@@ -265,7 +265,7 @@
     justify-content: center;
   }
   .dash-kgrid .db-period {
-    font-size: 11px;
+    font-size: 12px;
     white-space: normal;
   }
 }

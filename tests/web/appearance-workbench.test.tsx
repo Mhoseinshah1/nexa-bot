@@ -1,3 +1,4 @@
+import { formatNumber } from '../../apps/web/src/format';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
@@ -262,7 +263,7 @@ describe('appearance transfer', () => {
     const confirm = async (count: number) => {
       fireEvent.click(
         await screen.findByRole('button', {
-          name: `${t('web.appearance_workbench_apply')} (${count})`,
+          name: `${t('web.appearance_workbench_apply')} (${formatNumber(count)})`,
         }),
       );
       fireEvent.click(

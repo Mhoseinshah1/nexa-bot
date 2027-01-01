@@ -22,7 +22,7 @@ import {
   revokeOwnSession,
   type SecondFactorProofInput,
 } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import {
   Badge,
@@ -482,7 +482,7 @@ function ActiveFactor({
       <KV
         items={[
           [t('web.totp_activated_at'), activatedAt === null ? '—' : formatTimestamp(activatedAt)],
-          [t('web.backup_codes_remaining'), String(remaining)],
+          [t('web.backup_codes_remaining'), formatNumber(remaining)],
         ]}
       />
       {remaining <= 3 && <Banner tone="warn">{t('web.backup_codes_low')}</Banner>}
@@ -711,7 +711,7 @@ function SessionsCard() {
     onSuccess: (result) => {
       notify({
         tone: 'ok',
-        message: t('web.sessions_revoked_others').replace('{count}', String(result.revoked)),
+        message: t('web.sessions_revoked_others').replace('{count}', formatNumber(result.revoked)),
       });
       refresh();
     },
@@ -772,7 +772,10 @@ function SessionsCard() {
       {confirmOthers && (
         <ConfirmDialog
           title={t('web.sessions_revoke_others')}
-          question={t('web.sessions_revoke_others_question').replace('{count}', String(others))}
+          question={t('web.sessions_revoke_others_question').replace(
+            '{count}',
+            formatNumber(others),
+          )}
           confirmLabel={t('web.sessions_revoke_others')}
           cancelLabel={t('web.account_cancel')}
           onConfirm={() => {

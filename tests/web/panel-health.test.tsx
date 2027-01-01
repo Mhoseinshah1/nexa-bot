@@ -73,15 +73,15 @@ describe('the panel health dashboard', () => {
     const card = (await screen.findByRole('heading', { name: /Frankfurt A/u })).closest('section');
     expect(card).not.toBeNull();
     const inCard = within(card as HTMLElement);
-    expect(inCard.getByText('42')).toBeInTheDocument(); // latency, from the probe
+    expect(inCard.getByText('۴۲')).toBeInTheDocument(); // latency, from the probe
     expect(inCard.getByText(t('web.ph_streak'))).toBeInTheDocument();
-    expect(inCard.getByText('12')).toBeInTheDocument(); // active services
-    expect(inCard.getByText('4')).toBeInTheDocument(); // failed in the window
+    expect(inCard.getByText('۱۲')).toBeInTheDocument(); // active services
+    expect(inCard.getByText('۴')).toBeInTheDocument(); // failed in the window
     // Demo parity: the condition's Persian name, its code as the title.
     expect(inCard.getByTitle('panel.health.unreachable')).toHaveTextContent(
       opsCodeLabel('panel.health.unreachable'),
     );
-    expect(inCard.getByText(/24/u)).toBeInTheDocument(); // the window it counted
+    expect(inCard.getByText(/۲۴/u)).toBeInTheDocument(); // the window it counted
     expect(inCard.getByText(t('web.ph_sellable_yes'))).toBeInTheDocument();
   });
 

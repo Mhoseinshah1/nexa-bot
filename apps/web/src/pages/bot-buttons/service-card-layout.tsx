@@ -1,3 +1,4 @@
+import { formatNumber } from '../../format';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -151,8 +152,8 @@ export function ServiceCardLayoutSection({
       hint={t('web.bx_layout_service_guide')}
       actions={
         <span className="br-count">
-          {arranged.rows.flat().length} {t('web.bx_button_count')} · {arranged.rows.length}{' '}
-          {t('web.bx_row_count')}
+          {formatNumber(arranged.rows.flat().length)} {t('web.bx_button_count')} ·{' '}
+          {formatNumber(arranged.rows.length)} {t('web.bx_row_count')}
         </span>
       }
       id="service-card-layout"

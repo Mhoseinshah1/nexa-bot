@@ -1,3 +1,4 @@
+import { confirmedCount } from '../digits';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -427,10 +428,15 @@ export function ServiceMassActionCard({
       setTyped('');
     },
   });
+  const typedCount =
+    preview === null || preview.count >= BULK_LARGE_OPERATION
+      ? confirmedCount(typed, preview?.count)
+      : preview.count;
   const execute = useMutation({
     mutationFn: () => {
       const g = grant();
-      if (g === null || preview === null || definition === null) throw new Error('preview');
+      if (g === null || preview === null || definition === null || typedCount === null)
+        throw new Error('preview');
       const input = {
         grant: g,
         definition,
@@ -441,7 +447,7 @@ export function ServiceMassActionCard({
         expectedCount: preview.count,
         expectedFingerprint: preview.fingerprint,
         expectedTotalMinor: null,
-        typedCount: preview.count >= BULK_LARGE_OPERATION ? Number(typed) : preview.count,
+        typedCount,
         notBefore: null,
       };
       return createBulkOperation({ ...input, idempotencyKey: submission.current(input) });
@@ -461,10 +467,7 @@ export function ServiceMassActionCard({
   if (kinds.length === 0) return null;
   // The filters moved since the preview: the preview no longer describes this set.
   const stale = preview !== null && previewedFor !== definitionKey;
-  const typedOk =
-    preview === null ||
-    preview.count < BULK_LARGE_OPERATION ||
-    typed.trim() === String(preview.count);
+  const typedOk = typedCount !== null;
   const ready = preview !== null && !stale && preview.count > 0 && note.trim() !== '' && typedOk;
 
   const body = (

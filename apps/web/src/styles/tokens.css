@@ -198,7 +198,7 @@
   --fs-ui: 13.5px;
   --fs-sm: 12.75px;
   --fs-xs: 12px;
-  --fs-2xs: 11.5px;
+  --fs-2xs: 12px;
   /* A KPI figure in a card too narrow for the 20px one and its unit. */
   --fs-kpi-narrow: 17px;
   /* The one figure a detail page leads with (a payment's amount, a balance). */

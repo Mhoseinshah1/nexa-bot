@@ -44,7 +44,7 @@ import {
   setPaymentGatewayStatus,
   updatePaymentGateway,
 } from '../api/client';
-import { formatMoneyText, formatTimestamp, formatNumber } from '../format';
+import { formatMoneyText, formatTimestamp, formatNumber, formatPercent } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { queryState } from '../view-state';
 import { t } from '../i18n/web.fa';
@@ -1111,13 +1111,13 @@ export function PaymentGatewaysPage({
       render: (row) => {
         const parts = [
           row.eligibility.activateAfterPayments > 0
-            ? `${t('web.payment_gateway_after_payments')}: ${row.eligibility.activateAfterPayments}`
+            ? `${t('web.payment_gateway_after_payments')}: ${formatNumber(row.eligibility.activateAfterPayments)}`
             : null,
           row.eligibility.deactivateAfterPayments > 0
-            ? `${t('web.payment_gateway_until_payments')}: ${row.eligibility.deactivateAfterPayments}`
+            ? `${t('web.payment_gateway_until_payments')}: ${formatNumber(row.eligibility.deactivateAfterPayments)}`
             : null,
           row.eligibility.activateAfterAccountDays > 0
-            ? `${t('web.payment_gateway_after_days')}: ${row.eligibility.activateAfterAccountDays}`
+            ? `${t('web.payment_gateway_after_days')}: ${formatNumber(row.eligibility.activateAfterAccountDays)}`
             : null,
           // R11 B7 / NEXA v095 PR-4 C.
           row.requiresVerifiedPhone ? t('web.payment_gateway_verified_phone_list') : null,
@@ -1148,13 +1148,13 @@ export function PaymentGatewaysPage({
           row.topupCashbackPercent === 0 ? null : (
             <span key="gift">
               <span className="muted">{t('web.payment_gateway_topup_gift')}:</span>{' '}
-              <Num value={`${String(row.topupCashbackPercent)}%`} />
+              <Num value={formatPercent(row.topupCashbackPercent)} />
             </span>
           ),
           row.customerFeeBasisPoints === 0 ? null : (
             <span key="fee">
               <span className="muted">{t('web.payment_gateway_customer_fee')}:</span>{' '}
-              <Num value={`${formatBasisPointsPercent(row.customerFeeBasisPoints)}%`} />
+              <Num value={formatPercent(formatBasisPointsPercent(row.customerFeeBasisPoints))} />
             </span>
           ),
           !row.conversion.rateRequired ? null : (
@@ -2204,13 +2204,15 @@ function MethodSummary({
     [
       t('web.payment_gateway_customer_fee_label'),
       row.customerFeeBasisPoints
-        ? formatBasisPointsPercent(row.customerFeeBasisPoints) + '%'
+        ? formatPercent(formatBasisPointsPercent(row.customerFeeBasisPoints))
         : t('web.payment_gateway_no_fee'),
       'discounts',
     ],
     [
       t('web.payment_gateway_topup_gift_label'),
-      row.topupCashbackPercent ? row.topupCashbackPercent + '%' : t('web.payment_gateway_no_gift'),
+      row.topupCashbackPercent
+        ? formatPercent(row.topupCashbackPercent)
+        : t('web.payment_gateway_no_gift'),
       'gift',
     ],
   ];

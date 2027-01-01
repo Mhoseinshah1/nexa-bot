@@ -264,7 +264,7 @@ describe('the provider health panel', () => {
 
     expect(within(row('ANTHROPIC')).getByText(t('web.sai_breaker_open'))).toBeTruthy();
     expect(within(row('ANTHROPIC')).getByText(t('web.sai_breaker_until'))).toBeTruthy();
-    expect(within(row('ANTHROPIC')).getByText('3')).toBeTruthy();
+    expect(within(row('ANTHROPIC')).getByText('۳')).toBeTruthy();
 
     // HALF_OPEN comes from the server, even though tripped_until has passed on any clock.
     expect(within(row('ZAI')).getByText(t('web.sai_breaker_half_open'))).toBeTruthy();

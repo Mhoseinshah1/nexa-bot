@@ -210,7 +210,9 @@ function WalkDiagnostics({ walk, index }: { walk: LegacyInventoryWalkDiagnostics
               t('web.lmg_none')
             ) : (
               <Ltr key="f">
-                {walk.createdAt.formats.map((f) => `${f.code}: ${String(f.count)}`).join(' · ')}
+                {walk.createdAt.formats
+                  .map((f) => `${f.code}: ${formatNumber(f.count)}`)
+                  .join(' · ')}
               </Ltr>
             ),
           ],

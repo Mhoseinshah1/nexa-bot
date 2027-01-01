@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { useQuery } from '@tanstack/react-query';
 import {
   type CustomerWorkspaceOrder,
@@ -26,11 +27,7 @@ import {
   type Column,
 } from '../ui/kit';
 import { STATE_LABELS as ORDER_STATE_LABELS, STATE_TONES as ORDER_STATE_TONES } from './orders';
-import {
-  PAYMENT_METHOD_LABELS,
-  PAYMENT_STATE_LABELS,
-  PAYMENT_STATE_TONES,
-} from '../payment-labels';
+import { PAYMENT_METHOD_LABELS, paymentOutcome } from '../payment-labels';
 import { TICKET_STATUS_LABELS, TICKET_STATUS_TONES } from '../ticket-labels';
 
 /*
@@ -122,7 +119,7 @@ export function CustomerLatestCard({ customerId }: { customerId: string }) {
           onClick={onLink}
           className="strong"
         >
-          {row.lineTitle}
+          {titleText(row.lineTitle)}
         </a>
       ),
     },
@@ -167,8 +164,8 @@ export function CustomerLatestCard({ customerId }: { customerId: string }) {
       key: 'state',
       header: t('web.payment_state'),
       render: (row) => (
-        <Badge tone={PAYMENT_STATE_TONES[row.state]} dot>
-          {t(PAYMENT_STATE_LABELS[row.state])}
+        <Badge tone={paymentOutcome(row).tone} dot>
+          {t(paymentOutcome(row).label)}
         </Badge>
       ),
     },

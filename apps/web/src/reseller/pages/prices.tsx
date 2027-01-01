@@ -1,3 +1,4 @@
+import { latinFigures } from '../../digits';
 import { useQuery } from '@tanstack/react-query';
 import { formatLatinPercent, type ResellerPricesResponse } from '@nexa/contracts';
 import { formatMoneyText, formatNumber, formatTrafficGbText } from '../../format';
@@ -35,7 +36,7 @@ export function customerPriceList(data: ResellerPricesResponse): string {
       const heading = group.title ?? t('web.rp_prices_other');
       const lines = group.items.map((item) => {
         const size = sizeText(item);
-        return `${item.title}${size === '' ? '' : ` — ${size}`} — ${formatMoneyText(item.listPrice)}`;
+        return `${item.title}${size === '' ? '' : ` — ${latinFigures(size)}`} — ${latinFigures(formatMoneyText(item.listPrice))}`;
       });
       return [heading, ...lines].join('\n');
     });

@@ -318,7 +318,7 @@ describe('the reminders screen', () => {
     const card = screen.getByTestId('reminders-quiet');
     const toggle = screen.getByRole('switch', { name: t('web.reminders_flag_quiet') });
     expect(toggle).toHaveAttribute('aria-checked', 'false');
-    expect(card).toHaveTextContent('23:00 ← 08:00');
+    expect(card).toHaveTextContent('۲۳:۰۰ ← ۰۸:۰۰');
     fireEvent.click(within(card).getByRole('button', { name: t('web.bx_rem_configure') }));
     const sheet = screen.getByRole('dialog', { name: t('web.reminders_quiet_title') });
     // The fields are the shared Persian 24-hour picker (hour and minute selects), never a

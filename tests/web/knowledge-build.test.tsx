@@ -260,7 +260,7 @@ describe('the Build-from-NEXA page', () => {
   it('N2: the build shows how many items were clipped and how many a bound dropped', async () => {
     page(buildOf({ truncated: 2, capped: 3 }));
     const bounds = await screen.findByLabelText(t('web.kb_bounds'));
-    expect(bounds.textContent).toBe(`${t('web.kb_truncated')}: 2 · ${t('web.kb_capped')}: 3`);
+    expect(bounds.textContent).toBe(`${t('web.kb_truncated')}: ۲ · ${t('web.kb_capped')}: ۳`);
   });
 
   it('PR-2: a cap is never silent — a Persian warning says what it left out; none without one', async () => {
@@ -313,6 +313,6 @@ describe('PR-3: the build’s own counts are key figures,', () => {
       expect(within(group).getByText(label)).toBeInTheDocument();
     }
     // Add 1, update 0, conflict 1, retire 0, unchanged 1 — the server's numbers, no fabricated zero.
-    expect(group.textContent).toContain('0');
+    expect(group.textContent).toContain('۰');
   });
 });

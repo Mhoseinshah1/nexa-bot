@@ -69,3 +69,41 @@
     min-width: 44px;
   }
 }
+
+/* Match the detail sheets' #main specificity without changing pointer-fine layouts. */
+@media (pointer: coarse) and (hover: none) {
+  .glass-ui #main .action-panel .ws-actions button,
+  .glass-ui #main .r3-cat .cicon-cell,
+  .glass-ui #main .record-ref a.lk,
+  .glass-ui #main .ops-chips button,
+  .glass-ui #main .ident-block .meta > a,
+  .glass-ui #main .settings-section-head > button,
+  .glass-ui #main .more-toggle,
+  .glass-ui #main #appearance-panel .ba-test .toolbar .btn,
+  .glass-ui #main .miniapp-appearance-visible,
+  .glass-ui #main .sr-compact-select,
+  .glass-ui #main .sr-category,
+  .glass-ui #main .sr-feature-link,
+  .glass-ui #main .fee-line input,
+  .glass-ui #main .fee-line select,
+  .glass-ui #main .r3-excerpt > button,
+  .glass-ui #main .date-field-clear {
+    min-height: var(--ctl-h);
+    min-width: var(--ctl-h);
+  }
+  .glass-ui #main .record-ref a.lk,
+  .glass-ui #main .ident-block .meta > a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .glass-ui #main .date-field-clear {
+    inset-inline-end: 0;
+  }
+  .glass-ui #main .date-field:has(.date-field-clear) .date-field-btn {
+    padding-inline-end: var(--ctl-h);
+  }
+  .glass-ui .topbar .search-trigger {
+    min-width: var(--ctl-h);
+  }
+}

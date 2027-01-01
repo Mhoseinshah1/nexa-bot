@@ -140,7 +140,10 @@ export class OrdersController {
     return {
       orders: result.items.map((item) =>
         item.businessDomain === 'DIGITAL'
-          ? item
+          ? {
+              businessDomain: 'DIGITAL' as const,
+              order: { ...item.order, restricted: [...item.order.restricted] },
+            }
           : {
               businessDomain: 'VPN' as const,
               order: toSummary(item.order, identities.get(item.order.customerId), labels!),

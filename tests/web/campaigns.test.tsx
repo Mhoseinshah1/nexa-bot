@@ -192,8 +192,8 @@ describe('the campaigns list', () => {
     expect(within(row).getByText('زمان‌بندی‌شده')).toBeInTheDocument();
     expect(row.textContent).toContain('تخفیف');
     expect(row.textContent).toContain('هدیهٔ کیف پول');
-    expect(row.textContent).toContain('1405/07/10 14:00');
-    expect(row.textContent).toContain('1,200');
+    expect(row.textContent).toContain('۱۴۰۵/۰۷/۱۰ ۱۴:۰۰');
+    expect(row.textContent).toContain('۱٬۲۰۰');
     expect(row.textContent).not.toContain('WALLET_GIFT');
     expect(row.textContent).not.toContain('SCHEDULED');
     // What a campaign does NOT do is said before anything else.
@@ -320,6 +320,43 @@ describe('the new-campaign form, by permission and calendar', () => {
 });
 
 describe('one campaign', () => {
+  it('sends no schedule request until both required counts match the preview', async () => {
+    const api = stubApi([
+      {
+        url: `/campaigns/${CAMPAIGN_ID}/preview`,
+        body: {
+          ...preview,
+          audience: { ...preview.audience, customers: 1250 },
+          walletGift: { ...preview.walletGift, count: 125, customers: 125 },
+          typedCountRequired: { ...preview.typedCountRequired, audience: true },
+        },
+      },
+      { url: `/campaigns/${CAMPAIGN_ID}/schedule`, body: detail({ state: 'SCHEDULED' }) },
+      { url: `/campaigns/${CAMPAIGN_ID}`, body: detail() },
+    ]);
+    renderPage(<CampaignDetailPage id={CAMPAIGN_ID} denied={false} mayManage may={ALL} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'پیش‌نمایش و تأیید' }));
+    fireEvent.click(await screen.findByLabelText(/پیش‌نمایش را بررسی کردم/));
+    const confirm = screen.getByRole('button', { name: 'تأیید و زمان‌بندی' });
+    const [audience, gift] = screen.getAllByLabelText('برای تأیید، تعداد را تایپ کنید');
+    fireEvent.change(audience!, { target: { value: '۱٬۲۵۰' } });
+    for (const value of ['', '۱۲٬۵', '1,2,5', '۱ ۲۵', '125.0', '124']) {
+      fireEvent.change(gift!, { target: { value } });
+      expect(confirm).toBeDisabled();
+      fireEvent.click(confirm);
+      expect(posts(api, '/schedule')).toHaveLength(0);
+    }
+    fireEvent.change(gift!, { target: { value: '١٢٥' } });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(posts(api, '/schedule')).toHaveLength(1));
+    expect(posts(api, '/schedule')[0]?.body).toMatchObject({
+      typedCount: 1250,
+      expectedRecipients: 1250,
+      walletGift: { typedCount: 125, count: 125 },
+      idempotencyKey: expect.any(String),
+    });
+  });
+
   it('confirms with exactly the figures the preview showed, only once reviewed', async () => {
     const api = stubApi([
       { url: `/campaigns/${CAMPAIGN_ID}/preview`, body: preview },
@@ -332,12 +369,12 @@ describe('one campaign', () => {
 
     // The exact liability is on screen before anything can be confirmed.
     await screen.findByText('تعهد مالی کل هدیهٔ کیف پول');
-    expect(screen.getByText('150,000')).toBeInTheDocument();
+    expect(screen.getByText('۱۵۰٬۰۰۰')).toBeInTheDocument();
     const confirm = screen.getByRole('button', { name: 'تأیید و زمان‌بندی' });
     expect(confirm).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText('برای تأیید، تعداد را تایپ کنید'), {
-      target: { value: '3' },
+      target: { value: '۳' },
     });
     fireEvent.click(screen.getByLabelText(/پیش‌نمایش را بررسی کردم/));
     fireEvent.click(confirm);
@@ -501,7 +538,7 @@ describe('one campaign', () => {
       },
     };
     fireEvent.click(screen.getByRole('button', { name: 'تأیید و زمان‌بندی' }));
-    await screen.findByText('200,000');
+    await screen.findByText('۲۰۰٬۰۰۰');
     // The tick and the typed count were for the old figures: both start over.
     expect(reviewedBox().checked).toBe(false);
     expect(typedBox().value).toBe('');
@@ -591,16 +628,16 @@ describe('one campaign', () => {
     const card = (await screen.findByText('نتایج')).closest('section') as HTMLElement;
     await waitFor(() => expect(card.textContent).toContain('سفارش‌های دارای تخفیف کمپین'));
     expect(card.textContent).toContain('پرداخت‌شده');
-    expect(card.textContent).toContain('40,000');
+    expect(card.textContent).toContain('۴۰٬۰۰۰');
     expect(card.textContent).toContain('مبلغ واریزشده');
     expect(card.textContent).not.toMatch(/درآمد کمپین|نرخ تبدیل/);
     // Cashback in two currencies is two lines, never one added-up figure.
     expect(card.textContent).toContain('جمع کش‌بک به تفکیک ارز');
-    expect(card.textContent).toContain('8,000');
-    expect(card.textContent).not.toContain('9,200');
+    expect(card.textContent).toContain('۸٬۰۰۰');
+    expect(card.textContent).not.toContain('۹٬۲۰۰');
     // A gift's notice counts as told only once the lane DELIVERED it; the rest is queued.
-    expect(card.textContent).toContain('اطلاع‌رسانی تحویل‌شده 1');
-    expect(card.textContent).toContain('اطلاع‌رسانی در صف ارسال 2');
+    expect(card.textContent).toContain('اطلاع‌رسانی تحویل‌شده ۱');
+    expect(card.textContent).toContain('اطلاع‌رسانی در صف ارسال ۲');
     // Without campaigns.manage there is nothing to press.
     expect(screen.queryByRole('button', { name: 'لغو کمپین' })).toBeNull();
   });
@@ -824,12 +861,12 @@ describe('roadmap C3/C4 on the campaign page', () => {
     renderPage(<CampaignDetailPage id={CAMPAIGN_ID} denied={false} mayManage={false} may={ALL} />);
     const card = (await screen.findByText('نتایج')).closest('section') as HTMLElement;
     await waitFor(() => expect(card.textContent).toContain(t('web.campaign_attr_title')));
-    expect(card.textContent).toContain(`${t('web.campaign_attr_audience')} 130`);
-    expect(card.textContent).toContain(`${t('web.campaign_attr_told')} 120`);
+    expect(card.textContent).toContain(`${t('web.campaign_attr_audience')} ۱۳۰`);
+    expect(card.textContent).toContain(`${t('web.campaign_attr_told')} ۱۲۰`);
     // Review m1: the opted-out and blocked are counted apart, never as told.
-    expect(card.textContent).toContain(`${t('web.campaign_attr_skipped')} 6`);
-    expect(card.textContent).toContain(`${t('web.campaign_attr_redeemers_delivered')} 11`);
-    expect(card.textContent).toContain(`${t('web.campaign_attr_redeemers_not_told')} 3`);
+    expect(card.textContent).toContain(`${t('web.campaign_attr_skipped')} ۶`);
+    expect(card.textContent).toContain(`${t('web.campaign_attr_redeemers_delivered')} ۱۱`);
+    expect(card.textContent).toContain(`${t('web.campaign_attr_redeemers_not_told')} ۳`);
     expect(card.textContent).toContain(t('web.campaign_attr_note'));
     expect(card.textContent).not.toMatch(/درآمد کمپین|نرخ تبدیل/);
   });

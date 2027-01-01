@@ -107,23 +107,30 @@ export function lockTimeoutRelations(stderr: string): readonly string[] | null {
   if (match?.[1] === undefined) return null;
   // Quoted identifiers may hold a comma; such names are not ours, and a wrong split only
   // costs the holder lookup (`to_regclass` of a fragment is NULL), never the failure code.
+  // pg_dump 16 batches the locks. The blocked table can be anywhere in the
+  // statement, including after the first 50 names. The pipe capture is bounded.
   return match[1]
     .split(/,\s*/)
     .map((name) => name.trim())
-    .filter((name) => name !== '')
-    .slice(0, 50);
+    .filter((name) => name !== '');
 }
 
 /** One JSON array: every session holding ACCESS EXCLUSIVE on one of `relations`. */
 export function lockHoldersSql(relations: readonly string[]): string {
-  const regclasses = relations.map((name) => `to_regclass(${literal(name)})`).join(', ');
+  // Keep the direct lookup for a single lock. Resolve a batch as a set
+  // without growing the SQL expression tree with the number of tables.
+  const regclasses =
+    relations.length === 1
+      ? `to_regclass(${literal(relations[0]!)})`
+      : `SELECT to_regclass(name) FROM json_array_elements_text(${literal(JSON.stringify(relations))}::json) AS r(name)`;
   return `SELECT coalesce(json_agg(json_build_object(
     'pid', a.pid, 'applicationName', a.application_name, 'state', a.state,
     'query', left(a.query, ${String(QUERY_TEXT_MAX)}), 'mode', l.mode,
     'relation', l.relation::regclass::text)), '[]'::json)
   FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
   WHERE l.locktype = 'relation' AND l.granted AND l.mode = 'AccessExclusiveLock'
-    AND l.relation IN (${regclasses === '' ? 'NULL' : regclasses})`;
+    AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+    AND l.relation IN (${regclasses})`;
 }
 
 export interface DumpLockHolder {
@@ -286,7 +293,10 @@ export function dumpLockTimedOut(input: {
   readonly exitCode: number | null;
   readonly stderr: string;
 }): NexaError {
-  const relation = input.holders?.[0]?.relation ?? input.relations[0] ?? 'a table';
+  // A holder can release its lock before the diagnostic query. A batch's
+  // first table is then no more likely to be the blocker than its last.
+  const relation =
+    input.holders?.[0]?.relation ?? (input.relations.length === 1 ? input.relations[0] : null);
   const holders =
     input.holders === null
       ? 'The holder could not be observed.'
@@ -297,7 +307,7 @@ export function dumpLockTimedOut(input: {
     kind: 'INTERNAL',
     code: PLATFORM_ERROR_CODES.BACKUP_DUMP_LOCK_TIMEOUT,
     message:
-      `pg_dump could not take its ACCESS SHARE lock on ${relation} within ` +
+      `pg_dump could not take its ACCESS SHARE lock on ${relation ?? 'a table in the batch'} within ` +
       `${minutes(input.lockWaitMs)}: another session held it exclusively. ${holders}`,
     details: {
       lockRelation: relation,

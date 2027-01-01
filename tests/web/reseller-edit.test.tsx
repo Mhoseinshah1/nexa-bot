@@ -1,3 +1,4 @@
+import { formatNumber } from '../../apps/web/src/format';
 import { describe, expect, it } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ProductSummaryResponse, ResellerPolicy } from '@nexa/contracts';
@@ -186,7 +187,7 @@ const countText = (name: string) =>
   group(name).querySelector('.rs-group-toggle .muted')?.textContent;
 const total = () => screen.getByRole('progressbar', { name: t('web.rs_products_total') });
 const of = (a: number, b: number) =>
-  `${a} ${t('web.progress_of')} ${b} ${t('web.rs_allowed_word')}`;
+  `${formatNumber(a)} ${t('web.progress_of')} ${formatNumber(b)} ${t('web.rs_allowed_word')}`;
 
 describe('the reseller edit view: tabs', () => {
   it('reaches every former section from a tab, in the owner’s order', async () => {
@@ -224,7 +225,7 @@ describe('the reseller edit view: tabs', () => {
     render();
     await openStanding();
     const drawer = await screen.findByRole('dialog');
-    expect(await within(drawer).findByText('250,000')).toBeInTheDocument();
+    expect(await within(drawer).findByText('۲۵۰٬۰۰۰')).toBeInTheDocument();
     for (const label of [
       t('web.reseller_pricing'),
       t('web.rs_summary_expiry'),
@@ -233,7 +234,7 @@ describe('the reseller edit view: tabs', () => {
       expect(within(drawer).getAllByText(label).length).toBeGreaterThan(0);
     }
     await waitFor(() =>
-      expect(within(drawer).getAllByText(`1 ${t('web.progress_of')} 5`).length).toBeGreaterThan(0),
+      expect(within(drawer).getAllByText(`۱ ${t('web.progress_of')} ۵`).length).toBeGreaterThan(0),
     );
     const registered = within(drawer).getByText(formatDate('2026-09-02T08:00:00.000Z'));
     expect(registered.textContent).not.toMatch(/:/u);
@@ -300,7 +301,7 @@ describe('the reseller edit view: tabs', () => {
     stubApi(routes());
     render();
     await openStanding();
-    await screen.findAllByText(`1 ${t('web.progress_of')} 5`);
+    await screen.findAllByText(`۱ ${t('web.progress_of')} ۵`);
     for (const tab of Object.keys(RESELLER_TABS) as (keyof typeof RESELLER_TABS)[]) {
       await openResellerTab(tab);
       const drawer = screen.getByRole('dialog');

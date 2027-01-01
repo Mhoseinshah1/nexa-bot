@@ -146,7 +146,7 @@ describe('the gateway form’s top-up gift', () => {
       <PaymentGatewaysPage provider="MANUAL_TRANSFER" denied={false} mayEdit />,
     );
     // The table shows the route's gift before anything is opened.
-    expect(await screen.findByText('5%')).toBeInTheDocument();
+    expect(await screen.findByText('۵٪')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'ویرایش' }));
     return {
       api,
@@ -175,7 +175,7 @@ describe('the gateway form’s top-up gift', () => {
     expect(takesCustomerFee('TONPAYS')).toBe(true);
     expect(takesCustomerFee('NOT_A_ROUTE')).toBe(false);
     const { api } = await open();
-    const fee = (await screen.findByLabelText('کارمزد مشتری (%)')) as HTMLInputElement;
+    const fee = (await screen.findByLabelText('کارمزد مشتری (٪)')) as HTMLInputElement;
     expect(fee.value).toBe('0');
     fireEvent.change(fee, { target: { value: '10' } });
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
@@ -191,7 +191,7 @@ describe('the gateway form’s top-up gift', () => {
     fireEvent.change(input, { target: { value: '150' } });
 
     expect(
-      await screen.findByText('درصد هدیهٔ شارژ باید عددی صحیح از 0 تا 100 باشد.'),
+      await screen.findByText('درصد هدیهٔ شارژ باید عددی صحیح از ۰ تا ۱۰۰ باشد.'),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'ذخیره' })).toBeDisabled();
     expect(api.calls.some((call) => call.method === 'POST')).toBe(false);
@@ -307,7 +307,7 @@ describe('the gateway form’s purpose switches', () => {
         { url: `/payment-gateways/${provider}`, body: { gateway } },
       ]);
       renderPage(<PaymentGatewaysPage provider={provider as never} denied={false} mayEdit />);
-      expect(await screen.findByText('5%')).toBeInTheDocument();
+      expect(await screen.findByText('۵٪')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'ویرایش' }));
       await screen.findByLabelText('هدیهٔ شارژ (درصد)');
       return api;
@@ -1189,7 +1189,7 @@ describe('the custom gateway page', () => {
     expect(invalid('ENDPOINT_ADDRESS_REFUSED')).toContain('نشانی');
     expect(invalid('ENDPOINT_URL_INVALID')).toContain('https://');
     expect(invalid('ALLOWLIST_INVALID')).toContain('CIDR');
-    expect(invalid('SECRET_TOO_SHORT')).toContain('32');
+    expect(invalid('SECRET_TOO_SHORT')).toContain('۳۲');
     expect(invalid('SOMETHING_ELSE')).toBeUndefined();
   });
 });
@@ -1235,8 +1235,8 @@ describe('the customer gateway fee', () => {
 
   it('reopens 525 basis points as 5.25 and saves a typed 7.5 as 750 basis points', async () => {
     const api = await openRoute(route('TONPAYS', 525));
-    expect(document.body.textContent).toContain('5.25%');
-    const input = (await screen.findByLabelText('کارمزد مشتری (%)')) as HTMLInputElement;
+    expect(document.body.textContent).toContain('۵٫۲۵٪');
+    const input = (await screen.findByLabelText('کارمزد مشتری (٪)')) as HTMLInputElement;
     expect(input.value).toBe('5.25');
 
     fireEvent.change(input, { target: { value: '۷٫۵' } });
@@ -1250,11 +1250,11 @@ describe('the customer gateway fee', () => {
 
   it('refuses a third decimal or a figure above 100 at the field, and will not save it', async () => {
     const api = await openRoute(route('TONPAYS', 0));
-    const input = (await screen.findByLabelText('کارمزد مشتری (%)')) as HTMLInputElement;
+    const input = (await screen.findByLabelText('کارمزد مشتری (٪)')) as HTMLInputElement;
     for (const bad of ['5.123', '100.01', '-1', '1e2']) {
       fireEvent.change(input, { target: { value: bad } });
       expect(
-        await screen.findByText('کارمزد مشتری باید عددی از 0 تا 100 با حداکثر دو رقم اعشار باشد.'),
+        await screen.findByText('کارمزد مشتری باید عددی از ۰ تا ۱۰۰ با حداکثر دو رقم اعشار باشد.'),
       ).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'ذخیره' })).toBeDisabled();
     }
@@ -1263,7 +1263,7 @@ describe('the customer gateway fee', () => {
 
   it('R6 item 4: card-to-card now draws the fee field, defaulting to 0, and sends it as typed', async () => {
     const api = await openRoute(route('MANUAL_TRANSFER', 0));
-    const field = (await screen.findByLabelText('کارمزد مشتری (%)')) as HTMLInputElement;
+    const field = (await screen.findByLabelText('کارمزد مشتری (٪)')) as HTMLInputElement;
     expect(field.value).toBe('0');
     fireEvent.change(field, { target: { value: '10' } });
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));

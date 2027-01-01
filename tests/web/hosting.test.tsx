@@ -274,7 +274,7 @@ describe('the panel', () => {
     expect(resources).toHaveAttribute('aria-selected', 'true');
     // The server's own estimate, not a figure of the page's.
     expect(
-      await screen.findByText(new RegExp(`${t('web.hosting_server_est_prefix')}\\s+49`)),
+      await screen.findByText(new RegExp(`${t('web.hosting_server_est_prefix')}\\s+۴۹`)),
     ).toBeInTheDocument();
   });
 
@@ -459,7 +459,7 @@ describe('the code prompt on a sensitive action', () => {
     const card = await screen.findByRole('article', { name: 'آکمه' });
     fireEvent.click(within(card).getByRole('button', { name: t('web.hosting_action_purge') }));
     const dialog = await screen.findByRole('dialog');
-    await within(dialog).findByText('40');
+    await within(dialog).findByText('۴۰');
 
     typeCode('333333');
     const confirm = within(dialog).getByRole('button', { name: t('web.hosting_purge_submit') });

@@ -327,7 +327,18 @@ export const COVERAGE_D: readonly ShotFixture[] = [
   }),
   fixture('/virtual-services/orders', digitalAdminOrderPageSchema, {
     businessDomain: 'DIGITAL',
-    items: ORDERS,
+    items: ORDERS.map((order, index) => ({
+      ...order,
+      lineTitle:
+        index === 3 ? null : `کارت بازی نمونه · کارت ${String(index % 2 === 0 ? 10 : 25)} واحدی`,
+      total: { amountMinor: index % 2 === 0 ? '900000' : '2100000', currency: 'IRT' },
+      customer: {
+        id: uuid(700 + index),
+        telegramUserId: String(5551234567 + index),
+        username: index === 1 ? null : `user_${String(index)}`,
+      },
+      restricted: [],
+    })),
     nextCursor: null,
     totals: {
       AWAITING_DELIVERY: 1,

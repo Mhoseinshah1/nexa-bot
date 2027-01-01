@@ -1,3 +1,4 @@
+import { persianDigits } from '../digits';
 import { PageMoreMenu } from '../ui/page-more-menu';
 import {
   useCallback,
@@ -41,7 +42,6 @@ import {
   Disclosure,
   Badge,
   Banner,
-  Ltr,
   Num,
   PageHead,
   StateSwitch,
@@ -195,11 +195,13 @@ export function RemindersPage({
         <>
           {/* Read right to left, as the demo reads the day sequence. */}
           <bdi dir="rtl">
-            {[
-              days('reminders.expiry_early_days'),
-              days('reminders.expiry_first_days'),
-              days('reminders.expiry_second_days'),
-            ].join(' · ')}
+            {persianDigits(
+              [
+                days('reminders.expiry_early_days'),
+                days('reminders.expiry_first_days'),
+                days('reminders.expiry_second_days'),
+              ].join(' · '),
+            )}
           </bdi>{' '}
           {t('web.reminders_unit_days')}
         </>
@@ -263,7 +265,7 @@ export function RemindersPage({
       summary:
         absoluteThresholds.length > 0 ? (
           <>
-            {absoluteThresholds.join(' · ')} {t('web.reminders_absolute_gb_unit')}
+            {persianDigits(absoluteThresholds.join(' · '))} {t('web.reminders_absolute_gb_unit')}
           </>
         ) : (
           <>
@@ -313,7 +315,9 @@ export function RemindersPage({
       templates: DIGITAL_TEMPLATES,
       summary: (
         <>
-          <bdi dir="rtl">{digitalDays.length === 0 ? '—' : digitalDays.join(' · ')}</bdi>{' '}
+          <bdi dir="rtl">
+            {digitalDays.length === 0 ? '—' : persianDigits(digitalDays.join(' · '))}
+          </bdi>{' '}
           {t('web.reminders_unit_days')}
         </>
       ),
@@ -389,8 +393,8 @@ export function RemindersPage({
       summary: (
         // Read right to left like the page: the start on the right, the end after the arrow.
         <span className="rem-window">
-          <Ltr>{time('reminders.quiet_hours_start')}</Ltr> ←{' '}
-          <Ltr>{time('reminders.quiet_hours_end')}</Ltr>
+          <bdi dir="ltr">{persianDigits(time('reminders.quiet_hours_start'))}</bdi> ←{' '}
+          <bdi dir="ltr">{persianDigits(time('reminders.quiet_hours_end'))}</bdi>
         </span>
       ),
       body: (

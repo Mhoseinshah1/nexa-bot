@@ -44,6 +44,9 @@ import { WEB_FA_COSTS } from './web.fa/costs';
 import { WEB_FA_GROWTH } from './web.fa/growth';
 import { WEB_FA_LUCKY_WHEEL } from './web.fa/lucky-wheel';
 import { WEB_FA_MINIAPP_APPEARANCE } from './web.fa/miniapp-appearance';
+import { WEB_FA_ADMIN_THEMES } from './web.fa/admin-themes';
+import { WEB_FA_TASK_NAV } from './web.fa/task-nav';
+import { WEB_FA_SIGN_IN } from './web.fa/sign-in';
 
 /*
  * The catalogue is split by page group under `./web.fa/`; this object merges the
@@ -87,6 +90,9 @@ export const WEB_FA = {
   ...WEB_FA_GROWTH,
   ...WEB_FA_LUCKY_WHEEL,
   ...WEB_FA_MINIAPP_APPEARANCE,
+  ...WEB_FA_ADMIN_THEMES,
+  ...WEB_FA_TASK_NAV,
+  ...WEB_FA_SIGN_IN,
 } as const;
 
 export type WebKey = keyof typeof WEB_FA;

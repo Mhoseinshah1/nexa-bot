@@ -1,3 +1,4 @@
+import { confirmedCount } from '../digits';
 import { useLoadedSearch } from '../ui/loaded-search';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -66,7 +67,7 @@ import {
   updateBroadcast,
   uploadBroadcastMedia,
 } from '../api/client';
-import { formatNumber, formatTimestamp } from '../format';
+import { formatNumber, formatTimestamp, formatPercent } from '../format';
 import { ListFreshness } from '../ui/list-search';
 import { AttentionStrip, CardRows, KpiRow } from '../ui/redesign';
 import { ListFilterBar } from '../ui/filter-bar';
@@ -358,7 +359,7 @@ export function BroadcastsPage({
               label={t('web.bc_progress')}
               tone={row.state === 'COMPLETED' ? 'ok' : 'info'}
             />
-            <span className="num small">{`${formatNumber(row.progressPercent)}%`}</span>
+            <span className="num small">{formatPercent(row.progressPercent)}</span>
           </span>
         ),
     },
@@ -932,6 +933,20 @@ function Composer({
                   <textarea
                     id="bc-body"
                     ref={bodyRef}
+                    onFocus={({ currentTarget: field }) => {
+                      // Tab can leave the caret visible but the last lines under the fixed bar.
+                      // Check after native focus scrolling and leave an already visible field alone.
+                      requestAnimationFrame(() => {
+                        if (document.activeElement !== field) return;
+                        const bar = document.querySelector('.bottom-nav')?.getBoundingClientRect();
+                        const content = field.closest<HTMLElement>('#main.content');
+                        if (!bar || bar.height <= 0 || !content) return;
+                        // Reveal only the obscured lines within the content pane. Never
+                        // recenter the editor or move the window, sidebar or top bar.
+                        const overlap = field.getBoundingClientRect().bottom + 4 - bar.top;
+                        if (overlap > 0) content.scrollTop += Math.ceil(overlap);
+                      });
+                    }}
                     rows={7}
                     dir="auto"
                     value={state.body}
@@ -1544,9 +1559,11 @@ function LaunchCard({
     },
   });
   const large = preview !== null && preview.customers >= BROADCAST_LARGE_AUDIENCE;
+  const typedCount = large ? confirmedCount(typed, preview.customers) : null;
+  const typedOk = !large || typedCount !== null;
   const launch = useMutation({
     mutationFn: () => {
-      if (preview === null) throw new Error('no preview');
+      if (preview === null || !typedOk) throw new Error('no preview');
       const input = {
         mode,
         scheduledAt: mode === 'SCHEDULE' ? new Date(scheduledAt).toISOString() : null,
@@ -1554,7 +1571,7 @@ function LaunchCard({
         expectedDefinitionHash: preview.definitionHash,
         expectedRecipients: preview.customers,
         expectedFingerprint: preview.fingerprint,
-        typedCount: large ? Number(typed) : null,
+        typedCount,
       };
       return launchBroadcast(record.id, { ...input, idempotencyKey: submission.current(input) });
     },
@@ -1576,7 +1593,7 @@ function LaunchCard({
     preview !== null &&
     preview.customers > 0 &&
     confirmed &&
-    (!large || typed.trim() === String(preview.customers)) &&
+    typedOk &&
     (mode === 'NOW' || scheduledAt !== '') &&
     (!isSourcedBroadcastKind(record.contentKind) || record.sourceVerifiedAt !== null);
   const sourced = isSourcedBroadcastKind(record.contentKind);
@@ -1827,7 +1844,7 @@ function ReportCard({ record, maySend }: { record: BroadcastResponseItem; maySen
           size="lg"
         />
         <span className="num">
-          {record.progressPercent === null ? '—' : `${formatNumber(record.progressPercent)}%`}
+          {record.progressPercent === null ? '—' : formatPercent(record.progressPercent)}
         </span>
       </div>
       <KV
@@ -2289,7 +2306,7 @@ function RecipientsCard({ id, broadcastState }: { id: string; broadcastState: Br
                 {
                   key: 'attempts',
                   header: t('web.bc_attempts'),
-                  render: (row) => String(row.attempts),
+                  render: (row) => formatNumber(row.attempts),
                 },
                 {
                   key: 'error',
@@ -2506,7 +2523,7 @@ export function BroadcastDetailPage({
                       <span className="num">
                         {record.progressPercent === null
                           ? '—'
-                          : `${formatNumber(record.progressPercent)}%`}
+                          : formatPercent(record.progressPercent)}
                       </span>
                     ),
                   },

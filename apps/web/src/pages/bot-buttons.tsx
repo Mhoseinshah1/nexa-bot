@@ -18,7 +18,7 @@ import {
   fetchTemplates,
   syncBotMenu,
 } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
 import {
@@ -301,7 +301,7 @@ export function BotButtonsPage({
               <div className="bx-pair ba-labels">
                 <Card
                   title={t('web.bot_buttons_labels_title')}
-                  actions={<span className="br-count">{shownLabels.length}</span>}
+                  actions={<span className="br-count">{formatNumber(shownLabels.length)}</span>}
                 >
                   <div className="tbl-wrap">
                     <table className="tbl dense bx-rows" data-testid="bot-buttons-labels">
@@ -362,7 +362,7 @@ export function BotButtonsPage({
                 </Card>
                 <Card
                   title={t('web.bot_buttons_command_texts_title')}
-                  actions={<span className="br-count">{shownCommands.length}</span>}
+                  actions={<span className="br-count">{formatNumber(shownCommands.length)}</span>}
                 >
                   <div className="tbl-wrap">
                     <table className="tbl dense bx-rows" data-testid="bot-buttons-command-texts">
@@ -595,7 +595,7 @@ function SyncCard({ bots, mayEdit }: { bots: readonly BotCommandSyncView[]; mayE
         {selected.attempts > 0 && (
           <>
             <dt>{t('web.bot_buttons_sync_attempts')}</dt>
-            <dd>{String(selected.attempts)}</dd>
+            <dd>{formatNumber(selected.attempts)}</dd>
           </>
         )}
         {selected.nextAttemptAt !== null && (

@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { persianDigits } from '../digits';
 import { t } from '../i18n/web.fa';
 
 /**
@@ -11,12 +12,6 @@ import { t } from '../i18n/web.fa';
  * A minute the stored value holds that is not on the 5-minute grid (an old schedule) is kept
  * as an extra option so opening the field never silently rewrites it.
  */
-
-const PERSIAN_DIGIT_ZERO = 0x06f0; // U+06F0, the Extended Arabic-Indic zero
-
-export function persianDigits(value: string | number): string {
-  return String(value).replace(/\d/g, (d) => String.fromCharCode(PERSIAN_DIGIT_ZERO + Number(d)));
-}
 
 const pad2 = (n: number): string => String(n).padStart(2, '0');
 

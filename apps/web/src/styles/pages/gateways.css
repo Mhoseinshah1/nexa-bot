@@ -15,7 +15,7 @@
 .pgw-person small {
   font-size: var(--fs-xs);
   color: var(--fg-2);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .pgw-comps td,
 .pgw-comps th {
@@ -116,7 +116,7 @@
   display: inline-block;
   white-space: nowrap;
   margin-inline: 2px;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .pgw-credential > span {
   display: inline-flex;
@@ -224,7 +224,7 @@
 .pgw-stats strong {
   font-size: 17px;
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .pgw-stats {
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -299,7 +299,7 @@
   max-width: 100%;
   text-align: end;
   overflow-wrap: anywhere;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .pgw-source dd small {
   display: inline-block;
@@ -601,7 +601,7 @@
   font-size: clamp(15px, 1.34cqi, 19px);
   font-weight: 700;
   line-height: 1.6;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   overflow-wrap: anywhere;
 }
 .pm-meta {
@@ -634,7 +634,7 @@
   overflow-wrap: anywhere;
 }
 .pm-key small {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .pm-connection > .card-head {
   gap: 8px;
@@ -668,7 +668,7 @@
 .pm-url bdi {
   overflow-wrap: anywhere;
   font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   line-height: 1.6;
 }
 .pm-url button {
@@ -1146,7 +1146,7 @@
   color: var(--fg-2);
 }
 .gwh-health .gwh-count > strong {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   font-weight: 720;
   font-size: 19px;
   line-height: 1.5;
@@ -1245,7 +1245,7 @@
   margin-inline-start: auto;
   text-align: end;
   max-width: 100%;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   overflow-wrap: anywhere;
 }
 .gwh-health .gwh-facts dd .badge {
@@ -1323,6 +1323,6 @@
   }
   .gwh-health > .card-head .ca-chips .chip {
     padding-inline: 3px;
-    font-size: 11.5px;
+    font-size: 12px;
   }
 }

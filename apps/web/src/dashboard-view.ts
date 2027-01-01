@@ -1,3 +1,4 @@
+import { persianDigits } from './digits';
 import {
   CURRENCY_EXPONENT,
   type CurrencyCode,
@@ -188,5 +189,5 @@ export const REVENUE_TITLES: Readonly<Record<ReportGranularity, WebKey>> = {
  * names. An hour (`08:00`) or a month label passes unchanged.
  */
 export function axisLabel(label: string): string {
-  return label.replace(/\b\d{4}\/(?=\d{2}\/\d{2})/gu, '');
+  return persianDigits(label.replace(/\b\d{4}\/(?=\d{2}\/\d{2})/gu, ''));
 }

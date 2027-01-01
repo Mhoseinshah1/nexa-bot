@@ -28,7 +28,7 @@
   color: var(--fg-2);
 }
 #appearance-panel [data-slot] td:nth-child(3) {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   color: var(--fg-2);
   font-size: 13px;
 }

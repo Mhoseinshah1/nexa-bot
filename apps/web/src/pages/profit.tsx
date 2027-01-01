@@ -1,3 +1,4 @@
+import { persianDigits, titleText } from '../digits';
 import { useId, useState, type ReactNode } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -41,6 +42,7 @@ import {
   formatDate,
   formatMoneyText,
   formatNumber,
+  formatPercent,
 } from '../format';
 import { axisLabel } from '../dashboard-view';
 import { t, type WebKey } from '../i18n/web.fa';
@@ -96,7 +98,7 @@ const oneOf = <T extends string>(values: readonly T[], raw: string | null): T | 
 const negated = (minor: string) =>
   minor === '0' ? minor : minor.startsWith('-') ? minor.slice(1) : `-${minor}`;
 const ratio = (part: bigint, whole: bigint): string =>
-  whole <= 0n ? '—' : `${formatNumber(Math.round(Number((part * 10_000n) / whole) / 10) / 10)}%`;
+  whole <= 0n ? '—' : formatPercent(Math.round(Number((part * 10_000n) / whole) / 10) / 10);
 
 /** `/reports?tab=profit`. Every figure is the server's; the page draws and never adds. */
 export function ProfitTab({
@@ -510,7 +512,7 @@ function Products({ data, money }: { data: ProfitReport; money: MoneyOf }) {
       header: t(labels[by]),
       render: (row) => (
         <>
-          <b>{row.title ?? t('web.profit_no_category')}</b>
+          <b>{row.title === null ? t('web.profit_no_category') : titleText(row.title)}</b>
           {data.section === 'ALL' && (
             <span className="muted small"> {t(`web.profit_section_${row.section}`)}</span>
           )}
@@ -661,7 +663,7 @@ function MissingCosts({
       render: (row) =>
         row.purpose === 'TRIAL' ? (
           <>
-            {row.title} <Badge tone="neutral">{t('web.report_purpose_trial')}</Badge>
+            {titleText(row.title)} <Badge tone="neutral">{t('web.report_purpose_trial')}</Badge>
           </>
         ) : (
           row.title
@@ -877,8 +879,8 @@ function EstimateCosts({
       <div className="stack">
         <p>
           {fill(t('web.estimate_range'), {
-            start: period.startLocal,
-            end: period.endLocalInclusive,
+            start: persianDigits(period.startLocal),
+            end: persianDigits(period.endLocalInclusive),
           })}
         </p>
         <p className="muted small">{t('web.estimate_note')}</p>
@@ -1100,7 +1102,7 @@ export function ExpensesTab({
       header: t('web.expense_name'),
       render: (row) => (
         <>
-          <b>{row.title}</b>
+          <b>{titleText(row.title)}</b>
           <span className="muted small"> {t(`web.expense_cat_${row.category}`)}</span>
         </>
       ),

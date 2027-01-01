@@ -13,7 +13,7 @@ import {
   resolveKnowledgeProposal,
   runKnowledgeBuild,
 } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { RUN_KEY_HELD_MS, useSubmissionKey } from '../submission-key';
 import { t, type WebKey } from '../i18n/web.fa';
 import { queryState } from '../view-state';
@@ -308,7 +308,7 @@ function BuildCard({
       {build.capped > 0 && <Banner tone="warn">{t('web.kb_capped_warning')}</Banner>}
       {(build.truncated > 0 || build.capped > 0) && (
         <p className="small muted" aria-label={t('web.kb_bounds')}>
-          {`${t('web.kb_truncated')}: ${String(build.truncated)} · ${t('web.kb_capped')}: ${String(build.capped)}`}
+          {`${t('web.kb_truncated')}: ${formatNumber(build.truncated)} · ${t('web.kb_capped')}: ${formatNumber(build.capped)}`}
         </p>
       )}
       {changes.length === 0 ? (

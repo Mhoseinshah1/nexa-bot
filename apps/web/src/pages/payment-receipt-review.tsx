@@ -54,6 +54,7 @@ export function ReceiptReviewCard({
   amountMinor,
   payableMinor,
   currency,
+  mayView = false,
   mayReview,
   mayCredit,
 }: {
@@ -69,6 +70,7 @@ export function ReceiptReviewCard({
   currency: MoneyWire['currency'];
   /** `receipts.review`. */
   mayReview: boolean;
+  mayView?: boolean;
   /** `users.wallet.credit` — the credit needs it as well as `receipts.review`. */
   mayCredit: boolean;
 }) {
@@ -93,6 +95,7 @@ export function ReceiptReviewCard({
       'payments',
       'payment-timeline',
       'payment-receipts',
+      'payment-attention',
       'nav-counters',
     ]) {
       void queries.invalidateQueries({ queryKey: [key] });
@@ -197,7 +200,16 @@ export function ReceiptReviewCard({
         ] as [string, ReactNode][])),
   ];
   return (
-    <Card title={t('web.payment_confirm_title')} hint={t('web.receipt_review_hint')}>
+    <Card
+      title={t('web.payment_confirm_title')}
+      hint={t(
+        !mayView
+          ? 'web.receipt_evidence_hidden'
+          : mayCredit
+            ? 'web.receipt_review_hint'
+            : 'web.receipt_check_bank',
+      )}
+    >
       <KV items={amounts} />
       <div className="form-actions">
         <Button variant="primary" size="sm" disabled={busy} onClick={() => setDialog('APPROVE')}>

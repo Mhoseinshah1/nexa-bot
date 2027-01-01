@@ -316,7 +316,7 @@ export const WEB_FA_LEGACY = {
   'web.lmg_no': 'خیر',
   'web.lmg_blocker_ack': 'منتظر تأیید هدف در محیط فرایند مهاجرت',
   'web.lmg_blocker_approval': 'منتظر تأیید انتقال نهایی مالک برای همین هفت مقدار',
-  'web.lmg_blocker_stop_sales': 'منتظر توقف فروش (گام 1 دستورالعمل انتقال)',
+  'web.lmg_blocker_stop_sales': 'منتظر توقف فروش (گام ۱ دستورالعمل انتقال)',
   'web.lmg_blocker_recovery':
     'یک بازیابی NEXA روی این نصب تأیید شده و هنوز تمام نشده است؛ واردکردن پس از پایان آن خودش ادامه می‌یابد.',
   'web.lmg_blocker_other_import':

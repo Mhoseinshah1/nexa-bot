@@ -139,10 +139,10 @@ describe('the price rules table', () => {
 
     const volume = rowOf('Bulk volume');
     // The bounds as typed, the whole part grouped, and the unit is GB.
-    expect(within(volume).getByText('10.25')).toBeInTheDocument();
-    expect(within(volume).getByText('1,000.5')).toBeInTheDocument();
+    expect(within(volume).getByText('۱۰٫۲۵')).toBeInTheDocument();
+    expect(within(volume).getByText('۱٬۰۰۰٫۵')).toBeInTheDocument();
     expect(volume.textContent).toContain('گیگابایت');
-    expect(volume.textContent).toContain('2,000');
+    expect(volume.textContent).toContain('۲٬۰۰۰');
     expect(volume.textContent).toContain('برای هر گیگابایت');
     expect(volume.textContent).toContain('مشتریان عادی');
     // The panel by its operator name, from the fleet list.
@@ -150,8 +150,8 @@ describe('the price rules table', () => {
     expect(volume.textContent).toContain('روشن');
 
     const time = rowOf('Monthly days');
-    expect(within(time).getByText('1')).toBeInTheDocument();
-    expect(within(time).getByText('30')).toBeInTheDocument();
+    expect(within(time).getByText('۱')).toBeInTheDocument();
+    expect(within(time).getByText('۳۰')).toBeInTheDocument();
     expect(time.textContent).toContain('روز');
     expect(time.textContent).not.toContain('گیگابایت');
     expect(time.textContent).toContain('برای هر روز');
@@ -519,10 +519,10 @@ describe("a custom order's terms", () => {
 
     const text = card.textContent ?? '';
     expect(text).toContain('🇩🇪 آلمان');
-    expect(text).toContain('10.25');
+    expect(text).toContain('۱۰٫۲۵');
     expect(text).toContain('گیگابایت');
-    expect(text).toContain('30');
-    for (const figure of ['2,000', '500', '20,500', '15,000', '35,500']) {
+    expect(text).toContain('۳۰');
+    for (const figure of ['۲٬۰۰۰', '۵۰۰', '۲۰٬۵۰۰', '۱۵٬۰۰۰', '۳۵٬۵۰۰']) {
       expect(text).toContain(figure);
     }
     expect(text).toContain(t('web.custom_service_level_tier_all_panels'));

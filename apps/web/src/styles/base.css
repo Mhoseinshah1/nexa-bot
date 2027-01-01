@@ -108,7 +108,7 @@ code,
 kbd,
 samp {
   font-family: var(--font-mono);
-  font-size: 0.92em;
+  font-size: max(12px, 0.92em);
 }
 
 hr {
@@ -139,11 +139,11 @@ hr {
 }
 .mono {
   font-family: var(--font-mono);
-  font-size: 0.92em;
+  font-size: max(12px, 0.92em);
   letter-spacing: -0.01em;
 }
 .num {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 /* A signed quantity: its sign stays in front. */
 .num.signed {
@@ -157,7 +157,7 @@ hr {
   color: var(--fg-3);
 }
 .small {
-  font-size: 0.85em;
+  font-size: max(12px, 0.85em);
 }
 .strong {
   font-weight: 600;
@@ -377,4 +377,9 @@ form:not([class]) > * + * {
   )
   > * {
   margin-top: 0;
+}
+
+/* The browser's own `smaller`, with the panel's 12px floor (R11). */
+small {
+  font-size: max(12px, 0.8333em);
 }

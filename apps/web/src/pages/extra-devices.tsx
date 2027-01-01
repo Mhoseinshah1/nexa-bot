@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { useState } from 'react';
 import { providerDisplayName } from '../provider-labels';
 import { Drawer } from '../ui/overlays';
@@ -20,7 +21,7 @@ import {
   setServiceAddonActive,
   updateServiceAddon,
 } from '../api/client';
-import { formatTimestampNumeric } from '../format';
+import { formatTimestampNumeric, formatNumber } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { queryState } from '../view-state';
 import { t, type WebKey } from '../i18n/web.fa';
@@ -293,7 +294,7 @@ export function ExtraDevicesPage({
     {
       key: 'title',
       header: t('web.extra_devices_rate_title'),
-      render: (row) => <span className="strong">{row.title}</span>,
+      render: (row) => <span className="strong">{titleText(row.title)}</span>,
     },
     {
       key: 'price',
@@ -308,7 +309,11 @@ export function ExtraDevicesPage({
     {
       key: 'max',
       header: t('web.extra_devices_max_quantity'),
-      render: (row) => <span className="num">{String(row.maxQuantity ?? '—')}</span>,
+      render: (row) => (
+        <span className="num">
+          {row.maxQuantity === null ? '—' : formatNumber(row.maxQuantity)}
+        </span>
+      ),
     },
     {
       key: 'scope',
@@ -381,7 +386,7 @@ export function ExtraDevicesPage({
 
   const quantityHint = t('web.extra_devices_max_quantity_hint').replace(
     '{max}',
-    String(DEVICE_ADDON_MAX_QUANTITY),
+    formatNumber(DEVICE_ADDON_MAX_QUANTITY),
   );
 
   const addButton = (

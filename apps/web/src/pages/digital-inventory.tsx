@@ -1,3 +1,4 @@
+import { titleText, confirmedCount } from '../digits';
 import { useRoute, setQueries } from '../router';
 import { Drawer } from '../ui/overlays';
 import { useConfirmedClose } from '../ui/unsaved';
@@ -192,16 +193,16 @@ function IntakeForm({
     }
   }
 
+  const count = confirmedCount(typedCount, preview?.newCount);
   async function commit(event: FormEvent) {
     event.preventDefault();
-    if (preview === null || String(preview.newCount) !== typedCount || preview.newCount === 0)
-      return;
+    if (preview === null || count === null || preview.newCount === 0) return;
     setBusy(true);
     setFailure(null);
     try {
       const result = await confirmDigitalInventory({
         previewId: preview.previewId,
-        typedCount: preview.newCount,
+        typedCount: count,
       });
       setCodes('');
       updateDirty(false);
@@ -267,7 +268,7 @@ function IntakeForm({
             <option value="">{t('web.digital_inventory_choose')}</option>
             {variants.map((variant) => (
               <option key={variant.id} value={variant.id}>
-                {variant.productTitle} / {variant.title}
+                {titleText(variant.productTitle)} / {titleText(variant.title)}
               </option>
             ))}
           </Select>
@@ -351,11 +352,7 @@ function IntakeForm({
                   }}
                 />
               </Field>
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={busy || typedCount !== String(preview.newCount)}
-              >
+              <Button type="submit" variant="primary" disabled={busy || count === null}>
                 {t('web.digital_inventory_commit')}
               </Button>
             </>

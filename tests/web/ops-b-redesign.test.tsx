@@ -57,7 +57,7 @@ describe('the settings page, as a product settings page', () => {
     expect(within(row).getByText(t('web.ob_unsaved_row'))).toBeInTheDocument();
     // Its section's head carries the count of unsaved settings, and the one bar offers save / cancel.
     const sectionHead = row.closest('section')!.querySelector('.settings-section-head')!;
-    expect(within(sectionHead as HTMLElement).getByText('1')).toBeInTheDocument();
+    expect(within(sectionHead as HTMLElement).getByText('۱')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: t('web.kit_settings_cancel') })).toBeInTheDocument();
 
     fireEvent.click(within(row).getByRole('button', { name: t('web.discard') }));
@@ -280,7 +280,7 @@ describe('the settings page, as a product settings page', () => {
     fireEvent.change(field, { target: { value: '45' } });
     fireEvent.click(screen.getByRole('button', { name: t('web.save') }));
     expect(
-      await screen.findByText(t('web.settings_bar_failed').replace('{n}', '1')),
+      await screen.findByText(t('web.settings_bar_failed').replace('{n}', '۱')),
     ).toBeInTheDocument();
     expect(field.value).toBe('45');
     expect(screen.getByText(barCount(1))).toBeInTheDocument();
