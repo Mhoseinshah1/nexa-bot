@@ -905,7 +905,7 @@ describe('a customer looks after the services they bought', () => {
         respond(req, res);
       };
       // The stub will never finish a serialized edit before its answer.
-      const turn = handle(tap('ss:'));
+      const turn = handle(tapOn('ss:', 11));
       let expired = false;
       const timer = setTimeout(() => {
         expired = true;
