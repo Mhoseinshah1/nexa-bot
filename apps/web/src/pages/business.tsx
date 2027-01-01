@@ -1,3 +1,4 @@
+import { formatInstantIn } from '../report-view';
 import { ReportRefresh, ReportTools } from './report-tools';
 import { createContext, useContext, useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -360,32 +361,7 @@ function PeriodNote({
   );
 }
 
-/** The ICU locale that writes a date in each tenant calendar, with Latin digits. */
-const CALENDAR_LOCALE: Readonly<Record<Calendar, string>> = {
-  jalali: 'fa-IR-u-ca-persian-nu-latn',
-  gregorian: 'en-GB-u-ca-gregory-nu-latn',
-};
-
-/**
- * An instant in the TENANT's zone and calendar: `۱۴۰۵/۰۷/۰۳ ۱۴:۰۵` for a
- * Jalali tenant, `۲۰۲۶/۰۹/۲۵ ۱۴:۰۵` for a Gregorian one — the calendar the period and the
- * exports use, never the browser's.
- */
-export function formatInstantIn(iso: string, timezone: string, calendar: Calendar): string {
-  const parts = new Intl.DateTimeFormat(CALENDAR_LOCALE[calendar], {
-    timeZone: timezone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(new Date(iso));
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
-  return persianDigits(
-    `${get('year')}/${get('month')}/${get('day')} ${get('hour')}:${get('minute')}`,
-  );
-}
+export { formatInstantIn } from '../report-view';
 
 function RefreshButton() {
   const client = useQueryClient();

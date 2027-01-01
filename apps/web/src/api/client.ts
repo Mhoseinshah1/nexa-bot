@@ -197,6 +197,8 @@ import {
   reportResellersResponseSchema,
   reportServicesResponseSchema,
   reportSummaryResponseSchema,
+  digitalSalesResponseSchema,
+  dashboardExtrasSchema,
   reportTrendResponseSchema,
   reportWalletResponseSchema,
   reportFinancialResponseSchema,
@@ -4596,6 +4598,16 @@ function reportGet<T>(
   params: URLSearchParams,
 ): Promise<T> {
   return authedGet(`${path}?${params.toString()}`, schema);
+}
+
+export function fetchDashboardExtras(s: ReportRangeSelection) {
+  return reportGet(REPORT_ROUTES.dashboardExtras, dashboardExtrasSchema, reportParams(s));
+}
+
+// An omitted aggregate is unavailable, never evidence of zero sales.
+const digitalCardSchema = digitalSalesResponseSchema.partial({ digitalSales: true });
+export function fetchDigitalSales(s: ReportRangeSelection) {
+  return reportGet(CUSTOMER_PURCHASE_ROUTES.digitalSales, digitalCardSchema, reportParams(s));
 }
 
 export function fetchReportSummary(s: ReportRangeSelection): Promise<ReportSummaryResponse> {

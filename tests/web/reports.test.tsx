@@ -329,7 +329,10 @@ describe('the Reports page', () => {
     stubApi([
       ...BUSINESS_ROUTES,
       { url: '/reports/orders', body: { period: PERIOD, rows: [], nextCursor: null } },
-      { url: CUSTOMER_PURCHASE_ROUTES.report, body: digital },
+      {
+        url: CUSTOMER_PURCHASE_ROUTES.digitalSales,
+        body: { period: PERIOD, digitalSales: digital.digitalSales },
+      },
     ]);
     renderPage(
       <ReportsPage

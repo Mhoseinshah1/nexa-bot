@@ -285,12 +285,38 @@ describe('the owner dashboard', () => {
     stubApi([
       ...OWNER_ROUTES.filter((route) => route.url !== '/dashboard/summary'),
       { url: '/dashboard/summary', body: EMPTY_BUSINESS_SUMMARY },
-      { url: CUSTOMER_PURCHASE_ROUTES.report, body: DIGITAL_PURCHASE_REPORT },
+      {
+        url: CUSTOMER_PURCHASE_ROUTES.digitalSales,
+        body: { period: REPORT_PERIOD, digitalSales: DIGITAL_PURCHASE_REPORT.digitalSales },
+      },
     ]);
     ownerPage();
     expect(await screen.findByText(t('web.digital_sales_metrics'))).toBeInTheDocument();
     await waitFor(() => expect(document.body.textContent).toContain('۲۵۰٬۰۰۰'));
     expect(document.querySelector('.dash-empty-period')).toBeNull();
+  });
+
+  it('leaves the empty state at the next tick for a digital-only sale, without fetching people', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const body = {
+      period: REPORT_PERIOD,
+      digitalSales: { buyers: 0, totals: [] } as typeof DIGITAL_PURCHASE_REPORT.digitalSales,
+    };
+    const api = stubApi([
+      ...OWNER_ROUTES.filter((route) => route.url !== '/dashboard/summary'),
+      { url: '/dashboard/summary', body: EMPTY_BUSINESS_SUMMARY },
+      { url: CUSTOMER_PURCHASE_ROUTES.digitalSales, body },
+    ]);
+    ownerPage();
+    await waitFor(() => expect(document.querySelector('.dash-empty-period')).toBeTruthy());
+    body.digitalSales = DIGITAL_PURCHASE_REPORT.digitalSales;
+    await vi.advanceTimersByTimeAsync(DASHBOARD_SUMMARY_REFRESH_MS + 100);
+    await waitFor(() => expect(document.body.textContent).toContain('۲۵۰٬۰۰۰'));
+    expect(document.querySelector('.dash-empty-period')).toBeNull();
+    expect(api.calls.some((c) => c.url.includes(CUSTOMER_PURCHASE_ROUTES.report))).toBe(false);
+    expect(
+      api.calls.filter((c) => c.url.includes(CUSTOMER_PURCHASE_ROUTES.digitalSales)),
+    ).toHaveLength(2);
   });
 
   it('draws the figures exactly, never abbreviated', async () => {

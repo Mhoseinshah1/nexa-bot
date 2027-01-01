@@ -3,6 +3,8 @@ import {
   customerWorkspaceResponseSchema,
   dashboardOperationsResponseSchema,
   dashboardSummaryResponseSchema,
+  dashboardExtrasSchema,
+  digitalSalesResponseSchema,
   navCountersResponseSchema,
   reportFailuresResponseSchema,
   reportProductsResponseSchema,
@@ -100,6 +102,30 @@ const PREVIOUS = [
 
 /** The three report cards the owner's dashboard reads at the reports' own cadence. */
 const REPORT_CARDS: readonly ShotFixture[] = [
+  fixture('/reports/digital-sales', digitalSalesResponseSchema, {
+    period: PERIOD,
+    digitalSales: {
+      buyers: 1,
+      totals: [
+        {
+          currency: 'IRT',
+          orders: 1,
+          paidMinor: '120000',
+          refundedMinor: '10000',
+          netMinor: '110000',
+        },
+      ],
+    },
+  }),
+  fixture('/reports/summary/dashboard', dashboardExtrasSchema, {
+    period: PERIOD,
+    newBuyers: count(6, 5),
+    newServices: count(9, 7),
+    newTrialServices: count(4, 6),
+    walletTopupCount: count(3, 2),
+    walletTopup: irt('600000', '450000'),
+    activeCustomers: 318,
+  }),
   fixture('/reports/summary', reportSummaryResponseSchema, {
     period: PERIOD,
     sales: count(14, 11),
@@ -393,6 +419,8 @@ const SUMMARY_30_DAYS = {
     series: MONTH_REVENUE,
   },
   selected: {
+    successfulOrders: count(15, 12),
+    discount: irt('140000', '100000'),
     revenue: [{ currency: 'IRT', current: selectedRevenue, previous: previousRevenue }],
     sales: { current: selectedSales, previous: Math.round(selectedSales * 0.93) },
     renewals: { current: selectedRenewals, previous: Math.round(selectedRenewals * 0.89) },

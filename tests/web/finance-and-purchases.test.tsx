@@ -555,7 +555,7 @@ describe('customer purchases', () => {
     expect(figuresOf(t('web.cp_trend')).textContent).toMatch(/[-−]\s*۵۰۰٬۰۰۰|۵۰۰٬۰۰۰\s*[-−]/u);
   });
 
-  it('shows digital net sales by native currency from the existing purchases report', async () => {
+  it('shows digital net sales by native currency from the compact owner report', async () => {
     const report = customerPurchasesReportSchema.parse({
       period: PERIOD,
       granularity: 'DAY',
@@ -590,7 +590,12 @@ describe('customer purchases', () => {
       ],
       top: [],
     });
-    const api = stubApi([{ url: CUSTOMER_PURCHASE_ROUTES.report, body: report }]);
+    const api = stubApi([
+      {
+        url: CUSTOMER_PURCHASE_ROUTES.digitalSales,
+        body: { period: PERIOD, digitalSales: report.digitalSales },
+      },
+    ]);
     renderPage(<DigitalSalesMetrics selection={selection} />);
 
     expect(await screen.findByText(t('web.digital_sales_metrics'))).toBeTruthy();
@@ -603,13 +608,18 @@ describe('customer purchases', () => {
     expect(document.body.textContent).toContain('USD');
     expect(document.body.textContent).toContain('۲');
     expect(
-      api.calls.filter((call) => call.url.includes(CUSTOMER_PURCHASE_ROUTES.report)).length,
+      api.calls.filter((call) => call.url.includes(CUSTOMER_PURCHASE_ROUTES.digitalSales)).length,
     ).toBe(1);
   });
 
   it('marks digital metrics unavailable when the report response has no digital section', async () => {
     const report = { ...overview({ VPN: '500000', DIGITAL: '0' }), digitalSales: undefined };
-    stubApi([{ url: CUSTOMER_PURCHASE_ROUTES.report, body: report }]);
+    stubApi([
+      {
+        url: CUSTOMER_PURCHASE_ROUTES.digitalSales,
+        body: { period: PERIOD, digitalSales: report.digitalSales },
+      },
+    ]);
     renderPage(<DigitalSalesMetrics selection={selection} />);
 
     expect(await screen.findByText(t('web.digital_sales_unavailable'))).toBeTruthy();

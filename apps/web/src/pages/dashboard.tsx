@@ -24,7 +24,7 @@ import {
   fetchReadiness,
   fetchReportFailures,
   fetchReportProducts,
-  fetchReportSummary,
+  fetchDashboardExtras,
   type ReportRangeSelection,
 } from '../api/client';
 import {
@@ -76,7 +76,7 @@ import { useBoxWidth } from '../ui/box-width';
 import { AreaSpark, type SeriesTone } from '../ui/charts';
 import type { QueryView } from '../view-state';
 import { mayRequest, queryState, shownData } from '../view-state';
-import { formatInstantIn } from './business';
+import { formatInstantIn } from '../report-view';
 import { AttentionQueueCard } from './dashboard-attention';
 import { DashboardControls, KpiCard, SectionLabel, ShareBar } from './dashboard-parts';
 import { opsCodeLabel } from '../ops-code-labels';
@@ -140,7 +140,7 @@ export function DashboardPage({
   const compare = compareFromRoute(route);
   const complete = rangeIsComplete(selection);
   const [picking, setPicking] = useState(!complete);
-  const digitalSales = useDigitalSalesMetrics(selection, superAdmin);
+  const digitalSales = useDigitalSalesMetrics(selection, superAdmin, true);
 
   const readiness = useQuery({
     queryKey: ['readiness'],
@@ -215,6 +215,7 @@ export function DashboardPage({
     complete &&
     shownSummary !== undefined &&
     periodHasNothing(shownSummary) &&
+    digitalSales.isSuccess &&
     digitalSales.data?.digitalSales?.totals.length === 0;
 
   // The shell keeps one scroller for every page, so a page left half-way down used to open
@@ -349,7 +350,9 @@ export function DashboardPage({
             </div>
           )}
 
-          {superAdmin && complete && <OtherFigures selection={selection} compare={compare} />}
+          {superAdmin && complete && (
+            <OtherFigures selection={selection} compare={compare} summary={shownSummary} />
+          )}
         </>
       )}
 
@@ -1190,24 +1193,27 @@ function FailureSummary({ selection }: { selection: ReportRangeSelection }) {
 /**
  * The report figures the dashboard summary deliberately does not carry. New
  * buyers and active customers are scans no window bounds, so they stay on
- * `/reports/summary` and its five-minute cadence; the rest were on `main`'s
+ * `/reports/summary/dashboard` and its five-minute cadence; the rest were on `main`'s
  * dashboard and stay reachable here. Movements are uncoloured — a report figure
  * has no business opinion.
  */
 function OtherFigures({
   selection,
   compare,
+  summary,
 }: {
   selection: ReportRangeSelection;
   compare: boolean;
+  summary: DashboardSummaryResponse | undefined;
 }) {
   const report = useQuery({
-    queryKey: ['reports', 'summary', selection],
-    queryFn: () => fetchReportSummary(selection),
+    queryKey: ['reports', 'dashboard-extras', selection],
+    queryFn: () => fetchDashboardExtras(selection),
     refetchInterval: pollUnlessFinal(BUSINESS_REFRESH_MS),
   });
   const onLink = useLinkHandler();
-  const data = report.data;
+  const data = shownData(report, queryState(report), report.data);
+  const selected = summary?.selected;
   const count = (value: { current: number; previous: number }): ReactNode => (
     <span className="dash-figure">
       <Num value={value.current} />
@@ -1231,7 +1237,13 @@ function OtherFigures({
   return (
     <Card
       title={t('web.dashboard_other_figures')}
-      hint={t('web.dashboard_other_figures_hint')}
+      hint={
+        data
+          ? t('web.dashboard_other_figures_hint') +
+            ' · ' +
+            formatInstantIn(data.period.generatedAt, data.period.timezone, data.period.calendar)
+          : t('web.dashboard_other_figures_hint')
+      }
       actions={
         <a className="btn sm" href="/reports" onClick={onLink}>
           {t('web.report_open_reports')}
@@ -1243,7 +1255,10 @@ function OtherFigures({
           <div className="dash-figures">
             <KV
               items={[
-                [t('web.report_kpi_successful_orders'), count(data.successfulOrders)],
+                [
+                  t('web.report_kpi_successful_orders'),
+                  selected?.successfulOrders ? count(selected.successfulOrders) : '—',
+                ],
                 [t('web.report_kpi_new_services'), count(data.newServices)],
                 [t('web.dashboard_trial_services'), count(data.newTrialServices)],
                 [t('web.dashboard_new_buyers'), count(data.newBuyers)],
@@ -1254,7 +1269,7 @@ function OtherFigures({
                 [t('web.dashboard_active_customers'), <Num key="a" value={data.activeCustomers} />],
                 [t('web.report_kpi_topup'), money(data.walletTopup)],
                 [t('web.dashboard_topup_count'), count(data.walletTopupCount)],
-                [t('web.dashboard_discount'), money(data.discount)],
+                [t('web.dashboard_discount'), selected?.discount ? money(selected.discount) : '—'],
               ]}
             />
           </div>
