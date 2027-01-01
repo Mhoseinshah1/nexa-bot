@@ -3,6 +3,7 @@ import type { SupportIncidentFact } from './ports.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import {
   incidentDecision,
+  GATEWAY_PUBLIC_NOTICE,
   incidentFilter,
   isFilter,
   unsafeIncidentText,
@@ -11,6 +12,7 @@ import {
   type IncidentSnapshot,
 } from '../domain/incident-evidence.js';
 import {
+  userIdSchema,
   SUPPORT_AI_UNDER_REVIEW_WINDOW_DAYS,
   SUPPORT_CONTEXT_KNOWLEDGE_ANSWER_CHARS,
   neutralizeClientAppBareLinks,
@@ -586,7 +588,11 @@ export class SupportContextBuilder {
         .map((i) => ({
           startedAt: new Date(i.start),
           scheduledEndAt: i.end ? new Date(i.end) : null,
-          customerMessage: i.resolved ? 'اختلال قبلی رفع شده است.' : i.message,
+          customerMessage: i.resolved
+            ? 'اختلال قبلی رفع شده است.'
+            : selection.isPayment
+              ? GATEWAY_PUBLIC_NOTICE
+              : i.message,
           ...(i.resolved ? { resolvedAt: new Date(i.resolved) } : {}),
         })),
     };
@@ -605,13 +611,20 @@ export class SupportContextBuilder {
     };
   }
 
-  async incidentSnapshotFor(scope: TenantContext, customerId: UserId | null, question: string) {
+  async incidentSnapshotFor(scope: TenantContext, customerId: string | null, question: string) {
     if (!customerId)
       return {
         customerId: null,
         digest: hashRequest({ tenant: scope.tenantId, customerId: null }),
       };
-    return (await this.readIncidents(scope, customerId, this.deps.clock.now(), question)).snapshot;
+    return (
+      await this.readIncidents(
+        scope,
+        userIdSchema.parse(customerId),
+        this.deps.clock.now(),
+        question,
+      )
+    ).snapshot;
   }
 
   async queuedIncidentsStillCurrent(

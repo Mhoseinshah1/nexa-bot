@@ -711,6 +711,32 @@ describe('TB3 — support context', () => {
     expect((await ask('هنوز وصل نمیشم')).payload.incidents).toEqual([]);
   });
 
+  it('AI-01: an unresolved audience for a newer outage defeats a queued recovery', async () => {
+    const me = await customer('900198');
+    await liveService(me, await fx.panel());
+    await incident({ message: 'previous', status: 'RESOLVED' });
+    const ask = (query: string) => ctx.container.supportContext.build(tenantA, me, { query });
+    const old = await ask('هنوز وصل نمیشم');
+    expect(old.incidentReply?.replyText).toContain('رفع شده');
+    const id = await incident({ message: 'مشکل تازه' });
+    const audience = {
+      platform: null,
+      apps: [],
+      countries: [],
+      networks: ['IRANCELL'],
+      confirmedAt: new Date().toISOString(),
+      reviewAt: new Date(Date.now() + 600000).toISOString(),
+    };
+    await run(
+      sql`UPDATE incidents SET support_audience=${JSON.stringify(audience)}::jsonb WHERE id=${id}`,
+    );
+    expect(await old.knowledgeStillCurrent?.()).toBe(false);
+    const latest = await ask('هنوز وصل نمیشم');
+    expect(latest.incidentReply?.replyText).toContain('اپراتور');
+    expect(latest.payload.incidents).toEqual([]);
+    expect((await ask('روی ایرانسل وصل نیست')).incidentReply?.replyText).toBe('مشکل تازه');
+    expect((await ask('روی همراه اول وصل نیست')).incidentReply?.replyText).toContain('رفع شده');
+  });
   it('AI-04: two locations on a shared panel match before the three notice limit, with clarification for ambiguity', async () => {
     const panel = await fx.panel();
     const me = await customer('900194');
@@ -741,7 +767,8 @@ describe('TB3 — support context', () => {
       ctx.container.supportContext.build(tenantA, id, { query: 'درگاه پرداخت مشکل دارد' });
     expect((await ask(peer)).payload.incidents).toEqual([]);
     const original = await ask(buyer);
-    expect(original.incidentReply?.replyText).toBe('gateway problem');
+    expect(original.incidentReply?.replyText).toContain('پرداخت را تکرار نکنید');
+    expect(original.payload.incidents[0]?.customerMessage).toBe(original.incidentReply?.replyText);
     const askBy = (query: string) => ctx.container.supportContext.build(tenantA, buyer, { query });
     for (const query of [
       'درگاه NOWPAYMENTS مشکل دارد؟',
@@ -752,7 +779,9 @@ describe('TB3 — support context', () => {
     }
     await payment(buyer, { state: 'PENDING', method: 'GATEWAY', provider: 'NOWPAYMENTS' });
     expect((await ask(buyer)).incidentReply?.decision).toBe('ASK_CLARIFYING_QUESTION');
-    expect((await askBy('درگاه TONPAYS')).incidentReply?.replyText).toBe('gateway problem');
+    expect((await askBy('درگاه TONPAYS')).incidentReply?.replyText).toBe(
+      original.incidentReply?.replyText,
+    );
     expect(await original.knowledgeStillCurrent?.()).toBe(false);
     expect(
       (await ctx.container.supportContext.build(tenantB, buyer, { query: 'درگاه پرداخت' })).payload

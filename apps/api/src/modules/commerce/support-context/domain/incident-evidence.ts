@@ -111,6 +111,14 @@ export function isFilter(o: unknown): o is IncidentFilter {
   );
 }
 export function unsafeIncidentText(text: string) {
+  const folded = normalizePersian(text);
+  // An incident proves the state of a service. It never proves a personal financial event.
+  if (
+    /(?:پرداخت|تراکنش|واریز|مبلغ|تسویه|بازپرداخت|شارژ|کیف پول|سفارش|وجه|فاکتور).{0,55}(?:موفق|تایید|انجام شد|ثبت شد|واریز|کسر شد|برگشت|عودت|دریافت شد|تسویه شد|شارژ شد)|(?:تایید|موفقیت|تسویه|عودت|واریز).{0,24}(?:پرداخت|فاکتور|تراکنش|مبلغ|سفارش|کیف پول)|(?:واریز|پرداخت|انتقال) (?:کنید|کنین|بزنید)|(?:payment|refund|deposit).{0,30}(?:successful|approved|received|confirmed|settled)/iu.test(
+      folded,
+    )
+  )
+    return true;
   return /https?:|@|رمز|کد ورود|شماره کارت|تضمین|حتما|قطعا|[0-9]+\s*(دقیقه|ساعت)|(?:تا |ظرف |حداکثر |بعد از ).{0,26}(?:دقیقه|ساعت|امشب|فردا|لحظات|زودی)|(?:برطرف|رفع|حل|وصل|برقرار|درست|عادی)\s*(?:شد|گردید|می ?ش|است|هست)|سالم|بدون مشکل|restored|resolved|online|\d+\s*(?:min|hour)/iu.test(
     normalizePersian(text),
   );
@@ -141,8 +149,16 @@ export function relevantIncidents(
   const routes = [...new Set(eligible.map((g) => g.provider))];
   let clarify: string | null = null;
   const facts: IncidentEvidence[] = [];
+  const pending: Pick<IncidentEvidence, 'id' | 'version'>[] = [];
+  // The reader orders active notices before resolutions. A pending question about a
+  // current incident takes precedence over any older recovery for the same service.
+  const ask = (row: IncidentEvidence, question: string) => {
+    if (!clarify) clarify = question;
+    if (!row.resolved) pending.push({ id: row.id, version: row.version });
+  };
   for (const row of input.incidents) {
     const resolved = row.resolved !== null;
+    if (resolved && (pending.length || facts[0]?.resolved === null)) continue;
     if (
       resolved &&
       ((!isConnection && !isPayment) ||
@@ -161,7 +177,7 @@ export function relevantIncidents(
       if (!hasGateway || !row.targets.some((t) => t.kind === 'GATEWAY' && routes.includes(t.ref)))
         continue;
       if (routes.length !== 1 || requested.length > 1) {
-        clarify = 'در کدام روش پرداخت مشکل دارید؟';
+        ask(row, 'در کدام روش پرداخت مشکل دارید؟');
         continue;
       }
     } else {
@@ -173,7 +189,7 @@ export function relevantIncidents(
       );
       if (!matching.length) continue;
       if (serviceSet.length !== matching.length || scope.countries.length > 1) {
-        clarify = 'اتصال کدام سرویس را بررسی کنیم؟ فقط نام موقعیت آن را بفرمایید.';
+        ask(row, 'اتصال کدام سرویس را بررسی کنیم؟ فقط نام موقعیت آن را بفرمایید.');
         continue;
       }
     }
@@ -185,25 +201,25 @@ export function relevantIncidents(
       )
         continue;
       if (audience.networks.length && !scope.networks.length) {
-        clarify = 'از اینترنت کدام اپراتور استفاده می‌کنید؟';
+        ask(row, 'از اینترنت کدام اپراتور استفاده می‌کنید؟');
         continue;
       }
       if (audience.apps.length && !scope.apps.length) {
-        clarify = 'با کدام برنامه وصل می‌شوید؟';
+        ask(row, 'با کدام برنامه وصل می‌شوید؟');
         continue;
       }
       if (audience.platform && !platform) {
-        clarify = 'سیستم‌عامل دستگاهتان چیست؟';
+        ask(row, 'سیستم‌عامل دستگاهتان چیست؟');
         continue;
       }
     }
-    if (facts.length && facts[0]!.resolved === null && resolved) continue;
     facts.push(row);
     if (facts.length >= limit) break;
   }
   return {
     facts,
     clarify: facts.length ? null : clarify,
+    pending,
     isPayment,
     subjects: facts.length || clarify ? (isPayment ? eligible : serviceSet) : [],
   };
@@ -211,6 +227,8 @@ export function relevantIncidents(
 
 // Only server-selected text is eligible for a live notice. A resolution never asserts that
 // the individual account is working, or reuses the superseded outage wording.
+export const GATEWAY_PUBLIC_NOTICE =
+  'درگاه مربوط به این فاکتور با اختلال روبه‌رو است. لطفاً پرداخت را تکرار نکنید.';
 export function incidentDecision(
   selection: ReturnType<typeof relevantIncidents>,
   question: string,
@@ -224,7 +242,9 @@ export function incidentDecision(
       ? selection.isPayment
         ? 'اختلال گزارش‌شدهٔ درگاه رفع شده است. این خبر تأیید پرداخت شما نیست. بدون پرداخت دوباره، وضعیت فاکتور را بررسی کنید.'
         : 'اختلال گزارش‌شده برای این سرویس رفع شده است. متأسفم که هنوز متصل نیستید. لطفاً فقط متن خطای فعلی را بدون لینک یا اطلاعات خصوصی بفرستید.'
-      : current!.message);
+      : selection.isPayment
+        ? GATEWAY_PUBLIC_NOTICE
+        : current!.message);
   return {
     decision: selection.clarify ? 'ASK_CLARIFYING_QUESTION' : 'REPLY',
     replyText: text,

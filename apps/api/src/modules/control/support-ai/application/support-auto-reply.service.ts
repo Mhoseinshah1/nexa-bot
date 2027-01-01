@@ -2418,6 +2418,7 @@ export class SupportAutoReplyService {
         expectedDispatchClaimToken: job.dispatchClaimToken,
         state: 'SENT',
         outcome: 'sent_link',
+        incidentSnapshot: job.incidentSnapshot,
         decision,
         provider: produced.provider,
         model: produced.model,

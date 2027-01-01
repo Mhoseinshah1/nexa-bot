@@ -844,7 +844,17 @@ export class DrizzleTicketRepository implements TicketRepository {
     readonly filed: ReadonlySet<string>;
   }> {
     const tenantId = requireTenantId(scope);
-    const where = and(eq(ticketMessages.tenantId, tenantId), eq(ticketMessages.ticketId, ticketId));
+    // Customer-only timeline (Telegram and Mini App). A withdrawn automatic reply is
+    // retained in the staff log. Do not expose it through either the body or the total.
+    const where = and(
+      eq(ticketMessages.tenantId, tenantId),
+      eq(ticketMessages.ticketId, ticketId),
+      sql`(${ticketMessages.senderType}<>'AI' OR NOT EXISTS (
+        SELECT 1 FROM customer_notifications AS n
+         WHERE n.tenant_id=${ticketMessages.tenantId} AND n.kind='TICKET_REPLY'
+           AND n.subject_id=${ticketMessages.id} AND n.state='SUPERSEDED'
+      ))`,
+    );
     const [rows, totals] = await Promise.all([
       this.db
         .select({ message: ticketMessages, filedId: ticketReplyFiles.messageId })

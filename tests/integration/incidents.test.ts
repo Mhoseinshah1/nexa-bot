@@ -222,6 +222,44 @@ describe('Phase E3 — incidents and maintenance', () => {
     ).toHaveLength(1);
   });
 
+  it('assistant confirmation changes only the requested audience and supports partial recovery and recurrence', async () => {
+    const c = ctx.container;
+    await enableAssistant();
+    const apply = async (text: string) => {
+      const preview = await c.incidentAssistant.turn(tenantA, owner, { kind: 'ASK', text });
+      expect(preview.proposal, preview.text).toBeDefined();
+      return c.incidentAssistant.turn(tenantA, owner, {
+        kind: 'CONFIRM',
+        token: preview.proposal!.token,
+      });
+    };
+    await apply('مشکل آلمان اندروید Hiddify ایرانسل');
+    const [saved] = (await c.incidents.list(tenantA, owner)).incidents;
+    const id = saved!.incident.id;
+    const ref = '#' + id.slice(-8);
+    await apply('ویرایش ' + ref + ' برای همه اپراتورها');
+    const current = async () => (await c.incidents.get(tenantA, owner, id)).incident;
+    expect((await current()).supportAudience).toMatchObject({
+      platform: 'ANDROID',
+      apps: ['hiddify'],
+      networks: [],
+    });
+    await apply('رفع جزئی ' + ref + ' فقط ایرانسل مونده');
+    expect((await current()).supportAudience).toMatchObject({
+      platform: 'ANDROID',
+      apps: ['hiddify'],
+      networks: ['IRANCELL'],
+    });
+    await apply(ref + ' حل شد');
+    await apply('مشکل ' + ref + ' دوباره برگشت');
+    expect((await current()).status).toBe('RESOLVED');
+    expect(
+      (await c.incidents.list(tenantA, owner)).incidents.filter(
+        (i) => i.incident.status === 'ACTIVE',
+      ),
+    ).toHaveLength(1);
+  });
+
   it('assistant confirmation rejects a different administrator and serializes duplicate creation across two administrators', async () => {
     const c = ctx.container;
     await enableAssistant();

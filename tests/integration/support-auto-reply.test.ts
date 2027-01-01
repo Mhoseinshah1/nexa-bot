@@ -3400,6 +3400,42 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       expect(await outcomes(id)).toEqual(['sent_clarifying', 'sent_clarifying']);
     });
 
+    it.each([false, true])(
+      'AI-01: an unlinked bot start URL reaches the real stamp only until the account links (%s)',
+      async (linked) => {
+        const c = ctx.container;
+        c.setInstallationTenant(tenantA.tenantId);
+        const stranger = '7000099';
+        flags = { ...flags, identityLinked: false };
+        next = askOut('کدام سرویس؟', { topic: 'SERVICE_INFO' });
+        const { conversationId: id } = await record(
+          message({ text: 'سرویسم کی تموم میشه؟', chatId: stranger, fromUserId: stranger }),
+        );
+        await tick();
+        expect((await autoJobs(id)).at(-1)?.outcome).toBe('sent_link');
+        if (linked) {
+          const customer = await new AudienceFixtures(ctx, SEED_IDS.tenantA).customer({
+            telegramUserId: stranger,
+          });
+          await db().execute(
+            sql`UPDATE business_conversations SET customer_id=${customer} WHERE id=${id}`,
+          );
+        }
+        const send = vi
+          .spyOn(c.businessTransport, 'sendText')
+          .mockResolvedValue({ outcome: 'DELIVERED', messageId: 177, sentAt: null });
+        try {
+          await c.businessOutboundLoop.tick();
+          expect((await autoRows(id)).at(-1)?.state).toBe(linked ? 'SUPERSEDED' : 'DELIVERED');
+          expect(send.mock.calls.some(([, , m]) => m.text.includes('?start=support'))).toBe(
+            !linked,
+          );
+        } finally {
+          send.mockRestore();
+        }
+      },
+    );
+
     it('item 16: an unlinked customer gets a general question; account topics stay behind identity', async () => {
       const STRANGER = '7000099';
       flags = { ...flags, identityLinked: false };

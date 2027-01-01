@@ -3,6 +3,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
+  botInstanceIdSchema,
+  userIdSchema,
   SUPPORT_AI_SAFE_TOPICS,
   TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   isNexaError,
@@ -2373,6 +2375,17 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       ).rows,
     ).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
     expect(await hold(ticketId)).toMatchObject({ state: 'HANDOFF_REQUIRED' });
+    const detail = await c.tickets.customerTicket(
+      tenantA,
+      userIdSchema.parse(customerId),
+      botInstanceIdSchema.parse(BOT),
+      ticketId,
+      10,
+    );
+    expect(detail?.messageCount).toBe(1);
+    expect(detail?.messages.map((m) => m.senderType)).toEqual(['CUSTOMER']);
+    const staff = await c.tickets.detail(tenantA as never, owner, ticketId);
+    expect(staff.messages.map((m) => m.message.senderType)).toEqual(['CUSTOMER', 'AI']);
   });
 
   it('supersedes the queued ticket reply at the send stamp when its article is disabled', async () => {

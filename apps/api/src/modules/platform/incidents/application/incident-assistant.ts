@@ -1,4 +1,7 @@
-import { unsafeIncidentText } from '../../../commerce/support-context/domain/incident-evidence.js';
+import {
+  unsafeIncidentText,
+  GATEWAY_PUBLIC_NOTICE,
+} from '../../../commerce/support-context/domain/incident-evidence.js';
 import {
   assistantTurnSchema,
   assistantAudienceSchema,
@@ -166,12 +169,22 @@ function reviewDelay(q: string) {
 }
 function audienceFor(q: string, now: Date, prior?: AssistantAudience | null) {
   const scope = answerScope(q);
-  const old = prior && !/همه اپراتور|همه دستگاه|همه برنامه/u.test(q) ? prior : null;
+  // A change to one dimension must not broaden any other restriction.
   return assistantAudienceSchema.parse({
     countries: scope.countries.length ? scope.countries : (prior?.countries ?? []),
-    networks: scope.networks.length ? scope.networks : (old?.networks ?? []),
-    apps: scope.apps.length ? scope.apps : (old?.apps ?? []),
-    platform: knowledgePlatformInText(q) ?? old?.platform ?? null,
+    networks: scope.networks.length
+      ? scope.networks
+      : /(?:همه|تمام) اپراتور/u.test(q)
+        ? []
+        : (prior?.networks ?? []),
+    apps: scope.apps.length
+      ? scope.apps
+      : /(?:همه|تمام) برنامه/u.test(q)
+        ? []
+        : (prior?.apps ?? []),
+    platform:
+      knowledgePlatformInText(q) ??
+      (/(?:همه|تمام) (?:دستگاه|سیستم ?عامل)/u.test(q) ? null : (prior?.platform ?? null)),
     confirmedAt: now.toISOString(),
     reviewAt: new Date(now.getTime() + reviewDelay(q) * minutes).toISOString(),
   });
@@ -543,12 +556,11 @@ export class IncidentAssistant {
         (action === 'REOPEN'
           ? 'بازگشت رخداد #' + reference(old!)
           : (old?.description ?? 'گزارش مدیر، در دست بررسی')),
-      customerMessage:
-        custom ??
-        (action === 'EDIT' ? old?.customerMessage : null) ??
-        (wantsGateway
-          ? 'درگاه مربوط به این فاکتور با اختلال روبه‌رو است. لطفاً پرداخت را تکرار نکنید.'
-          : 'در اتصال برخی سرویس‌های این موقعیت اختلال گزارش شده است. در حال بررسی هستیم و زمان قطعی رفع مشخص نیست.'),
+      customerMessage: selectedTargets.some((t) => t.kind === 'GATEWAY')
+        ? GATEWAY_PUBLIC_NOTICE
+        : (custom ??
+          (action === 'EDIT' ? old?.customerMessage : null) ??
+          'در اتصال برخی سرویس‌های این موقعیت اختلال گزارش شده است. در حال بررسی هستیم و زمان قطعی رفع مشخص نیست.'),
       stopSales: false,
       adminBanner: old?.adminBanner ?? true,
       targets: selectedTargets,

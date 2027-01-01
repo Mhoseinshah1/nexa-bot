@@ -52,25 +52,32 @@ export function incidentQuestion(
   const index = lines?.findLastIndex((line) => line.origin === 'INBOUND') ?? -1;
   if (!lines || index < 0) return fallback;
   const current = lines[index]!.text ?? '';
-  const prev = lines[index - 1],
-    source = lines[index - 2];
-  if (
-    !prev ||
-    !source ||
-    source.origin !== 'INBOUND' ||
-    !['AI_AUTO', 'AI_ASSIST'].includes(prev.author) ||
-    !/اتصال کدام سرویس|کدام اپراتور|کدام برنامه|سیستم‌عامل دستگاهتان|کدام روش پرداخت/u.test(
-      prev.text ?? '',
-    ) ||
-    lines[index]!.sentAt.getTime() - source.sentAt.getTime() > 1800000 ||
-    current.length > 80
-  )
-    return current;
-  if (
-    !Object.values(answerScope(current)).some((a) => a.length) &&
-    !knowledgePlatformInText(current) &&
-    !/روش پرداخت/u.test(prev.text ?? '')
-  )
-    return current;
-  return (source.text ?? '') + ' ' + current;
+  // Follow at most four contiguous, attributed exchanges (service, network, app, OS).
+  const collected = [current];
+  for (let i = index; i >= 2 && collected.length <= 4; i -= 2) {
+    const reply = lines[i]!,
+      prev = lines[i - 1]!,
+      source = lines[i - 2]!;
+    if (
+      !source.text ||
+      source.origin !== 'INBOUND' ||
+      !prev.text ||
+      !reply.text ||
+      reply.text.length > 80 ||
+      !['AI_AUTO', 'AI_ASSIST'].includes(prev.author) ||
+      lines[index]!.sentAt.getTime() - source.sentAt.getTime() > 1800000
+    )
+      break;
+    const selectors = answerScope(reply.text);
+    const prompt = prev.text.trim();
+    const fits =
+      (prompt.startsWith('اتصال کدام سرویس') && selectors.countries.length === 1) ||
+      (prompt.startsWith('از اینترنت کدام اپراتور') && selectors.networks.length === 1) ||
+      (prompt.startsWith('با کدام برنامه') && selectors.apps.length === 1) ||
+      (prompt.startsWith('سیستم‌عامل دستگاهتان') && !!knowledgePlatformInText(reply.text)) ||
+      prompt.startsWith('در کدام روش پرداخت');
+    if (!fits) break;
+    collected.unshift(source.text);
+  }
+  return collected.join(' ');
 }
