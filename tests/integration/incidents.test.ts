@@ -27,6 +27,8 @@ import {
   adminActorFor,
   createAdmin,
   createTestContext,
+  createTestContainer,
+  testConfig,
   makePanelSellable,
   SEED_IDS,
   tenantA,
@@ -173,19 +175,55 @@ describe('Phase E3 — incidents and maintenance', () => {
       supportAudience: { countries: ['DE'] },
     });
     expect(await drainOf(p)).toBeNull();
+    // Two locations share the same panel. Only DE customers should hear the notice.
+    await location(p, 'Netherlands');
+    const de = await customerWithService('780001', p);
+    const nl = await customerWithService('780002', p);
+    const both = await customerWithService('780003', p);
+    await customerWithService('780003', p);
+    await c.database.db.execute(sql`
+      UPDATE services SET location_key='Germany', location_label='Germany' WHERE customer_id IN (${de},${both})`);
+    await c.database.db.execute(sql`
+      UPDATE services SET location_key='Netherlands', location_label='Netherlands' WHERE customer_id=${nl}
+        OR id=(SELECT id FROM services WHERE customer_id=${both} ORDER BY id LIMIT 1)`);
+    const askCustomer = (id: string, query = 'مشکل اتصال دارم') =>
+      c.supportContext.build(tenantA, id, { query });
+    const notice = await askCustomer(de);
+    expect(notice.incidentReply?.replyText).toContain('زمان قطعی رفع مشخص نیست');
+    expect((await askCustomer(nl)).incidentReply).toBeUndefined();
+    expect((await askCustomer(both)).incidentReply?.decision).toBe('ASK_CLARIFYING_QUESTION');
+    expect((await askCustomer(both, 'هلند وصل نیست')).incidentReply).toBeUndefined();
+    expect((await askCustomer(both, 'آلمان وصل نیست')).incidentReply?.replyText).toBe(
+      notice.incidentReply?.replyText,
+    );
     await c.database.db.execute(
       sql`UPDATE incidents SET started_at=now()-interval '1 hour',version=version+1 WHERE id=${rows[0]!.incident.id}`,
     );
     const telegram: ActorContext = { ...owner, type: 'TELEGRAM_ADMIN', surface: 'TELEGRAM' };
-    const proposal = await c.incidentAssistant.turn(tenantA, telegram, {
-      kind: 'ASK',
-      text: 'همون مشکل یه ساعت پیش حل شد',
-    });
-    expect(proposal.text).toContain('ثبت رفع');
-    await c.incidentAssistant.turn(tenantA, telegram, {
-      kind: 'CONFIRM',
-      token: proposal.proposal!.token,
-    });
+    // A fresh worker has no local state from the web preview.
+    const fresh = createTestContainer(
+      testConfig({ TELEGRAM_API_BASE_URL: 'http://127.0.0.1:1' }),
+      'worker',
+    );
+    try {
+      fresh.setInstallationTenant(tenantA.tenantId);
+      const proposal = await fresh.incidentAssistant.turn(tenantA, telegram, {
+        kind: 'ASK',
+        text: 'همون مشکل یه ساعت پیش حل شد',
+      });
+      expect(proposal.text).toContain('ثبت رفع');
+      await fresh.incidentAssistant.turn(tenantA, telegram, {
+        kind: 'CONFIRM',
+        token: proposal.proposal!.token,
+      });
+    } finally {
+      await fresh.shutdown();
+    }
+    expect(await notice.knowledgeStillCurrent?.()).toBe(false);
+    expect((await askCustomer(de, 'هنوز وصل نمی‌شم')).incidentReply?.replyText).toContain(
+      'رفع شده',
+    );
+    expect((await askCustomer(nl, 'هنوز وصل نمی‌شم')).incidentReply).toBeUndefined();
     expect((await c.incidents.get(tenantA, owner, rows[0]!.incident.id)).incident.status).toBe(
       'RESOLVED',
     );
@@ -258,6 +296,29 @@ describe('Phase E3 — incidents and maintenance', () => {
         (i) => i.incident.status === 'ACTIVE',
       ),
     ).toHaveLength(1);
+  });
+
+  it('assistant confirmation cannot close a whole incident for a single recovered network', async () => {
+    const c = ctx.container;
+    await enableAssistant();
+    const ask = (text: string) => c.incidentAssistant.turn(tenantA, owner, { kind: 'ASK', text });
+    const apply = (token: string) =>
+      c.incidentAssistant.turn(tenantA, owner, { kind: 'CONFIRM', token });
+    await apply((await ask('مشکل آلمان ایرانسل و همراه اول')).proposal!.token);
+    const old = (await c.incidents.list(tenantA, owner)).incidents[0]!.incident;
+    const ref = '#' + old.id.slice(-8);
+    expect((await ask(ref + ' فقط ایرانسل حل شد')).proposal).toBeUndefined();
+    expect((await ask(ref + ' ایرانسل حل شد')).proposal).toBeUndefined();
+    expect((await ask(ref + ' رفع جزئی فقط رایتل مونده')).proposal).toBeUndefined();
+    const all = await ask(ref + ' حل شد');
+    expect(all.text).toContain('IRANCELL');
+    expect(all.text).toContain('MCI');
+    const remainder = await ask(ref + ' ایرانسل حل شد فقط همراه اول مونده');
+    await apply(remainder.proposal!.token);
+    expect((await c.incidents.get(tenantA, owner, old.id)).incident).toMatchObject({
+      status: 'ACTIVE',
+      supportAudience: { networks: ['MCI'] },
+    });
   });
 
   it('assistant confirmation rejects a different administrator and serializes duplicate creation across two administrators', async () => {

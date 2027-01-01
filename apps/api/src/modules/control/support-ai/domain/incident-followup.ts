@@ -1,3 +1,5 @@
+import { INCIDENT_QUESTIONS } from '../../../commerce/support-context/domain/incident-evidence.js';
+import { isClosingAcknowledgement } from './auto-reply-guards.js';
 import type { SupportAiDecision } from '@nexa/contracts';
 import { answerScope } from '../../../commerce/support-context/domain/answer-scope.js';
 import { knowledgePlatformInText } from '../../../commerce/support-context/domain/knowledge-relevance.js';
@@ -11,6 +13,8 @@ export function followIncident(
   lines?: readonly SupportTranscriptLine[],
 ) {
   if (!decision || !lines?.length) return decision;
+  const newest = lines.findLast((l) => l.origin === 'INBOUND');
+  if (newest && isClosingAcknowledgement(newest.text)) return undefined;
   const last = lines.at(-1)!;
   const history = lines
     .slice(-12)
@@ -69,13 +73,18 @@ export function incidentQuestion(
     )
       break;
     const selectors = answerScope(reply.text);
-    const prompt = prev.text.trim();
+    // composeAiMessage separates an optional, configurable label from the prompt.
+    const prompt = prev.text
+      .trim()
+      .split(/\n\s*\n/u)
+      .at(-1)
+      ?.trim();
     const fits =
-      (prompt.startsWith('اتصال کدام سرویس') && selectors.countries.length === 1) ||
-      (prompt.startsWith('از اینترنت کدام اپراتور') && selectors.networks.length === 1) ||
-      (prompt.startsWith('با کدام برنامه') && selectors.apps.length === 1) ||
-      (prompt.startsWith('سیستم‌عامل دستگاهتان') && !!knowledgePlatformInText(reply.text)) ||
-      prompt.startsWith('در کدام روش پرداخت');
+      (prompt === INCIDENT_QUESTIONS.service && selectors.countries.length === 1) ||
+      (prompt === INCIDENT_QUESTIONS.network && selectors.networks.length === 1) ||
+      (prompt === INCIDENT_QUESTIONS.app && selectors.apps.length === 1) ||
+      (prompt === INCIDENT_QUESTIONS.os && !!knowledgePlatformInText(reply.text)) ||
+      prompt === INCIDENT_QUESTIONS.gateway;
     if (!fits) break;
     collected.unshift(source.text);
   }

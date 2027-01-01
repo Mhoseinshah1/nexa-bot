@@ -199,10 +199,20 @@ function candidateMatch(q: string, options: TargetOption[]) {
       ),
   );
 }
+function sameMembers(a: readonly string[], b: readonly string[]) {
+  return a.length === b.length && a.every((value) => b.includes(value));
+}
+
 function previewText(p: Preview, store: Store, now: Date, opened: Date | null) {
   const a = p.fields.supportAudience;
   const closing = p.action === 'RESOLVE' || p.action === 'CANCEL';
-  const scope = [...p.targetLabels, ...(a?.networks ?? []), ...(a?.apps ?? []), a?.platform]
+  const scope = [
+    ...p.targetLabels,
+    ...(a?.countries ?? []),
+    ...(a?.networks ?? []),
+    ...(a?.apps ?? []),
+    a?.platform,
+  ]
     .filter(Boolean)
     .join('، ');
   return [
@@ -416,7 +426,13 @@ export class IncidentAssistant {
           ? 'PANEL'
           : 'LOCATION';
     const targets = await this.deps.repository.assistantTargets(scope, kind);
-    const options = candidateMatch(q, targets);
+    const remaining =
+      intent === 'PARTIAL'
+        ? /(?:فقط|محدود به) (.+?) (?:باقی )?(?:مونده|مانده|مشکل دارد|مشکل داره|قطع است|قطعه)/u.exec(
+            q,
+          )?.[1]
+        : undefined;
+    const options = candidateMatch(remaining ?? q, targets);
     const selected = turn.selectedId;
     const tagged = commandText.match(/#([^\s،؛]+)/u)?.[1]?.toLowerCase();
     const matchesById = rows.filter((r) =>
@@ -483,7 +499,7 @@ export class IncidentAssistant {
     const old = intent === 'CREATE' ? null : candidates[0]!;
     if (old && (old.stopSales || (await this.deps.repository.effects(scope, old.id)).length))
       return say('این رخداد اثر عملیاتی دارد. لطفاً از مدیریت رخدادها بررسی کنید.');
-    if (intent === 'PARTIAL' && !/فقط|محدود/u.test(q))
+    if (intent === 'PARTIAL' && !remaining)
       return say('برای رفع جزئی، مشخص کنید مشکل فقط در کدام موقعیت یا اپراتور باقی مانده است.');
     const action: Change = intent === 'PARTIAL' ? 'EDIT' : intent;
     const closing = action === 'RESOLVE' || action === 'CANCEL';
@@ -530,16 +546,41 @@ export class IncidentAssistant {
     }
     if (!selectedTargets.length && !closing)
       return say('دامنه باید مشخص باشد. موقعیت یا نام درگاه را انتخاب کنید.');
-    const a = audienceFor(q, now, old?.supportAudience);
+    const previous = old?.supportAudience;
+    const a = audienceFor(remaining ?? q, now, previous);
+    const changedAudience =
+      !sameMembers(a.networks, previous?.networks ?? []) ||
+      !sameMembers(a.apps, previous?.apps ?? []) ||
+      !sameMembers(a.countries, previous?.countries ?? []) ||
+      a.platform !== (previous?.platform ?? null);
+    // resolve/cancel operate on the whole row. A narrower utterance must never
+    // manufacture a preview that implies only part of that row will be closed.
     if (
-      action === 'EDIT' &&
-      intent === 'PARTIAL' &&
-      !changingTarget &&
-      !a.networks.length &&
-      !a.apps.length &&
-      !a.platform
+      closing &&
+      (changedAudience ||
+        /فقط|تنها|برخی|بعضی|به جز|غیر از|محدود/u.test(q) ||
+        (wantsGateway && !selectedTargets.some((t) => t.kind === 'GATEWAY')) ||
+        (options.length &&
+          !selectedTargets.every((t) => options.some((o) => o.kind === t.kind && o.id === t.ref))))
     )
-      return say('کدام بخش هنوز مشکل دارد؟');
+      return say(
+        'برای رفع جزئی بگویید کدام بخش هنوز مشکل دارد، مثلاً «رفع جزئی، فقط همراه اول مونده». برای بستن کل رخداد، شناسه و «حل شد» را بفرستید.',
+      );
+    if (intent === 'PARTIAL') {
+      const within = (next: readonly string[], prior: readonly string[] = []) =>
+        !prior.length || (next.length > 0 && next.every((item) => prior.includes(item)));
+      const narrowed = changedAudience || selectedTargets.length < (old?.targets.length ?? 0);
+      if (
+        !narrowed ||
+        !within(a.networks, previous?.networks) ||
+        !within(a.apps, previous?.apps) ||
+        !within(a.countries, previous?.countries) ||
+        (previous?.platform && a.platform !== previous.platform) ||
+        (old?.targets.length &&
+          selectedTargets.some((t) => !old.targets.some((o) => sameTarget(t, o))))
+      )
+        return say('کدام بخش از دامنهٔ همین رخداد هنوز مشکل دارد؟');
+    }
     const title = (
       changingTarget
         ? (wantsGateway ? 'اختلال درگاه ' : 'اختلال اتصال ') + labels.join('، ')
@@ -566,7 +607,7 @@ export class IncidentAssistant {
       targets: selectedTargets,
       scheduledStartAt: null,
       scheduledEndAt: action === 'EDIT' ? (old?.scheduledEndAt?.toISOString() ?? null) : null,
-      supportAudience: a,
+      supportAudience: closing ? (previous ?? null) : a,
     };
     const preview: Preview = {
       action,

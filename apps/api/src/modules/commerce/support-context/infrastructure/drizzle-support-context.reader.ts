@@ -1,3 +1,4 @@
+import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import { PAYMENT_GATEWAY_DESCRIPTORS, PAYMENT_GATEWAY_PROVIDERS } from '@nexa/contracts';
 import {
   RECENT_RESOLUTION_MS,
@@ -318,7 +319,7 @@ export class DrizzleSupportContextReader implements SupportContextReader {
       SELECT (SELECT jsonb_agg(n ORDER BY (n.resolved IS NULL) DESC,coalesce(n.resolved,n.start) DESC,n.id) FROM notices n) AS incidents,
       CASE WHEN EXISTS (SELECT 1 FROM notices) THEN (
         SELECT jsonb_agg(jsonb_build_object('id',s.id,'panel',s.panel_id,'product',s.product_id,
-            'location',loc.id,'label',coalesce(loc.label,s.location_label,p.service_location_label,''))
+            'name',lower(s.provider_username),'location',loc.id,'label',coalesce(loc.label,s.location_label,p.service_location_label,''))
             ORDER BY s.id)
         FROM services s
         LEFT JOIN products p ON p.tenant_id=s.tenant_id AND p.id=s.product_id
@@ -339,7 +340,8 @@ export class DrizzleSupportContextReader implements SupportContextReader {
            AND p.archived_at IS NULL AND p.state IN ('PENDING','UNKNOWN')
            AND (p.order_id IS NULL OR o.id IS NOT NULL)
       ) END AS routes`);
-    const row = result.rows[0] as unknown as IncidentInputs & {
+    const row = result.rows[0] as unknown as Omit<IncidentInputs, 'services'> & {
+      services: (IncidentInputs['services'][number] & { name: string | null })[] | null;
       routes: [PaymentGatewayProvider, string, string, string | null][] | null;
     };
     const gateways = (row.routes ?? [])
@@ -348,7 +350,10 @@ export class DrizzleSupportContextReader implements SupportContextReader {
           PAYMENT_GATEWAY_PROVIDERS.includes(g) && PAYMENT_GATEWAY_DESCRIPTORS[g].settlesVia === m,
       )
       .map(([provider, , code, order]) => ({ provider, code, order }));
-    return { incidents: row.incidents ?? [], services: row.services ?? [], gateways };
+    const services = (row.services ?? []).map(({ name, ...s }) =>
+      name ? { ...s, selector: hashRequest({ tenantId, customerId, name }) } : s,
+    );
+    return { incidents: row.incidents ?? [], services, gateways };
   }
 
   async serviceCardFacts(

@@ -570,7 +570,9 @@ export class SupportContextBuilder {
         ),
       };
     const input = await this.deps.reader.incidentEvidence(scope, customerId, now);
-    const filter = incidentFilter(question);
+    const filter = incidentFilter(question, (name) =>
+      hashRequest({ tenantId: scope.tenantId, customerId, name }),
+    );
     const selection = relevantIncidents(input, filter, now, SUPPORT_CONTEXT_LIMITS.incidents);
     const reply = incidentDecision(selection, question);
     const safe =

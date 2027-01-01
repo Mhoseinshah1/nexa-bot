@@ -1,5 +1,13 @@
-import { incidentQuestion } from '../../apps/api/src/modules/control/support-ai/domain/incident-followup.js';
-import { unsafeIncidentText } from '../../apps/api/src/modules/commerce/support-context/domain/incident-evidence.js';
+import {
+  followIncident,
+  incidentQuestion,
+} from '../../apps/api/src/modules/control/support-ai/domain/incident-followup.js';
+import {
+  INCIDENT_QUESTIONS,
+  incidentDecision,
+  relevantIncidents,
+  unsafeIncidentText,
+} from '../../apps/api/src/modules/commerce/support-context/domain/incident-evidence.js';
 import { describe, expect, it } from 'vitest';
 import { simulateTurns } from '../../apps/api/src/modules/control/support-ai/domain/assistant-simulation.js';
 describe('AI-12: synthetic console replays the conversation without real side effects', () => {
@@ -15,7 +23,7 @@ describe('AI-12: synthetic console replays the conversation without real side ef
   it('AI-04: resolves successive short answers only after our own clarification', () => {
     const lines = [
       'وصل نیست',
-      'اتصال کدام سرویس را بررسی کنیم؟',
+      INCIDENT_QUESTIONS.service,
       'آلمان',
       'از اینترنت کدام اپراتور استفاده می‌کنید؟',
       'ایرانسل',
@@ -28,6 +36,25 @@ describe('AI-12: synthetic console replays the conversation without real side ef
       sentAt: new Date(i * 1000),
     }));
     expect(incidentQuestion(lines, '')).toBe('وصل نیست آلمان ایرانسل');
+    for (const label of ['🤖 پاسخ هوش مصنوعی', 'همیار فروشگاه']) {
+      const labeled = lines.map((l) =>
+        l.author === 'AI_AUTO' ? { ...l, text: label + '\n\n' + l.text } : l,
+      );
+      expect(incidentQuestion(labeled, '')).toBe('وصل نیست آلمان ایرانسل');
+    }
+    const selection = relevantIncidents(
+      { incidents: [], services: [], gateways: [] },
+      'وصل شد',
+      new Date(),
+      3,
+    );
+    const notice = incidentDecision(
+      { ...selection, clarify: INCIDENT_QUESTIONS.service },
+      'وصل شد',
+    )!;
+    expect(notice).toBeDefined();
+    expect(followIncident(notice, [{ ...lines[0]!, text: 'وصل شد' }])).toBeUndefined();
+    expect(followIncident(notice, [{ ...lines[0]!, text: 'چرا وصل نشد؟' }])).toEqual(notice);
     expect(
       incidentQuestion(
         lines.map((l, i) => (i === 3 ? { ...l, author: 'STAFF' } : l)),

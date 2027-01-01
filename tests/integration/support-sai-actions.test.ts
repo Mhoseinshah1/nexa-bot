@@ -2779,6 +2779,23 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(toasts).toEqual(['bot.support.ai_human_requested']);
   });
 
+  it('AI-06: a refused or rolled-back handoff offers a fallback and never promises success', async () => {
+    const { id, tap } = await deliveredReply();
+    const move = vi.spyOn(ctx.container.businessConversations, 'handOff');
+    try {
+      move.mockResolvedValueOnce(false);
+      expect(await tap('human')).toBe('REFUSED');
+      move.mockRejectedValueOnce(new Error('synthetic rollback'));
+      await expect(tap('human')).rejects.toThrow('synthetic rollback');
+      expect(toasts).toEqual(['bot.support.ai_callback_stale', 'bot.support.ai_callback_stale']);
+      expect(await conversation(id)).toMatchObject({ state: 'AI_ACTIVE' });
+    } finally {
+      move.mockRestore();
+    }
+    expect(await tap('human')).toBe('HUMAN');
+    expect(toasts.at(-1)).toBe('bot.support.ai_human_requested');
+  });
+
   it('a forged tap — another chat, another user, another message, another connection — changes nothing', async () => {
     const { id, rowId, tap } = await deliveredReply();
     expect(await tap('human', { chatId: STRANGER, fromUserId: STRANGER })).toBe('REFUSED');

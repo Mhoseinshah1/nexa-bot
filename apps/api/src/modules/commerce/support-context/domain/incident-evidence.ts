@@ -26,6 +26,8 @@ export interface OwnedService {
   readonly product: string | null;
   readonly location: string | null;
   readonly label: string;
+  /** Tenant/customer-bound selector, never the service login itself. */
+  readonly selector?: string;
 }
 export interface IncidentInputs {
   readonly incidents: readonly IncidentEvidence[];
@@ -63,7 +65,7 @@ const overlaps = (expected: readonly string[], actual: readonly string[]) =>
   !expected.length || actual.some((x) => expected.includes(x));
 // Keep only bounded, normalized selectors in the private job, never the customer's text.
 // The same filter is used again even when there were no incidents at generation time.
-export function incidentFilter(question: string) {
+export function incidentFilter(question: string, privateSelector?: (name: string) => string) {
   const query = normalizePersian(question);
   const words = query.split(/[^a-z0-9_]+/u).map((w) => w.toUpperCase());
   const providers = PAYMENT_GATEWAY_PROVIDERS.filter((g) => words.includes(g));
@@ -83,14 +85,28 @@ export function incidentFilter(question: string) {
                 ? 'CENTRALPAY'
                 : null;
   const requested = [...new Set([...providers, ...(alias ? [alias] : [])])];
-  const codes = words.filter((w) => isPublicCode(w) && !requested.includes(w));
+  const names = [
+    ...query.matchAll(
+      /(?:^|\s)(?:سرویس|service)(?: من)?(?: است)?[ :]+([a-z0-9][a-z0-9._-]{2,63})(?=$|[\s،؟?])/gu,
+    ),
+  ]
+    .map((m) => m[1]!)
+    .filter((name) => !answerScope(name).countries.length);
+  const codes = words.filter(
+    (w) => isPublicCode(w) && !requested.includes(w) && !names.includes(w.toLowerCase()),
+  );
   const payment = /درگاه|پرداخت|فاکتور|gateway|pardakht/u.test(query) || requested.length > 0;
   return {
     scope: answerScope(query),
     platform: knowledgePlatformInText(query) ?? null,
     payment,
     requested,
-    codes: codes.slice(0, 2),
+    codes: payment ? codes.slice(0, 2) : [],
+    service: !names.length
+      ? null
+      : names.length === 1 && privateSelector
+        ? privateSelector(names[0]!)
+        : 'ambiguous',
     connection:
       !query.trim() ||
       /اتصال|وصل|قطع|اختلال|مشکل شبکه|سرور|کانکت|کندی|اینترنت|کار نمیکن|connect|vasl|ghat|server/u.test(
@@ -105,6 +121,7 @@ export function isFilter(o: unknown): o is IncidentFilter {
   return (
     typeof f.connection === 'boolean' &&
     typeof f.payment === 'boolean' &&
+    (f.service === null || typeof f.service === 'string') &&
     [f.scope?.countries, f.scope?.apps, f.scope?.networks, f.codes, f.requested].every(
       (a) => Array.isArray(a) && a.length <= 32 && a.every((v) => typeof v === 'string'),
     )
@@ -123,6 +140,14 @@ export function unsafeIncidentText(text: string) {
     normalizePersian(text),
   );
 }
+export const INCIDENT_QUESTIONS = {
+  gateway: 'در کدام روش پرداخت مشکل دارید؟',
+  service: 'اتصال کدام سرویس را بررسی کنیم؟ فقط نام موقعیت آن را بفرمایید.',
+  network: 'از اینترنت کدام اپراتور استفاده می‌کنید؟',
+  app: 'با کدام برنامه وصل می‌شوید؟',
+  os: 'سیستم‌عامل دستگاهتان چیست؟',
+} as const;
+
 export function relevantIncidents(
   input: IncidentInputs,
   question: string | IncidentFilter,
@@ -138,9 +163,13 @@ export function relevantIncidents(
     requested,
     codes,
   } = filter;
-  const serviceSet = input.services.filter((s) =>
-    overlaps(scope.countries, serviceRegions(s.label)),
-  );
+  const owned = filter.service
+    ? input.services.filter((s) => s.selector === filter.service)
+    : input.services;
+  const serviceSet =
+    filter.service && owned.length !== 1
+      ? []
+      : owned.filter((s) => overlaps(scope.countries, serviceRegions(s.label)));
   const eligible = input.gateways.filter(
     (g) =>
       (!requested.length || requested.includes(g.provider)) &&
@@ -171,14 +200,20 @@ export function relevantIncidents(
     const expires = audience
       ? Date.parse(audience.reviewAt)
       : Date.parse(row.updated) + RECENT_RESOLUTION_MS;
-    if (!resolved && expires <= now.getTime()) continue;
+    if (
+      audience &&
+      ((scope.apps.length && !overlaps(audience.apps, scope.apps)) ||
+        (scope.networks.length && !overlaps(audience.networks, scope.networks)) ||
+        (audience.platform && platform && platform !== audience.platform))
+    )
+      continue;
+    let clarification: string | null = null;
     const hasGateway = row.targets.some((t) => t.kind === 'GATEWAY');
     if (isPayment) {
       if (!hasGateway || !row.targets.some((t) => t.kind === 'GATEWAY' && routes.includes(t.ref)))
         continue;
       if (routes.length !== 1 || requested.length > 1) {
-        ask(row, 'در کدام روش پرداخت مشکل دارید؟');
-        continue;
+        clarification = INCIDENT_QUESTIONS.gateway;
       }
     } else {
       if (!isConnection) continue;
@@ -189,27 +224,30 @@ export function relevantIncidents(
       );
       if (!matching.length) continue;
       if (serviceSet.length !== matching.length || scope.countries.length > 1) {
-        ask(row, 'اتصال کدام سرویس را بررسی کنیم؟ فقط نام موقعیت آن را بفرمایید.');
-        continue;
+        clarification = INCIDENT_QUESTIONS.service;
       }
     }
+    // An overdue active incident is still open. Neither its old claim nor the
+    // resolution of a preceding incident is evidence of the current status.
+    if (!resolved && expires <= now.getTime()) {
+      pending.push({ id: row.id, version: row.version });
+      continue;
+    }
+    if (clarification) {
+      ask(row, clarification);
+      continue;
+    }
     if (audience) {
-      if (
-        (scope.apps.length && !overlaps(audience.apps, scope.apps)) ||
-        (scope.networks.length && !overlaps(audience.networks, scope.networks)) ||
-        (audience.platform && platform && platform !== audience.platform)
-      )
-        continue;
       if (audience.networks.length && !scope.networks.length) {
-        ask(row, 'از اینترنت کدام اپراتور استفاده می‌کنید؟');
+        ask(row, INCIDENT_QUESTIONS.network);
         continue;
       }
       if (audience.apps.length && !scope.apps.length) {
-        ask(row, 'با کدام برنامه وصل می‌شوید؟');
+        ask(row, INCIDENT_QUESTIONS.app);
         continue;
       }
       if (audience.platform && !platform) {
-        ask(row, 'سیستم‌عامل دستگاهتان چیست؟');
+        ask(row, INCIDENT_QUESTIONS.os);
         continue;
       }
     }

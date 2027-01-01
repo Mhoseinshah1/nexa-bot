@@ -1496,7 +1496,8 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.support.ai_feedback_thanks': 'ممنون از بازخوردتان 🙏',
   'bot.support.ai_feedback_handoff': 'پیام شما به همکاران پشتیبانی ارجاع شد.',
   'bot.support.ai_human_requested': 'گفتگو به پشتیبان انسانی سپرده شد.',
-  'bot.support.ai_callback_stale': 'این دکمه دیگر فعال نیست.',
+  'bot.support.ai_callback_stale':
+    'نتیجهٔ این درخواست تأیید نشد. برای کمک، «پشتیبان می‌خوام» را بنویسید یا در ربات تیکت بدهید.',
   'bot.support.ai_button_human': '{icon:user} گفت‌وگو با پشتیبان',
   'bot.support.ai_button_yes': '👍',
   'bot.support.ai_button_no': '👎',

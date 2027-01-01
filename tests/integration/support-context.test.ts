@@ -736,7 +736,34 @@ describe('TB3 — support context', () => {
     expect(latest.payload.incidents).toEqual([]);
     expect((await ask('روی ایرانسل وصل نیست')).incidentReply?.replyText).toBe('مشکل تازه');
     expect((await ask('روی همراه اول وصل نیست')).incidentReply?.replyText).toContain('رفع شده');
+    const overdue = {
+      ...audience,
+      confirmedAt: new Date(Date.now() - 7200000).toISOString(),
+      reviewAt: new Date(Date.now() - 60000).toISOString(),
+    };
+    await run(
+      sql`UPDATE incidents SET support_audience=${JSON.stringify(overdue)}::jsonb WHERE id=${id}`,
+    );
+    expect((await ask('روی ایرانسل وصل نیست')).incidentReply).toBeUndefined();
+    expect((await ask('هنوز وصل نمیشم')).payload.incidents).toEqual([]);
+    expect((await ask('روی همراه اول وصل نیست')).incidentReply?.replyText).toContain('رفع شده');
   });
+  it('AI-04: an explicit login matches only its own service and is never persisted as a selector in the clear', async () => {
+    const me = await customer('900197');
+    const mine = await liveService(me, await fx.panel());
+    const other = await liveService(await customer('900196'), await fx.panel());
+    await run(sql`UPDATE services SET provider_username='my123' WHERE id=${mine}`);
+    await run(sql`UPDATE services SET provider_username='other123' WHERE id=${other}`);
+    await incident({ message: 'مشکل اتصال' });
+    const ask = (query: string) => ctx.container.supportContext.build(tenantA, me, { query });
+    expect((await ask('سرویس other123 وصل نمیشه')).incidentReply).toBeUndefined();
+    const own = await ask('سرویس My123 وصل نمیشه');
+    expect(own.incidentReply?.replyText).toBe('مشکل اتصال');
+    expect(JSON.stringify([own.incidentSnapshot, own.payload.incidents])).not.toMatch(/my123/iu);
+    await run(sql`UPDATE services SET provider_username='changed123' WHERE id=${mine}`);
+    expect(await own.knowledgeStillCurrent?.()).toBe(false);
+  });
+
   it('AI-04: two locations on a shared panel match before the three notice limit, with clarification for ambiguity', async () => {
     const panel = await fx.panel();
     const me = await customer('900194');

@@ -78,7 +78,7 @@ export class SupportAiCallbackService {
     };
     if (parsed === null) return answer('REFUSED', keys.callbackStale);
 
-    const result = await this.deps.uow.run(scope, async (tx): Promise<SupportAiCallbackResult> => {
+    const applyTap = async (tx: TransactionScope): Promise<SupportAiCallbackResult> => {
       if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'INACTIVE';
       const now = this.deps.clock.now();
       const row = await this.deps.outbound.findById(scope, parsed.rowId, tx);
@@ -123,11 +123,11 @@ export class SupportAiCallbackService {
           conversation.state !== 'AI_ACTIVE' ||
           conversation.controlEpoch !== row.controlEpoch
         ) {
-          return 'FEEDBACK_DOWN';
+          return 'REFUSED';
         }
         const job = await this.deps.jobs.autoJobOfOutbound(scope, row.id, tx);
         const delivered = job?.outcome === 'sent_payment_delivered';
-        await this.deps.control.handOff(
+        const moved = await this.deps.control.handOff(
           scope,
           conversation.id,
           delivered ? 'HANDOFF_TOPIC' : 'CUSTOMER_UNSATISFIED',
@@ -144,19 +144,37 @@ export class SupportAiCallbackService {
             kind: delivered ? 'HARD' : 'SOFT',
           },
         );
-        return 'FEEDBACK_DOWN';
+        return moved ? 'FEEDBACK_DOWN' : 'REFUSED';
       }
       // «👤 پشتیبان انسانی»: a HARD handoff, from any message of this chat while the AI holds it.
-      if (conversation.state !== 'AI_ACTIVE') return 'ALREADY_WITH_PERSON';
-      await this.deps.control.handOff(scope, conversation.id, 'HUMAN_REQUESTED', now, tx, {
-        summary: null,
-        jobId: null,
-        topic: 'HUMAN_REQUESTED',
-        kind: 'HARD',
-      });
-      return 'HUMAN';
-    });
+      if (conversation.state === 'HUMAN_ACTIVE' || conversation.state === 'HANDOFF_REQUIRED')
+        return 'ALREADY_WITH_PERSON';
+      if (conversation.state !== 'AI_ACTIVE') return 'REFUSED';
+      const moved = await this.deps.control.handOff(
+        scope,
+        conversation.id,
+        'HUMAN_REQUESTED',
+        now,
+        tx,
+        {
+          summary: null,
+          jobId: null,
+          topic: 'HUMAN_REQUESTED',
+          kind: 'HARD',
+        },
+      );
+      return moved ? 'HUMAN' : 'REFUSED';
+    };
 
+    let result: SupportAiCallbackResult;
+    try {
+      result = await this.deps.uow.run(scope, applyTap);
+    } catch (error) {
+      // No success acknowledgement on rollback. Offer a manual path, and preserve
+      // the original failure for the existing Telegram intake reporting.
+      await answer('REFUSED', keys.callbackStale);
+      throw error;
+    }
     switch (result) {
       case 'FEEDBACK_UP':
         return answer(result, keys.feedbackThanks);

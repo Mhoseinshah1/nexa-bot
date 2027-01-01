@@ -1429,7 +1429,15 @@ export class IncidentService {
         input.customerMessage === null || input.customerMessage.trim() === ''
           ? null
           : input.customerMessage.trim(),
-      ...(input.supportAudience === undefined ? {} : { supportAudience: input.supportAudience }),
+      // Confirmation is the authorized mutation, which may be minutes after the preview.
+      // Keep the advertised review time and the idempotency payload unchanged.
+      ...(input.supportAudience === undefined
+        ? {}
+        : {
+            supportAudience: input.supportAudience
+              ? { ...input.supportAudience, confirmedAt: now.toISOString() }
+              : null,
+          }),
       stopSales: input.stopSales,
       adminBanner: input.adminBanner,
       scheduledStartAt: mayBeScheduled ? startAt : null,
