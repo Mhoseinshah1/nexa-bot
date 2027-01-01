@@ -16,7 +16,6 @@ import {
   assignCustomerTag,
   createCustomerTag,
   fetchCustomerNotes,
-  fetchCustomerTagCatalogue,
   fetchCustomerTags,
   removeCustomerTag,
   updateCustomerTag,
@@ -25,7 +24,7 @@ import { formatTimestamp } from '../format';
 import { useSubmissionKey, type SubmissionKey } from '../submission-key';
 import { t, type WebKey } from '../i18n/web.fa';
 import { c360Message } from './customer-360-sections';
-import { NAV_PREFETCH_FRESH_MS, type PageQuery } from '../nav-prefetch';
+import { tagCatalogueQuery } from './customer-list-queries';
 import {
   Badge,
   Banner,
@@ -91,17 +90,6 @@ export function TagBadge({ tag }: { tag: CustomerTagResponse }) {
       {archived ? ` · ${t('web.crm_tag_archived')}` : ''}
     </Badge>
   );
-}
-
-/** The tenant's tag catalogue, built in one place for the list, the 360 and the prefetch. */
-export function tagCatalogueQuery(): PageQuery<
-  Awaited<ReturnType<typeof fetchCustomerTagCatalogue>>
-> {
-  return {
-    queryKey: ['customer-tag-catalogue'],
-    queryFn: fetchCustomerTagCatalogue,
-    staleTime: NAV_PREFETCH_FRESH_MS,
-  };
 }
 
 /** The tenant's catalogue, one cache entry for the list filter, the picker and the editor. */

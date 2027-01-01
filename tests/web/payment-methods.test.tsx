@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import {
@@ -189,7 +189,7 @@ describe('each provider’s route', () => {
         ['owner'],
       );
       const element = resolved.element as ReactElement<{ slug: string }>;
-      expect((element.type as { name: string }).name).toBe('PaymentMethodPage');
+      expect((element.type as { displayName: string }).displayName).toBe('PaymentMethodPage');
       expect(element.props.slug).toBe(PAYMENT_METHOD_SLUGS[provider]);
       expect(resolved.crumbs[0]).toEqual({
         label: t('web.nav_payment_gateways'),
@@ -203,6 +203,9 @@ describe('each provider’s route', () => {
     api();
     go('/payment-gateways/paypal');
     renderPage(<App />);
+    await screen.findByRole('main');
+    // Wait for the method page's own module after the signed-in shell mounts.
+    await act(() => vi.dynamicImportSettled());
     expect(await heading(t('web.payment_method_unknown'))).toBeInTheDocument();
     expect(screen.getByText(t('web.payment_method_missing'))).toBeInTheDocument();
     expect(screen.getByRole('link', { name: t('web.payment_method_back') })).toHaveAttribute(

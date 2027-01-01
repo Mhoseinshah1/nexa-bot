@@ -40,28 +40,56 @@ import { IncidentBanner, IncidentDetailPage, IncidentsPage } from './pages/incid
 import { SecretReentryStrip } from './pages/recovery-secrets';
 import { announceSignOut } from './session-end';
 import { PlannedPage, PLANNED_SURFACES, type PlannedKey } from './pages/planned';
-import { PaymentMethodPage } from './pages/payment-method';
+import { PAYMENT_GATEWAY_LABELS as PROVIDER_LABELS } from './payment-labels';
+import { DIGITAL_CATALOG_PAGES } from './pages/digital-catalog/paths';
+import { customersFirstScreen } from './pages/customer-list-queries';
+import { DigitalSectionCards } from './pages/digital-section-cards';
 import { RedirectPage } from './pages/redirect';
 import {
   CARD_TO_CARD_PATH,
   WALLET_PAYMENT_METHOD_SLUG,
   providerOfSlug,
 } from './payment-method-routes';
-import { PaymentGatewaysTabbedPage, PROVIDER_LABELS } from './pages/gateway-health';
-import { DIGITAL_CATALOG_PAGES, DigitalCatalogPage } from './pages/digital-catalog';
-import { UsersPage, UserDetailPage, customersFirstScreen } from './pages/users';
-import { DigitalOverviewPage, DigitalSectionCards } from './pages/digital-overview';
 import { isSuperAdmin, mayExportReports } from './report-view';
 
-import { TicketDetailPage, TicketsPage } from './pages/tickets';
-import { CustomerPurchasesOverview } from './pages/customer-purchases';
-import { ReferralsPage } from './pages/referrals';
-import { DigitalSubscriptionsPage } from './pages/digital-subscriptions';
-import { DigitalInventoryPage } from './pages/digital-inventory';
 import { deferredPage } from './deferred-page';
 import { allowPrefetch } from './nav-prefetch';
 export { App, sessionView } from './session-shell';
 
+const PaymentMethodPage = deferredPage('PaymentMethodPage', () =>
+  import('./pages/payment-method').then((m) => m.PaymentMethodPage),
+);
+const PaymentGatewaysTabbedPage = deferredPage('PaymentGatewaysTabbedPage', () =>
+  import('./pages/gateway-health').then((m) => m.PaymentGatewaysTabbedPage),
+);
+const DigitalCatalogPage = deferredPage('DigitalCatalogPage', () =>
+  import('./pages/digital-catalog').then((m) => m.DigitalCatalogPage),
+);
+const UsersPage = deferredPage('UsersPage', () => import('./pages/users').then((m) => m.UsersPage));
+const UserDetailPage = deferredPage('UserDetailPage', () =>
+  import('./pages/users').then((m) => m.UserDetailPage),
+);
+const DigitalOverviewPage = deferredPage('DigitalOverviewPage', () =>
+  import('./pages/digital-overview').then((m) => m.DigitalOverviewPage),
+);
+const TicketDetailPage = deferredPage('TicketDetailPage', () =>
+  import('./pages/tickets').then((m) => m.TicketDetailPage),
+);
+const TicketsPage = deferredPage('TicketsPage', () =>
+  import('./pages/tickets').then((m) => m.TicketsPage),
+);
+const CustomerPurchasesOverview = deferredPage('CustomerPurchasesOverview', () =>
+  import('./pages/customer-purchases').then((m) => m.CustomerPurchasesOverview),
+);
+const ReferralsPage = deferredPage('ReferralsPage', () =>
+  import('./pages/referrals').then((m) => m.ReferralsPage),
+);
+const DigitalSubscriptionsPage = deferredPage('DigitalSubscriptionsPage', () =>
+  import('./pages/digital-subscriptions').then((m) => m.DigitalSubscriptionsPage),
+);
+const DigitalInventoryPage = deferredPage('DigitalInventoryPage', () =>
+  import('./pages/digital-inventory').then((m) => m.DigitalInventoryPage),
+);
 const OrdersLandingPage = deferredPage('OrdersLandingPage', () =>
   import('./pages/unified-orders').then((m) => m.OrdersLandingPage),
 );
@@ -277,7 +305,13 @@ const ResellerPlansPage = deferredPage('ResellerPlansPage', () =>
 // Warm code only. Their financial and operational reads still require navigation.
 const intentPages = new Map([
   ['/reports', ReportsPage.preload],
-
+  ['/users', UsersPage.preload],
+  ['/tickets', TicketsPage.preload],
+  ['/referrals', ReferralsPage.preload],
+  ['/payment-gateways', PaymentGatewaysTabbedPage.preload],
+  ['/virtual-services/overview', DigitalOverviewPage.preload],
+  ['/virtual-services/subscriptions', DigitalSubscriptionsPage.preload],
+  ['/virtual-services/inventory', DigitalInventoryPage.preload],
   ['/payments', PaymentsPage.preload],
   ['/services', ServicesPage.preload],
   ['/system', SystemPage.preload],
