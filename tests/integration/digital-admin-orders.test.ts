@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { legacyPage } from '../../packages/contracts/test/legacy-digital-orders';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -282,10 +283,28 @@ describe('digital administration order reads', () => {
     expect(narrow.body).not.toContain('amountMinor');
   });
 
+  it('keeps strict pre-R11 clients working for full and limited roles, including empty pages', async () => {
+    for (const cookie of [ownerCookie, ordersOnlyCookie]) {
+      const old = await get(route, cookie);
+      expect(old.statusCode).toBe(200);
+      const page = legacyPage.parse(old.json());
+      expect(page.items.map((row) => row.id)).toEqual([paid, pending]);
+      expect(digitalAdminOrderPageSchema.parse(old.json())).toEqual(page);
+      const empty = await get(route + '?product=unrecorded-title', cookie);
+      expect(legacyPage.parse(empty.json()).items).toEqual([]);
+      expect(digitalAdminOrderPageSchema.parse(empty.json()).items).toEqual([]);
+    }
+  });
+
   it('names the product, the amount and the customer on the digital list by the same keys', async () => {
     const rows = async (cookie?: string) => {
-      const response = await get(route, cookie);
+      const response = await inject({
+        method: 'GET',
+        url: route,
+        headers: { cookie: cookie ?? ownerCookie, 'x-nexa-order-summary': '1' },
+      });
       expect(response.statusCode).toBe(200);
+      expect(legacyPage.safeParse(response.json()).success).toBe(false);
       return {
         body: response.body,
         of: (id: string) =>

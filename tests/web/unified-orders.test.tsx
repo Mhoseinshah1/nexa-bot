@@ -82,7 +82,9 @@ describe('unified orders', () => {
     );
     const restricted = screen.getByRole('link', { name: 'Office 365' }).closest('tr')!;
     expect(within(restricted).getAllByText('دسترسی محدود')).toHaveLength(2);
-    const missing = screen.getByRole('link', { name: 'محصول دیجیتال' }).closest('tr')!;
+    const missing = screen
+      .getByRole('link', { name: 'محصول دیجیتال · عنوان هنگام سفارش ثبت نشده است' })
+      .closest('tr')!;
     expect(missing).toHaveTextContent('مبلغ ثبت نشده');
     expect(missing).toHaveTextContent('مشتری ثبت نشده');
     // One request for the list, none per row.

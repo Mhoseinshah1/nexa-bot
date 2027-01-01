@@ -159,6 +159,13 @@ describe('digital admin orders', () => {
     const second = screen.getByRole('link', { name: '45EFGH89' }).closest('tr') as HTMLElement;
     expect(within(second).getAllByText(t('web.orders_digital_restricted'))).toHaveLength(2);
     expect(second).toHaveTextContent(t('web.purpose_digital_product'));
+    expect(second).toHaveTextContent(t('web.orders_digital_no_title'));
+    expect(fetch).toHaveBeenCalledWith(
+      URL,
+      expect.objectContaining({
+        headers: expect.objectContaining({ 'x-nexa-order-summary': '1' }),
+      }),
+    );
   });
 
   it('applies scoped filters on the first page, clears them, and hides the customer field without permission', async () => {

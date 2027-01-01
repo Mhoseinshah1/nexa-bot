@@ -1,4 +1,4 @@
-import { Withheld } from './digital-parts';
+import { DigitalTitle, Withheld } from './digital-parts';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ORDER_STATES, type OrderState, type UnifiedOrderListResponse } from '@nexa/contracts';
@@ -101,10 +101,7 @@ export function UnifiedOrdersPage({ route }: { route: Route }) {
           </a>
         ) : (
           <a href={`/virtual-services/orders/${encodeURIComponent(row.order.id)}`} onClick={onLink}>
-            {/* The order-time name. An order with no recorded line is still a digital product. */}
-            {row.order.lineTitle == null
-              ? t('web.purpose_digital_product')
-              : titleText(row.order.lineTitle)}
+            <DigitalTitle title={row.order.lineTitle} />
           </a>
         ),
     },

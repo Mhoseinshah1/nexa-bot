@@ -839,6 +839,7 @@ export const WEB_FA_SERVICES = {
   'web.orders_tab_all': 'همه سفارش‌ها',
   'web.orders_digital_restricted': 'دسترسی محدود',
   'web.orders_digital_restricted_hint': 'نقش شما اجازهٔ دیدن این بخش از سفارش دیجیتال را ندارد.',
+  'web.orders_digital_no_title': 'عنوان هنگام سفارش ثبت نشده است',
   'web.orders_digital_missing_hint': 'این بخش برای سفارش ثبت نشده است.',
   'web.orders_digital_no_total': 'مبلغ ثبت نشده',
   'web.orders_digital_no_customer': 'مشتری ثبت نشده',

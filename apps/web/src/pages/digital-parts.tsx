@@ -40,6 +40,22 @@ export function Clear({ reset }: { reset: () => void }) {
     </div>
   );
 }
+// Missing on an old API is different from an explicitly absent order-time title.
+export function DigitalTitle({ title }: { title: string | null | undefined }) {
+  if (title !== undefined && title !== null && title.trim() !== '') return titleText(title);
+  return (
+    <>
+      {t('web.purpose_digital_product')}
+      {title !== undefined && (
+        <>
+          {' · '}
+          <span className="muted small">{t('web.orders_digital_no_title')}</span>
+        </>
+      )}
+    </>
+  );
+}
+
 /** Why a digital row has no figure here: withheld for want of a permission, or not recorded. */
 export function Withheld({
   order,
@@ -85,7 +101,7 @@ export function OrderList({
       header: t('web.digital_inventory_product'),
       render: (order) => (
         <a href={`${digitalBase}orders/${encodeURIComponent(order.id)}`} onClick={follow}>
-          {order.lineTitle == null ? t('web.purpose_digital_product') : titleText(order.lineTitle)}
+          <DigitalTitle title={order.lineTitle} />
         </a>
       ),
     },

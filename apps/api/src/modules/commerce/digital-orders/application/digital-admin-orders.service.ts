@@ -69,20 +69,22 @@ export class DigitalAdminOrdersService {
     limit: number,
     cursor: DigitalOrderPosition | null,
     filters: DigitalAdminOrderFilters,
+    includeSummary = false,
   ) {
     await this.guard.check(scope, actor, 'digital.orders.view');
     if (filters.customerTelegramId !== undefined)
       await this.guard.check(scope, actor, 'users.view');
     // The keys the digital payment list and the customer pages charge for the same facts.
-    const mayAmounts = await this.guard.has(scope, actor, 'digital.payments.view');
-    const mayUsers = await this.guard.has(scope, actor, 'users.view');
+    const mayAmounts =
+      includeSummary && (await this.guard.has(scope, actor, 'digital.payments.view'));
+    const mayUsers = includeSummary && (await this.guard.has(scope, actor, 'users.view'));
     const { items, totals, summaries } = await this.uow.runSnapshot(scope, async (tx) => {
       const items = await this.repository.list(scope, limit + 1, cursor, filters, tx);
       const ids = items.slice(0, limit).map((item) => item.id);
       return {
         items,
         totals: await this.repository.totals(scope, filters, tx),
-        summaries: await this.repository.summaries(scope, ids, tx),
+        summaries: includeSummary ? await this.repository.summaries(scope, ids, tx) : null,
       };
     });
     const page = items.slice(0, limit);
@@ -92,6 +94,7 @@ export class DigitalAdminOrdersService {
     ];
     return {
       items: page.map((item): DigitalAdminOrderListRow => {
+        if (summaries === null) return item;
         const found = summaries.get(item.id);
         return {
           ...item,
