@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { API_PREFIX, DIGITAL_INVENTORY_PATH, type PermissionKey } from '@nexa/contracts';
 import { resolve } from '../../apps/web/src/app';
@@ -8,25 +8,24 @@ import { renderPage, stubApi } from './harness';
 const URL = `${API_PREFIX}${DIGITAL_INVENTORY_PATH}`;
 const PATH = '/virtual-services/overview';
 
-function overview(permissions: readonly PermissionKey[]) {
-  return renderPage(
-    <>{resolve({ path: PATH, query: new URLSearchParams() }, permissions).element}</>,
-  );
+async function overview(permissions: readonly PermissionKey[]) {
+  renderPage(<>{resolve({ path: PATH, query: new URLSearchParams() }, permissions).element}</>);
+  await act(() => vi.dynamicImportSettled());
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('digital administration overview', () => {
-  it('refuses direct access without any digital read permission', () => {
+  it('refuses direct access without any digital read permission', async () => {
     const api = stubApi([]);
-    overview(['orders.view']);
+    await overview(['orders.view']);
     expect(screen.getByText(t('web.no_permission'))).toBeInTheDocument();
     expect(api.calls).toEqual([]);
   });
 
-  it('links only to accepted destinations the operator can read and makes no stock request', () => {
+  it('links only to accepted destinations the operator can read and makes no stock request', async () => {
     const api = stubApi([]);
-    overview(['digital.catalog.view', 'digital.receipts.view', 'orders.view']);
+    await overview(['digital.catalog.view', 'digital.receipts.view', 'orders.view']);
     const links = within(
       screen.getByRole('navigation', { name: t('web.navgroup_virtual_services') }),
     )
@@ -85,7 +84,7 @@ describe('digital administration overview', () => {
         },
       },
     ]);
-    overview(['digital.inventory.view']);
+    await overview(['digital.inventory.view']);
     expect(await screen.findByText('۹')).toBeInTheDocument();
     expect(screen.getByText('۳')).toBeInTheDocument();
     // None left is said in words, never left out.
@@ -108,7 +107,7 @@ describe('digital administration overview', () => {
         },
       },
     ]);
-    overview(['digital.inventory.view']);
+    await overview(['digital.inventory.view']);
     expect(await screen.findByText(t('web.no_permission'))).toBeInTheDocument();
     expect(screen.queryByText('۰')).toBeNull();
     expect(screen.getByRole('link', { name: t('web.nav_digital_inventory') })).toHaveAttribute(

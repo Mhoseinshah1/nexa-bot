@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { API_PREFIX, type PermissionKey } from '@nexa/contracts';
 import { resolve } from '../../apps/web/src/app';
@@ -23,11 +23,12 @@ const TOTALS = {
 const PATH = '/virtual-services/orders';
 const URL = `${API_PREFIX}/virtual-services/orders`;
 
-function renderRoute(
+async function renderRoute(
   path: string,
   permissions: readonly PermissionKey[] = ['digital.orders.view'],
 ) {
-  return renderPage(<>{resolve({ path, query: new URLSearchParams() }, permissions).element}</>);
+  renderPage(<>{resolve({ path, query: new URLSearchParams() }, permissions).element}</>);
+  await act(() => vi.dynamicImportSettled());
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -40,7 +41,7 @@ describe('virtual services overview', () => {
         body: { businessDomain: 'DIGITAL', items: [ORDER], nextCursor: null, totals: TOTALS },
       },
     ]);
-    renderRoute('/virtual-services/overview');
+    await renderRoute('/virtual-services/overview');
     const cards = within(
       screen.getByRole('navigation', { name: t('web.navgroup_virtual_services') }),
     );
@@ -58,9 +59,9 @@ describe('virtual services overview', () => {
     expect(api.calls.map(({ url }) => url)).toEqual([URL]);
   });
 
-  it('does not request orders or inventory for a payment-only operator', () => {
+  it('does not request orders or inventory for a payment-only operator', async () => {
     const api = stubApi([]);
-    renderRoute('/virtual-services/overview', ['digital.payments.view']);
+    await renderRoute('/virtual-services/overview', ['digital.payments.view']);
     const cards = within(
       screen.getByRole('navigation', { name: t('web.navgroup_virtual_services') }),
     );
@@ -73,7 +74,7 @@ describe('virtual services overview', () => {
 describe('digital admin orders', () => {
   it.each([PATH, `${PATH}/${ORDER.id}`])('denies VPN-only administrators at %s', async (path) => {
     const api = stubApi([]);
-    renderRoute(path, ['orders.view']);
+    await renderRoute(path, ['orders.view']);
     expect(await screen.findByText(t('web.no_permission'))).toBeInTheDocument();
     expect(api.calls).toEqual([]);
   });
@@ -101,7 +102,7 @@ describe('digital admin orders', () => {
         body: { businessDomain: 'DIGITAL', items: [later], nextCursor: null, totals: TOTALS },
       },
     ]);
-    renderRoute(PATH);
+    await renderRoute(PATH);
     expect(await screen.findByRole('link', { name: ORDER.code })).toHaveAttribute(
       'href',
       `${PATH}/${ORDER.id}`,
@@ -147,7 +148,7 @@ describe('digital admin orders', () => {
         },
       },
     ]);
-    renderRoute(PATH);
+    await renderRoute(PATH);
     const first = (await screen.findByRole('link', { name: ORDER.code })).closest('tr');
     const row = within(first as HTMLElement);
     expect(row.getByRole('link', { name: 'اشتراک نمونه · ۳۰ روزه' })).toHaveAttribute(
@@ -174,7 +175,7 @@ describe('digital admin orders', () => {
       { url: `${URL}?state=PAID&product=Frozen`, body: { ...page, items: [] } },
       { url: URL, body: page },
     ]);
-    renderRoute(PATH);
+    await renderRoute(PATH);
     await screen.findByRole('link', { name: ORDER.code });
     expect(screen.queryByLabelText(t('web.digital_order_customer_filter'))).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(t('web.status')), { target: { value: 'PAID' } });
@@ -192,7 +193,7 @@ describe('digital admin orders', () => {
   it('switches the delivery state with the server’s totals, keeping the other filters', async () => {
     const page = { businessDomain: 'DIGITAL', items: [ORDER], nextCursor: null, totals: TOTALS };
     const api = stubApi([{ url: URL, body: page }]);
-    renderRoute(PATH);
+    await renderRoute(PATH);
     await screen.findByRole('link', { name: ORDER.code });
     const group = within(screen.getByRole('group', { name: t('web.digital_order_fulfillment') }));
     // Not the one row of the page: every order the other filters hold.
@@ -231,7 +232,7 @@ describe('digital admin orders', () => {
         },
       },
     ]);
-    renderRoute(`${PATH}/${ORDER.id}`);
+    await renderRoute(`${PATH}/${ORDER.id}`);
     expect(await screen.findByText('محصول آزمایشی')).toBeInTheDocument();
     expect(screen.getByText('گونهٔ آزمایشی')).toBeInTheDocument();
     expect(screen.queryByText(ORDER.id)).not.toBeInTheDocument();
@@ -257,7 +258,7 @@ describe('digital admin orders', () => {
         body: { closed: true },
       },
     ]);
-    renderRoute(`${PATH}/${ORDER.id}`);
+    await renderRoute(`${PATH}/${ORDER.id}`);
     const button = await screen.findByRole('button', {
       name: t('web.digital_order_uncertain_close'),
     });
