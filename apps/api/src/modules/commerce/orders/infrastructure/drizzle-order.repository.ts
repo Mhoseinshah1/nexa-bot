@@ -169,6 +169,26 @@ export class DrizzleOrderRepository implements OrderRepository {
     return toRecord(row);
   }
 
+  /** Same scope and decoder as findById. One malformed quote must only
+   * suppress the advisory action on its own payments. */
+  async purposesForGuide(scope: TenantContext, ids: readonly OrderId[]) {
+    const tenantId = requireTenantId(scope);
+    const result = new Map<OrderId, OrderPurpose | Error>();
+    if (!ids.length) return result;
+    const rows = await this.exec()
+      .select()
+      .from(orders)
+      .where(and(vpnOrderScope(tenantId), inArray(orders.id, [...ids])));
+    for (const row of rows) {
+      try {
+        result.set(row.id as OrderId, toRecord(row).purpose);
+      } catch (error) {
+        result.set(row.id as OrderId, error instanceof Error ? error : new Error('Invalid order'));
+      }
+    }
+    return result;
+  }
+
   async findById(scope: TenantContext, id: OrderId, tx?: unknown): Promise<OrderRecord | null> {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)

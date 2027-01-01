@@ -492,6 +492,14 @@ describe('the payment situation guide and the NEEDS_ACTION queue', () => {
       records.push(await ctx.container.payments.get(tenantA, owner, id));
     }
     const situations = await ctx.container.payments.situations(tenantA, owner, records);
+    const decisions = await ctx.container.refunds.refusalsForGuide(tenantA, records);
+    for (const payment of records) {
+      const expected = await ctx.container.refunds
+        .refusalOf(tenantA, payment)
+        .catch(() => new Error());
+      if (expected instanceof Error) expect(decisions.get(payment.id)).toBeInstanceOf(Error);
+      else expect(decisions.get(payment.id)).toBe(expected);
+    }
     const needing: string[] = [];
     for (const [id, situation] of expected) {
       const read = situations.get(id);

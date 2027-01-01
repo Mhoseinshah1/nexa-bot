@@ -129,6 +129,20 @@ export interface RefundServiceDeps {
    * it (`docs/wp10-payments-audit.md` P3): its read, and `PAID -> REFUNDED`.
    * Narrowed so this module cannot become a second place orders are managed from.
    */
+  readonly guide: {
+    purposes(
+      scope: TenantContext,
+      ids: readonly OrderId[],
+    ): Promise<ReadonlyMap<OrderId, OrderPurpose | Error>>;
+    pending(
+      scope: TenantContext,
+      orders: ReadonlyMap<OrderId, OrderPurpose>,
+    ): Promise<ReadonlySet<OrderId>>;
+    refunds(
+      scope: TenantContext,
+      ids: readonly PaymentId[],
+    ): Promise<ReadonlyMap<PaymentId, readonly RefundRecord[] | Error>>;
+  };
   readonly orders: Pick<OrderRepository, 'findById' | 'transition'>;
   /**
    * Whether the order's PURCHASE operation — the one of the type `PURCHASED_AS` names
@@ -312,6 +326,47 @@ export class RefundService {
     const refusal = await this.refusalFor(scope, payment);
     if (refusal !== null) return refusal;
     return currencyWitness(payment, await this.deps.repository.listForPayment(scope, payment.id));
+  }
+
+  /** Page-only projection. Retain the same precedence as refusalOf. No write
+   * or locked read can take these advisory answers as its input. */
+  async refusalsForGuide(scope: TenantContext, payments: readonly PaymentRecord[]) {
+    const decisions = new Map<PaymentId, RefundRefusalReason | null | Error>();
+    const candidates = new Map<PaymentId, OrderId>();
+    for (const payment of payments) {
+      const fixed = this.refundabilityOf(payment);
+      if (fixed !== null || payment.orderId === null) decisions.set(payment.id, fixed);
+      else candidates.set(payment.id, payment.orderId);
+    }
+    if (!candidates.size) return decisions;
+    try {
+      const purposes = await this.deps.guide.purposes(scope, [...new Set(candidates.values())]);
+      const orders = new Map<OrderId, OrderPurpose>();
+      for (const [id, purpose] of purposes)
+        if (!(purpose instanceof Error)) orders.set(id, purpose);
+      const pending = await this.deps.guide.pending(scope, orders);
+      for (const [id, orderId] of candidates) {
+        const purpose = purposes.get(orderId);
+        if (purpose instanceof Error) decisions.set(id, purpose);
+        else if (pending.has(orderId)) decisions.set(id, 'DELIVERY_IN_PROGRESS');
+      }
+      const remaining = payments.filter((payment) => !decisions.has(payment.id));
+      const refunds = await this.deps.guide.refunds(
+        scope,
+        remaining.map((payment) => payment.id),
+      );
+      for (const payment of remaining) {
+        const rows = refunds.get(payment.id) ?? [];
+        decisions.set(payment.id, rows instanceof Error ? rows : currencyWitness(payment, rows));
+      }
+    } catch (error) {
+      // A failed batch must never make an undecidable payment refundable.
+      for (const id of candidates.keys()) {
+        if (!decisions.has(id))
+          decisions.set(id, error instanceof Error ? error : new Error('Unavailable refund facts'));
+      }
+    }
+    return decisions;
   }
 
   /** A payment's refunds, with what is left to refund. Charges `refunds.view`. */

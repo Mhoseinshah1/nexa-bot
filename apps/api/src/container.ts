@@ -5506,6 +5506,15 @@ export function createContainer(
      * type comes from `PURCHASED_AS`, the table the cashback earner and the provisioner
      * already share, so "the purchase operation" means one thing everywhere.
      */
+    guide: {
+      purposes: (scope, ids) => orderRepository.purposesForGuide(scope, ids),
+      pending: (scope, orders) =>
+        operationRepository.pendingPurchases(
+          scope,
+          new Map([...orders].map(([id, purpose]) => [id, PURCHASED_AS[purpose]])),
+        ),
+      refunds: (scope, ids) => refundRepository.refundsForGuide(scope, ids),
+    },
     deliveries: {
       purchaseInProgress: (scope, order, tx) =>
         operationRepository.hasUnresolvedForOrder(scope, order.id, PURCHASED_AS[order.purpose], tx),

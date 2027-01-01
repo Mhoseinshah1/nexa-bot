@@ -629,6 +629,34 @@ export class DrizzleOperationRepository implements OperationRepository {
     return row === undefined ? null : toRecord(row);
   }
 
+  private unresolvedStates() {
+    return OPERATION_STATES.filter(
+      (state) => !(OPERATION_TERMINAL_STATES as readonly string[]).includes(state),
+    );
+  }
+
+  async pendingPurchases(scope: TenantContext, expected: ReadonlyMap<OrderId, OperationType>) {
+    const tenantId = requireTenantId(scope);
+    const ids = new Set<OrderId>();
+    if (!expected.size) return ids;
+    const op = provisioningOperations;
+    const rows = await this.exec()
+      .select({ id: op.orderId, type: op.type })
+      .from(op)
+      .where(
+        and(
+          eq(op.tenantId, tenantId),
+          inArray(op.orderId, [...expected.keys()]),
+          inArray(op.state, this.unresolvedStates()),
+        ),
+      );
+    for (const row of rows) {
+      if (row.id !== null && expected.get(row.id as OrderId) === row.type)
+        ids.add(row.id as OrderId);
+    }
+    return ids;
+  }
+
   async hasUnresolvedForOrder(
     scope: TenantContext,
     orderId: string,
@@ -636,9 +664,7 @@ export class DrizzleOperationRepository implements OperationRepository {
     tx?: unknown,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
-    const unresolved = OPERATION_STATES.filter(
-      (state) => !(OPERATION_TERMINAL_STATES as readonly string[]).includes(state),
-    );
+    const unresolved = this.unresolvedStates();
     const rows = await this.exec(tx)
       .select({ id: provisioningOperations.id })
       .from(provisioningOperations)
