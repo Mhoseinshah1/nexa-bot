@@ -1,5 +1,5 @@
 import { fireEvent, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   RESELLER_API_PREFIX,
   RESELLER_PANEL_ROUTES,
@@ -93,7 +93,11 @@ const pending = {
   order: null,
 };
 
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => window.history.replaceState(null, '', '/r/wallet'));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
+});
 
 describe('reseller wallet Hosted TonPays V2', () => {
   it('reads the private view for an already-created attempt and shows both links and exact rials', async () => {
@@ -106,7 +110,7 @@ describe('reseller wallet Hosted TonPays V2', () => {
       'href',
       telegramUrl,
     );
-    expect(screen.getByText('۲٬۵۰۹٬۲۵۱ ریال')).toBeInTheDocument();
+    expect(screen.getByText('2,509,251 ریال')).toBeInTheDocument();
     expect(api.calls.some((item) => item.url === paymentUrl && item.method === 'GET')).toBe(true);
     expect(screen.queryByText(t('web.rp_topup_v2_confirmed'))).not.toBeInTheDocument();
   });

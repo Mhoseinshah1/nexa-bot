@@ -1,4 +1,4 @@
-import { typedFigure } from '../digits';
+import { confirmedCount } from '../digits';
 import { useLoadedSearch } from '../ui/loaded-search';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -933,6 +933,20 @@ function Composer({
                   <textarea
                     id="bc-body"
                     ref={bodyRef}
+                    onFocus={({ currentTarget: field }) => {
+                      // Tab can leave the caret visible but the last lines under the fixed bar.
+                      // Check after native focus scrolling and leave an already visible field alone.
+                      requestAnimationFrame(() => {
+                        if (document.activeElement !== field) return;
+                        const bar = document.querySelector('.bottom-nav')?.getBoundingClientRect();
+                        if (
+                          bar &&
+                          bar.height > 0 &&
+                          field.getBoundingClientRect().bottom > bar.top - 4
+                        )
+                          field.scrollIntoView({ block: 'center', inline: 'nearest' });
+                      });
+                    }}
                     rows={7}
                     dir="auto"
                     value={state.body}
@@ -1545,9 +1559,11 @@ function LaunchCard({
     },
   });
   const large = preview !== null && preview.customers >= BROADCAST_LARGE_AUDIENCE;
+  const typedCount = large ? confirmedCount(typed, preview.customers) : null;
+  const typedOk = !large || typedCount !== null;
   const launch = useMutation({
     mutationFn: () => {
-      if (preview === null) throw new Error('no preview');
+      if (preview === null || !typedOk) throw new Error('no preview');
       const input = {
         mode,
         scheduledAt: mode === 'SCHEDULE' ? new Date(scheduledAt).toISOString() : null,
@@ -1555,7 +1571,7 @@ function LaunchCard({
         expectedDefinitionHash: preview.definitionHash,
         expectedRecipients: preview.customers,
         expectedFingerprint: preview.fingerprint,
-        typedCount: large ? Number(typedFigure(typed)) : null,
+        typedCount,
       };
       return launchBroadcast(record.id, { ...input, idempotencyKey: submission.current(input) });
     },
@@ -1577,7 +1593,7 @@ function LaunchCard({
     preview !== null &&
     preview.customers > 0 &&
     confirmed &&
-    (!large || typedFigure(typed) === String(preview.customers)) &&
+    typedOk &&
     (mode === 'NOW' || scheduledAt !== '') &&
     (!isSourcedBroadcastKind(record.contentKind) || record.sourceVerifiedAt !== null);
   const sourced = isSourcedBroadcastKind(record.contentKind);

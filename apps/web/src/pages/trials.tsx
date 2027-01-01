@@ -1,4 +1,4 @@
-import { typedFigure, persianDigits } from '../digits';
+import { confirmedCount, persianDigits } from '../digits';
 import { useLoadedSearch } from '../ui/loaded-search';
 import { useState } from 'react';
 import { ListFreshness } from '../ui/list-search';
@@ -348,13 +348,15 @@ function ResetButton({ mayReset }: { mayReset: boolean }) {
     },
   });
 
+  const expectedGrants = confirmedCount(typed, preview?.affectedGrants);
   const execute = useMutation({
     mutationFn: () => {
+      if (preview === null || expectedGrants === null) throw new Error('preview');
       // The fingerprint binds the confirmation to the SET the preview showed, not only
       // to its size (Codex, PR #65). It is the server's, carried back unchanged.
       const body = {
-        expectedGrants: Number(typedFigure(typed)),
-        expectedFingerprint: preview?.fingerprint ?? '',
+        expectedGrants,
+        expectedFingerprint: preview.fingerprint,
         reason: reason.trim(),
       };
       return executeTrialReset({ ...body, idempotencyKey: submission.current(body) });
@@ -404,7 +406,7 @@ function ResetButton({ mayReset }: { mayReset: boolean }) {
   const confirmed =
     preview !== null &&
     preview.affectedGrants > 0 &&
-    typedFigure(typed) === String(preview.affectedGrants) &&
+    expectedGrants !== null &&
     reason.trim() !== '';
 
   return (

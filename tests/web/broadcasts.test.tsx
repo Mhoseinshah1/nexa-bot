@@ -245,6 +245,27 @@ describe('broadcast in the Web Admin', () => {
     });
   });
 
+  it('keeps the focused message above a fixed bottom navigation bar', async () => {
+    stubApi([OPTIONS, { url: `/broadcasts/${ID}`, body: { broadcast: broadcast() } }]);
+    renderPage(<BroadcastDetailPage id={ID} denied={false} maySend />);
+    await screen.findByRole('button', { name: 'شمارش دقیق گیرندگان' });
+    const field = document.getElementById('bc-body')!;
+    const bar = document.createElement('nav');
+    bar.className = 'bottom-nav';
+    document.body.append(bar);
+    try {
+      bar.getBoundingClientRect = () => new DOMRect(0, 772, 390, 62);
+      field.getBoundingClientRect = () => new DOMRect(0, 640, 300, 180);
+      field.scrollIntoView = vi.fn();
+      field.focus();
+      await waitFor(() =>
+        expect(field.scrollIntoView).toHaveBeenCalledWith({ block: 'center', inline: 'nearest' }),
+      );
+    } finally {
+      bar.remove();
+    }
+  });
+
   it('launches only after the count is taken and confirmed, binding to what was previewed', async () => {
     const api = stubApi([
       OPTIONS,
@@ -289,6 +310,14 @@ describe('broadcast in the Web Admin', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'شمارش دقیق گیرندگان' }));
     const send = await screen.findByRole('button', { name: 'ارسال همین حالا' });
     fireEvent.click(screen.getByLabelText(/ارسال را تأیید می‌کنم/u));
+    expect(send).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/تعداد گیرندگان را دقیقاً وارد کنید/u), {
+      target: {
+        value: String(BROADCAST_LARGE_AUDIENCE + 5)
+          .split('')
+          .join(','),
+      },
+    });
     expect(send).toBeDisabled();
     fireEvent.change(screen.getByLabelText(/تعداد گیرندگان را دقیقاً وارد کنید/u), {
       target: { value: String(BROADCAST_LARGE_AUDIENCE + 5) },

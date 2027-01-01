@@ -74,24 +74,33 @@ afterEach(() => {
   const allowed = flags.__NEXA_ALLOW_LATIN_FIGURES__ === true;
   flags.__NEXA_ALLOW_LATIN_FIGURES__ = false;
   if (allowed || typeof document === 'undefined') return;
+  // The reseller panel retains the pre-R11 contract. Check the inverse there,
+  // including portals. The admin's Latin-figure guard remains unchanged.
+  const reseller =
+    document.querySelector('.rp, .rp-login') !== null || window.location.pathname.startsWith('/r/');
+  const wrongFigure = reseller
+    ? /[۰-۹]{1,3}(?:٬[۰-۹]{3})+|[۱][۳۴][۰-۹]{2}\/[۰-۹]{2}\/[۰-۹]{2}/u
+    : LATIN_FIGURE;
   const found: string[] = [];
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     const inTechnical = node.parentElement?.closest('code, pre, textarea, .mono') != null;
-    if (!inTechnical && LATIN_FIGURE.test(node.textContent ?? ''))
+    if (!inTechnical && wrongFigure.test(node.textContent ?? ''))
       found.push(node.textContent ?? '');
   }
   for (const element of Array.from(document.body.querySelectorAll('*'))) {
     for (const name of ['title', 'aria-label', 'aria-valuetext']) {
       const value = element.getAttribute(name);
-      if (value !== null && LATIN_FIGURE.test(value)) found.push(`[${name}] ${value}`);
+      if (value !== null && wrongFigure.test(value)) found.push(`[${name}] ${value}`);
     }
   }
   if (found.length > 0) {
     cleanup();
     throw new Error(
-      `Quantities were drawn with Latin digits (${found.slice(0, 5).join(' | ')}); ` +
-        'the admin draws them through `format.ts` or `digits.ts`.',
+      reseller
+        ? `Unexpected Persian quantities in reseller panel: ${found.slice(0, 5).join(' | ')}`
+        : `Quantities were drawn with Latin digits (${found.slice(0, 5).join(' | ')}); ` +
+            'the admin draws them through `format.ts` or `digits.ts`.',
     );
   }
 });

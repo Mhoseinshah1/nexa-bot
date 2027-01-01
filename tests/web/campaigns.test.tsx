@@ -320,6 +320,43 @@ describe('the new-campaign form, by permission and calendar', () => {
 });
 
 describe('one campaign', () => {
+  it('sends no schedule request until both required counts match the preview', async () => {
+    const api = stubApi([
+      {
+        url: `/campaigns/${CAMPAIGN_ID}/preview`,
+        body: {
+          ...preview,
+          audience: { ...preview.audience, customers: 1250 },
+          walletGift: { ...preview.walletGift, count: 125, customers: 125 },
+          typedCountRequired: { ...preview.typedCountRequired, audience: true },
+        },
+      },
+      { url: `/campaigns/${CAMPAIGN_ID}/schedule`, body: detail({ state: 'SCHEDULED' }) },
+      { url: `/campaigns/${CAMPAIGN_ID}`, body: detail() },
+    ]);
+    renderPage(<CampaignDetailPage id={CAMPAIGN_ID} denied={false} mayManage may={ALL} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'پیش‌نمایش و تأیید' }));
+    fireEvent.click(await screen.findByLabelText(/پیش‌نمایش را بررسی کردم/));
+    const confirm = screen.getByRole('button', { name: 'تأیید و زمان‌بندی' });
+    const [audience, gift] = screen.getAllByLabelText('برای تأیید، تعداد را تایپ کنید');
+    fireEvent.change(audience!, { target: { value: '۱٬۲۵۰' } });
+    for (const value of ['', '۱۲٬۵', '1,2,5', '۱ ۲۵', '125.0', '124']) {
+      fireEvent.change(gift!, { target: { value } });
+      expect(confirm).toBeDisabled();
+      fireEvent.click(confirm);
+      expect(posts(api, '/schedule')).toHaveLength(0);
+    }
+    fireEvent.change(gift!, { target: { value: '١٢٥' } });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(posts(api, '/schedule')).toHaveLength(1));
+    expect(posts(api, '/schedule')[0]?.body).toMatchObject({
+      typedCount: 1250,
+      expectedRecipients: 1250,
+      walletGift: { typedCount: 125, count: 125 },
+      idempotencyKey: expect.any(String),
+    });
+  });
+
   it('confirms with exactly the figures the preview showed, only once reviewed', async () => {
     const api = stubApi([
       { url: `/campaigns/${CAMPAIGN_ID}/preview`, body: preview },

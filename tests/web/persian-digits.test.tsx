@@ -68,6 +68,36 @@ describe('names a shop typed', () => {
 });
 
 describe('what is typed or taken out', () => {
+  it('rejects broken groups and non-integers before comparing counts', () => {
+    for (const text of [
+      '۱۲٬۵',
+      '1,2,5',
+      '۱ ۲۵',
+      '1 250',
+      '',
+      '   ',
+      '12.5',
+      '۱۲٫۵',
+      '+125',
+      '1e2',
+      '1,000٬000',
+      ',125',
+      '125,',
+      '1\t25',
+    ]) {
+      expect(typedFigure(text), text).toBeNull();
+    }
+    expect(typedFigure('١٬٢٣٤٬٥٦٧')).toBe('1234567');
+  });
+
+  it('recognises units before punctuation without rewriting versions or codes', () => {
+    expect(titleText('30 گیگ، 30 روزه')).toBe('۳۰ گیگ، ۳۰ روزه');
+    expect(titleText('20,000 تومان، 3 روز اضافه')).toBe('۲۰٬۰۰۰ تومان، ۳ روز اضافه');
+    expect(titleText('1.2.3 روز، A-1 گیگ، 3 روزنامه، 2 روز؛4 ساعت؟')).toBe(
+      '1.2.3 روز، A-1 گیگ، 3 روزنامه، ۲ روز؛۴ ساعت؟',
+    );
+  });
+
   it('reads a typed count in either digits, grouped or not', () => {
     for (const typed of ['1250', '1,250', '۱۲۵۰', '۱٬۲۵۰', ' ١٢٥٠ '])
       expect(typedFigure(typed)).toBe('1250');

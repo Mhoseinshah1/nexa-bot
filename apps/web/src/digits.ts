@@ -1,3 +1,4 @@
+import { isResellerPath } from './reseller/route';
 import { t } from './i18n/web.fa';
 
 /**
@@ -13,6 +14,8 @@ const ZERO = 0x06f0;
 
 /** A quantity a formatter already wrote (`1,250.5%`, `1405/07/14 19:30`) in Persian shapes. */
 export function persianDigits(text: string): string {
+  // The reseller panel uses the same component kit, but has its own numeric convention.
+  if (typeof window !== 'undefined' && isResellerPath(window.location.pathname)) return text;
   return digitShapes(text)
     .replace(/([\u06f0-\u06f9])\.(?=[\u06f0-\u06f9])/gu, '$1\u066b')
     .replace(/([\u06f0-\u06f9]),(?=[\u06f0-\u06f9])/gu, '$1\u066c')
@@ -37,12 +40,25 @@ export function latinFigures(text: string): string {
  * A figure an operator typed to confirm a count: Persian or Latin digits, grouped or not, as the
  * page shows it or as the keyboard gives it. Compared with `String(count)`, never drawn.
  */
-export function typedFigure(text: string): string {
-  return text
+export function typedFigure(text: string): string | null {
+  const digits = text
     .trim()
-    .replace(/[\u06f0-\u06f9]/gu, (digit) => String(digit.charCodeAt(0) - 0x06f0))
-    .replace(/[\u0660-\u0669]/gu, (digit) => String(digit.charCodeAt(0) - 0x0660))
-    .replace(/[,\u066c\s]/gu, '');
+    .replace(/[\u06f0-\u06f9]/gu, (digit) => String(digit.charCodeAt(0) - ZERO))
+    .replace(/[\u0660-\u0669]/gu, (digit) => String(digit.charCodeAt(0) - 0x0660));
+  if (/^\d+$/u.test(digits)) return digits;
+  // Exactly one kind of separator and three digits per group, including the last.
+  if (!/^\d{1,3}([,\u066c])\d{3}(?:\1\d{3})*$/u.test(digits)) return null;
+  return digits.replace(/[,\u066c]/gu, '');
+}
+
+/** Only the exact preview count can leave the form. Never coerce an invalid answer to zero. */
+export function confirmedCount(text: string, expected: number | undefined): number | null {
+  return expected !== undefined &&
+    Number.isSafeInteger(expected) &&
+    expected >= 0 &&
+    typedFigure(text) === String(expected)
+    ? expected
+    : null;
 }
 
 const QUANTITY = /^[\s\u2066-\u2069\d\u06f0-\u06f9.,%\u066a-\u066c+\-−–:/×x·]+$/u;
@@ -58,7 +74,7 @@ export function quantityText(text: string): string {
 
 const UNIT = t('web.title_units');
 const MEASURED = new RegExp(
-  `(^|[\\s(\u060c\u00ab])(\\d+(?:[.,]\\d+)*)(?=\\s*(?:${UNIT})(?![\\u0600-\\u06ff]))`,
+  String.raw`(^|[\s(\u060c\u061b\u061f\u00ab])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?=\s*(?:${UNIT})(?![\p{L}\p{M}\p{N}_]))`,
   'gu',
 );
 

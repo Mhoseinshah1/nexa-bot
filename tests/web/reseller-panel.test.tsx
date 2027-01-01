@@ -223,7 +223,7 @@ describe('the dashboard', () => {
     stubApi(signedIn([{ url: `${API}/dashboard`, body: dashboard() }]));
     renderPage(<PanelShell />);
     expect(await screen.findByText(t('web.rp_stat_sales'))).toBeInTheDocument();
-    expect(screen.getByText('۱۲٬۴۵۰٬۰۰۰ تومان')).toBeInTheDocument();
+    expect(screen.getByText('12,450,000 تومان')).toBeInTheDocument();
     expect(screen.getByText('ar_9001')).toBeInTheDocument();
     expect(screen.getByText(t('web.rp_tier_title'))).toBeInTheDocument();
     // No `/trial` and no `/tier-progress` answer (404 here): neither card is drawn.
@@ -278,12 +278,12 @@ describe('«سرویس‌های من»', () => {
         .getAllByRole('button')
         .map((chip) => chip.textContent),
     ).toEqual([
-      `${t('web.rp_filter_all')}۱۴`,
-      `${t('web.rp_filter_active')}۱۲`,
-      `${t('web.rp_filter_expiring')}۱`,
-      `${t('web.rp_filter_expired')}۱`,
-      `${t('web.rp_filter_suspended')}۰`,
-      `${t('web.rp_filter_other')}۰`,
+      `${t('web.rp_filter_all')}14`,
+      `${t('web.rp_filter_active')}12`,
+      `${t('web.rp_filter_expiring')}1`,
+      `${t('web.rp_filter_expired')}1`,
+      `${t('web.rp_filter_suspended')}0`,
+      `${t('web.rp_filter_other')}0`,
     ]);
     expect(screen.getByText('ar_1043')).toBeInTheDocument();
     expect(screen.getByText('آلمان')).toBeInTheDocument();

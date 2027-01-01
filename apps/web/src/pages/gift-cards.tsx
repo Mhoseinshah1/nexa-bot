@@ -1,4 +1,4 @@
-import { typedFigure } from '../digits';
+import { confirmedCount } from '../digits';
 import { latinDigits } from '../ui/jalali';
 import { useLoadedSearch } from '../ui/loaded-search';
 import { Icon } from '../ui/icons';
@@ -396,6 +396,7 @@ function CreateDialog({
 
   const total = faceTotal(amount, count);
   const countValue = Number(count);
+  const typedCount = confirmedCount(typed, countValue);
   const expiresAt = fromLocalInput(expires);
   const limitValue = limit.trim() === '' ? null : Number(limit);
   const limitValid =
@@ -411,11 +412,12 @@ function CreateDialog({
     expiresAt !== null &&
     limitValid &&
     reason.trim() !== '' &&
-    typedFigure(typed) === String(countValue);
+    typedCount !== null;
 
   const create = useMutation({
     mutationFn: () => {
-      if (total === null || expiresAt === null) throw new Error('form');
+      if (!ready || typedCount === null || total === null || expiresAt === null)
+        throw new Error('form');
       const body = {
         label: label.trim(),
         ...(restricted && parsed.success ? { audience: parsed.data } : {}),
@@ -426,7 +428,7 @@ function CreateDialog({
         perCustomerLimit: limitValue,
         reason: reason.trim(),
         expectedTotalMinor: total.toString(),
-        typedCount: Number(typedFigure(typed)),
+        typedCount,
       };
       return createGiftCardBatch({ ...body, idempotencyKey: submission.current(body) });
     },
@@ -651,14 +653,15 @@ function ReactivateDialog({ batch, onClose }: { batch: GiftCardBatchWire; onClos
   const submission = useSubmissionKey();
   const [reason, setReason] = useState('');
   const [typed, setTyped] = useState('');
+  const typedCount = confirmedCount(typed, batch.disabledCount);
   const restore = useMutation({
     mutationFn: () => {
-      if (!batch.disabledAt) throw new Error('Missing disable stamp');
+      if (typedCount === null || !batch.disabledAt) throw new Error('Missing disable stamp');
       const body = {
         reason: reason.trim(),
         disabledAt: batch.disabledAt,
         expectedUnredeemed: batch.disabledCount,
-        typedCount: Number(typedFigure(typed)),
+        typedCount,
         confirmed: true as const,
       };
       return reactivateGiftCardBatch(batch.id, {
@@ -685,11 +688,7 @@ function ReactivateDialog({ batch, onClose }: { batch: GiftCardBatchWire; onClos
       foot={
         <div className="btn-group">
           <Button
-            disabled={
-              restore.isPending ||
-              typedFigure(typed) !== String(batch.disabledCount) ||
-              !reason.trim()
-            }
+            disabled={restore.isPending || typedCount === null || !reason.trim()}
             onClick={() => restore.mutate()}
           >
             {t('web.gift_cards_reactivate')}

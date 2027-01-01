@@ -1,5 +1,5 @@
 import { latinDigits } from '../ui/jalali';
-import { persianDigits, typedFigure } from '../digits';
+import { persianDigits, confirmedCount } from '../digits';
 import { formatNumber } from '../format';
 import { useLoadedSearch } from '../ui/loaded-search';
 import { useState, type FormEvent, type ReactNode } from 'react';
@@ -2068,13 +2068,30 @@ function ConfirmCard({
     preview.data.walletGift !== null &&
     preview.data.walletGift.totalLiability === null;
 
+  const counts = (p: CampaignPreviewResponse) => {
+    const required = p.typedCountRequired;
+    const answers = {
+      audience: required.audience ? confirmedCount(typed.audience, p.audience.customers) : null,
+      walletGift: required.walletGift
+        ? confirmedCount(typed.walletGift, p.walletGift?.count)
+        : null,
+      trafficGift: required.trafficGift
+        ? confirmedCount(typed.trafficGift, p.trafficGift?.count)
+        : null,
+      timeGift: required.timeGift ? confirmedCount(typed.timeGift, p.timeGift?.count) : null,
+    };
+    return (Object.keys(answers) as (keyof typeof answers)[]).some(
+      (key) => required[key] && answers[key] === null,
+    )
+      ? null
+      : answers;
+  };
   const confirm = useMutation({
     mutationFn: (p: CampaignPreviewResponse) => {
-      const typedOf = (raw: string) => (raw.trim() === '' ? null : Number(typedFigure(raw)));
-      const binding = (gift: CampaignPreviewResponse['walletGift'], typedRaw: string) =>
-        gift === null
-          ? null
-          : { count: gift.count, fingerprint: gift.fingerprint, typedCount: typedOf(typedRaw) };
+      const checked = counts(p);
+      if (checked === null || !reviewed || walletTotalUnknown) throw new Error('preview');
+      const binding = (gift: CampaignPreviewResponse['walletGift'], typedCount: number | null) =>
+        gift === null ? null : { count: gift.count, fingerprint: gift.fingerprint, typedCount };
       const body = {
         expectedDefinitionHash: p.audience.definitionHash,
         expectedRecipients: p.audience.customers,
@@ -2085,12 +2102,12 @@ function ConfirmCard({
             : {
                 count: p.walletGift.count,
                 fingerprint: p.walletGift.fingerprint,
-                typedCount: typedOf(typed.walletGift),
+                typedCount: checked.walletGift,
                 totalMinor: knownWalletTotal(p.walletGift),
               },
-        trafficGift: binding(p.trafficGift, typed.trafficGift),
-        timeGift: binding(p.timeGift, typed.timeGift),
-        typedCount: typedOf(typed.audience),
+        trafficGift: binding(p.trafficGift, checked.trafficGift),
+        timeGift: binding(p.timeGift, checked.timeGift),
+        typedCount: checked.audience,
         confirmed: true as const,
       };
       return scheduleCampaign(campaign.id, { ...body, idempotencyKey: submission.current(body) });
@@ -2215,7 +2232,9 @@ function ConfirmCard({
               <Button
                 variant="primary"
                 icon="check"
-                disabled={!reviewed || confirm.isPending || walletTotalUnknown}
+                disabled={
+                  !reviewed || confirm.isPending || walletTotalUnknown || counts(p) === null
+                }
                 onClick={() => confirm.mutate(p)}
               >
                 {t('web.campaign_confirm')}
