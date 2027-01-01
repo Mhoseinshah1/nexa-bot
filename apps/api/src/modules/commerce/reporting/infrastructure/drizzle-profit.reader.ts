@@ -224,7 +224,61 @@ export class DrizzleProfitReader implements ProfitReader {
       LEFT JOIN details d ON d.currency = c.currency`
         : sql`SELECT d.*, d.currency AS available FROM details d`;
     type Choice<T> = (T | { currency: null }) & { available: CurrencyCode };
-    const [sales, refunds, credits, expenses, gifts] = await Promise.all([
+    // Keep the large sales and refund scans parallel, but let the smaller
+    // adjustments share one lane so concurrent reports leave pool capacity.
+    const adjustments = async () => {
+      const credits = await this.rows<
+        ItemRow & { kind: 'COMMISSION' | 'REWARD' | 'UNCLASSIFIED'; amount: string }
+      >(sql`
+        SELECT e.bucket, e.currency, e.kind, e.section, e.item_key, e.title, e.category_key,
+               e.category, e.tier_id, e.tier_name, sum(e.signed)::text AS amount
+          FROM (
+            SELECT ${bucket(sql`w.created_at`)} AS bucket, w.currency,
+                   CASE WHEN w.reason = ANY(${list(COMMISSION)}) THEN 'COMMISSION'
+                        WHEN w.reason = ANY(${list(REWARD)}) THEN 'REWARD'
+                        ELSE 'UNCLASSIFIED' END AS kind,
+                   CASE WHEN w.direction = 'CREDIT' THEN w.amount ELSE -w.amount END AS signed,
+                   ${ITEM}, ${TIER}
+              FROM wallet_entries w
+              LEFT JOIN orders o ON o.tenant_id = w.tenant_id AND o.id = w.order_id
+              ${ITEM_JOINS} ${TIER_JOINS}
+             WHERE w.tenant_id = ${tenantId} AND ${during(sql`w.created_at`)}
+               AND (o.id IS NULL OR o.business_domain = 'DIGITAL' OR (${NATIVE_VPN}))
+               AND w.reason = ANY(${list([...COMMISSION, ...REWARD, ...UNCLASSIFIED])})
+          ) e
+         GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10`);
+      const expenses = await this.rows<{
+        bucket: number;
+        currency: CurrencyCode;
+        scope: ExpenseScope;
+        category: ExpenseCategory;
+        amount: string;
+      }>(sql`
+        SELECT ${bucket(sql`x.incurred_at`)} AS bucket, x.currency, x.scope, x.category,
+               sum(x.amount)::text AS amount
+          FROM operating_expenses x
+         WHERE x.tenant_id = ${tenantId} AND x.voided_at IS NULL AND ${during(sql`x.incurred_at`)}
+         GROUP BY 1, 2, 3, 4`);
+      const gifts = await this.rows<ItemRow & { amount: string; unknown: number }>(sql`
+        SELECT ${bucket(sql`p.completed_at`)} AS bucket,
+               CASE WHEN g.amount IS NOT NULL THEN g.currency
+                    ELSE COALESCE(e.currency, g.currency, o.currency) END AS currency,
+               ${ITEM}, ${TIER},
+               COALESCE(sum(COALESCE(g.amount, e.amount)), 0)::text AS amount,
+               count(*) FILTER (WHERE g.amount IS NULL AND e.amount IS NULL)::int AS unknown
+          FROM provisioning_operations p
+          JOIN services s ON s.tenant_id = p.tenant_id AND s.id = p.service_id
+          JOIN orders o ON o.tenant_id = s.tenant_id AND o.id = s.order_id
+          ${ITEM_JOINS} ${TIER_JOINS}
+          LEFT JOIN traffic_gift_costs g ON g.tenant_id = p.tenant_id AND g.operation_id = p.id
+          LEFT JOIN traffic_gift_estimates e ON e.tenant_id = p.tenant_id AND e.operation_id = p.id
+         WHERE ${NATIVE_VPN} AND s.source = 'NEXA'
+           AND p.tenant_id = ${tenantId} AND p.type = 'ADD_TRAFFIC' AND p.state = 'SUCCEEDED'
+           AND p.order_id IS NULL AND p.requested_by_customer_id IS NULL AND ${during(sql`p.completed_at`)}
+         GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9`);
+      return { credits, expenses, gifts };
+    };
+    const [sales, refunds, { credits, expenses, gifts }] = await Promise.all([
       this.costRows<
         Choice<
           ItemRow & {
@@ -323,53 +377,7 @@ export class DrizzleProfitReader implements ProfitReader {
          ${withChoices(sql`SELECT DISTINCT b.refund_currency AS currency FROM back b
               JOIN orders o ON o.tenant_id = b.tenant_id AND o.id = b.order_id
              WHERE ${PROFIT_SALE}`)}`),
-      this.rows<ItemRow & { kind: 'COMMISSION' | 'REWARD' | 'UNCLASSIFIED'; amount: string }>(sql`
-        SELECT e.bucket, e.currency, e.kind, e.section, e.item_key, e.title, e.category_key,
-               e.category, e.tier_id, e.tier_name, sum(e.signed)::text AS amount
-          FROM (
-            SELECT ${bucket(sql`w.created_at`)} AS bucket, w.currency,
-                   CASE WHEN w.reason = ANY(${list(COMMISSION)}) THEN 'COMMISSION'
-                        WHEN w.reason = ANY(${list(REWARD)}) THEN 'REWARD'
-                        ELSE 'UNCLASSIFIED' END AS kind,
-                   CASE WHEN w.direction = 'CREDIT' THEN w.amount ELSE -w.amount END AS signed,
-                   ${ITEM}, ${TIER}
-              FROM wallet_entries w
-              LEFT JOIN orders o ON o.tenant_id = w.tenant_id AND o.id = w.order_id
-              ${ITEM_JOINS} ${TIER_JOINS}
-             WHERE w.tenant_id = ${tenantId} AND ${during(sql`w.created_at`)}
-               AND (o.id IS NULL OR o.business_domain = 'DIGITAL' OR (${NATIVE_VPN}))
-               AND w.reason = ANY(${list([...COMMISSION, ...REWARD, ...UNCLASSIFIED])})
-          ) e
-         GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10`),
-      this.rows<{
-        bucket: number;
-        currency: CurrencyCode;
-        scope: ExpenseScope;
-        category: ExpenseCategory;
-        amount: string;
-      }>(sql`
-        SELECT ${bucket(sql`x.incurred_at`)} AS bucket, x.currency, x.scope, x.category,
-               sum(x.amount)::text AS amount
-          FROM operating_expenses x
-         WHERE x.tenant_id = ${tenantId} AND x.voided_at IS NULL AND ${during(sql`x.incurred_at`)}
-         GROUP BY 1, 2, 3, 4`),
-      this.rows<ItemRow & { amount: string; unknown: number }>(sql`
-        SELECT ${bucket(sql`p.completed_at`)} AS bucket,
-               CASE WHEN g.amount IS NOT NULL THEN g.currency
-                    ELSE COALESCE(e.currency, g.currency, o.currency) END AS currency,
-               ${ITEM}, ${TIER},
-               COALESCE(sum(COALESCE(g.amount, e.amount)), 0)::text AS amount,
-               count(*) FILTER (WHERE g.amount IS NULL AND e.amount IS NULL)::int AS unknown
-          FROM provisioning_operations p
-          JOIN services s ON s.tenant_id = p.tenant_id AND s.id = p.service_id
-          JOIN orders o ON o.tenant_id = s.tenant_id AND o.id = s.order_id
-          ${ITEM_JOINS} ${TIER_JOINS}
-          LEFT JOIN traffic_gift_costs g ON g.tenant_id = p.tenant_id AND g.operation_id = p.id
-          LEFT JOIN traffic_gift_estimates e ON e.tenant_id = p.tenant_id AND e.operation_id = p.id
-         WHERE ${NATIVE_VPN} AND s.source = 'NEXA'
-           AND p.tenant_id = ${tenantId} AND p.type = 'ADD_TRAFFIC' AND p.state = 'SUCCEEDED'
-           AND p.order_id IS NULL AND p.requested_by_customer_id IS NULL AND ${during(sql`p.completed_at`)}
-         GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9`),
+      adjustments(),
     ]);
     return {
       otherCurrencies: [
