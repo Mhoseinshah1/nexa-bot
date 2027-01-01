@@ -1,5 +1,5 @@
 import { titleText } from '../digits';
-import { DigitalOrderState, OrderList } from './digital-parts';
+import { DigitalOrderState, OrderList, fulfillmentLabel } from './digital-parts';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -8,7 +8,6 @@ import {
   digitalAdminOrderFiltersSchema,
   type DigitalAdminOrderFilters,
   type DigitalAdminOrderPage,
-  type DigitalAdminOrderRow,
   type DigitalOrderRefund,
   type SalesChannel,
 } from '@nexa/contracts';
@@ -56,21 +55,6 @@ const CHANNEL_LABELS: Record<SalesChannel, WebKey> = {
   TELEGRAM_MINIAPP: 'web.digital_payment_channel_miniapp',
   EXTERNAL_WEB: 'web.digital_order_channel_external',
 };
-
-export function fulfillmentLabel(fulfillment: DigitalAdminOrderRow['fulfillment']): WebKey {
-  switch (fulfillment) {
-    case 'AWAITING_DELIVERY':
-      return 'web.digital_order_awaiting_delivery';
-    case 'PARTIALLY_DELIVERED':
-      return 'web.digital_order_partly_delivered';
-    case 'DELIVERED':
-      return 'web.digital_order_delivered';
-    case 'REFUND_REQUESTED':
-      return 'web.digital_order_refund_requested';
-    case null:
-      return 'web.digital_order_no_fulfillment';
-  }
-}
 
 export function DigitalAdminOrdersPage({
   denied,

@@ -6,13 +6,28 @@ import { Badge, Button, DataTable, Money, Num, Progress, type Column } from '../
 import { CustomerIdentityLink } from '../ui/customer-identity';
 import { RecordLink } from '../ui/record-ref';
 import { Icon, type IconName } from '../ui/icons';
-import { t } from '../i18n/web.fa';
+import { t, type WebKey } from '../i18n/web.fa';
 import { formatNumber } from '../format';
 import { matchesText } from '../ui/search-text';
 import { SearchField } from '../ui/search-field';
 import { STATE_LABELS } from './orders';
-import { fulfillmentLabel } from './digital-admin-orders';
+
 import type { DigitalAdminOrderListRow, DigitalAdminOrderRow } from '@nexa/contracts';
+
+export function fulfillmentLabel(fulfillment: DigitalAdminOrderRow['fulfillment']): WebKey {
+  switch (fulfillment) {
+    case 'AWAITING_DELIVERY':
+      return 'web.digital_order_awaiting_delivery';
+    case 'PARTIALLY_DELIVERED':
+      return 'web.digital_order_partly_delivered';
+    case 'DELIVERED':
+      return 'web.digital_order_delivered';
+    case 'REFUND_REQUESTED':
+      return 'web.digital_order_refund_requested';
+    case null:
+      return 'web.digital_order_no_fulfillment';
+  }
+}
 
 export const digitalBase = '/virtual-services/';
 export function Mark({ name }: { name: IconName }) {

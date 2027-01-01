@@ -57,7 +57,7 @@ import { useLinkHandler } from '../router';
 import { CodeText, CopyIdButton } from '../ui/record-ref';
 import { useConfirmedClose, useUnsavedChanges } from '../ui/unsaved';
 import { mayRequest } from '../view-state';
-import { fulfillmentLabel } from './digital-admin-orders';
+import { fulfillmentLabel } from './digital-parts';
 import { AccountFields, AccountSecrets, configFrom, missingText } from './digital-gateway-account';
 import { messageFor } from './settings';
 
