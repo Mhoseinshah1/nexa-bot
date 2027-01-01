@@ -3129,7 +3129,7 @@ export function createContainer(
    * sweep) runs, never during construction.
    */
   const opsLogFacts = new DrizzleOpsLogFacts(database.db);
-  const opsLogLane: OpsLogLane = {
+  const opsLogLane: OpsLogLane<{ readonly created: boolean }> = {
     queue: (scope, input, tx) => notifications.queue(scope, input, tx),
   };
 

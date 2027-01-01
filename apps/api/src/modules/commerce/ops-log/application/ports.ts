@@ -627,7 +627,7 @@ export interface OpsLogWords {
 // ---------------------------------------------------------------------------
 
 /** What a builder hands the notification lane. `NotificationService.queue` is it. */
-export interface OpsLogLane {
+export interface OpsLogLane<Result = unknown> {
   queue(
     scope: ScopeContext,
     input: {
@@ -650,7 +650,7 @@ export interface OpsLogLane {
       };
     },
     tx?: unknown,
-  ): Promise<unknown>;
+  ): Promise<Result>;
 }
 
 // ---------------------------------------------------------------------------

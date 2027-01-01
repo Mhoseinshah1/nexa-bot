@@ -22,8 +22,8 @@ export function scopeOf(event: DomainEvent): TenantContext | null {
  * switched on, which topic it goes to and whether the lane is enabled at all are the lane's
  * to decide (`NotificationService.queue`), not this function's.
  */
-export async function publish(
-  lane: OpsLogLane,
+export async function publish<Result>(
+  lane: OpsLogLane<Result>,
   scope: TenantContext,
   tx: TransactionScope,
   built: Built,
@@ -32,8 +32,8 @@ export async function publish(
     readonly correlationId?: string;
     readonly storm?: Parameters<OpsLogLane['queue']>[1]['storm'];
   },
-): Promise<void> {
-  await lane.queue(
+): Promise<Result> {
+  return lane.queue(
     scope,
     {
       kind: 'OPERATIONAL_EVENT',

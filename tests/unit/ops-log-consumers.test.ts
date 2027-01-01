@@ -940,6 +940,7 @@ describe('the nightly report’s time and day', () => {
     now: { current: Date },
     settings: Record<string, unknown>,
     scheduleOffsetMs?: () => number,
+    race = false,
   ) {
     const posted = new Set<string>();
     const lookups: number[] = [];
@@ -967,8 +968,9 @@ describe('the nightly report’s time and day', () => {
       lane: {
         queue: async (_scope, input) => {
           posted.add(input.dedupeKey);
+          if (race && posted.size === 2) return { created: false };
           queued.push({ dedupeKey: input.dedupeKey, logType: String(input.logType) });
-          return undefined;
+          return { created: true };
         },
       },
       words,
@@ -987,6 +989,18 @@ describe('the nightly report’s time and day', () => {
     'ops.log.nightly_report_time': '00:05',
     'sales.currency': 'IRT',
   };
+
+  it('counts only newly queued reports when another worker wins after the recheck', async () => {
+    const { reporter, queued } = service(
+      { current: new Date('2026-10-12T20:35:00Z') },
+      {},
+      undefined,
+      true,
+    );
+    expect(await reporter.runOnce(SCOPE)).toBe(2);
+    expect(queued).toHaveLength(2);
+    expect(await reporter.runOnce(SCOPE)).toBe(0);
+  });
 
   it('checks all enabled keys together before and after the read, once on a settled pass', async () => {
     const { reporter, lookups, reads } = service({ current: new Date('2026-10-12T20:35:00Z') }, {});

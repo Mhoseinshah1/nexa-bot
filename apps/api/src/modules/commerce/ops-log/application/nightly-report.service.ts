@@ -41,7 +41,7 @@ export interface NightlyReportServiceDeps {
   readonly uow: UnitOfWork<TransactionScope>;
   readonly scopeActivity: ScopeActivityReader;
   readonly reader: NightlyReportReader;
-  readonly lane: OpsLogLane;
+  readonly lane: OpsLogLane<{ readonly created: boolean }>;
   readonly words: OpsLogWords;
   readonly settings: { valueOf<T>(scope: ScopeContext, key: SettingKey, tx?: unknown): Promise<T> };
   readonly features: {
@@ -160,9 +160,9 @@ export class NightlyReportService {
       if (!enabled.includes(built.logType)) continue;
       const dedupeKey = keyOf(built.logType);
       if (queuedKeys.has(dedupeKey)) continue;
-      await publish(this.deps.lane, scope, tx, built, { dedupeKey });
+      const { created } = await publish(this.deps.lane, scope, tx, built, { dedupeKey });
       queuedKeys.add(dedupeKey);
-      queued += 1;
+      if (created) queued += 1;
     }
     return queued;
   }
