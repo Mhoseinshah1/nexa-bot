@@ -1,3 +1,10 @@
+/* Like a loading tab, the order list below the purpose filters can lose
+ * a full screen of stacked rows. Keep the viewport through the loading
+ * frame, including the frame when the floating pager disappears. */
+#reports-panel .card-body > .filter-row + .skel {
+  min-block-size: 100dvh;
+}
+
 .glass-ui .rt-nav .tabs {
   margin-block: 0 10px;
   gap: 3px;

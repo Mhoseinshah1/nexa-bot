@@ -458,6 +458,12 @@ describe('the no-scroll rules', () => {
     expect(block("[role='tabpanel'] > .skel")).toMatch(/min-block-size:\s*100dvh/);
   });
 
+  it('reserves the viewport under the sales filters while orders are replaced', () => {
+    expect(block('#reports-panel .card-body > .filter-row + .skel')).toMatch(
+      /min-block-size:\s*100dvh/,
+    );
+  });
+
   it('takes a region out of scroll anchoring with one class', () => {
     expect(block('.no-scroll-anchor')).toMatch(/overflow-anchor:\s*none/);
   });
