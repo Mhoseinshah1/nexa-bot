@@ -1496,6 +1496,28 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.support.ai_feedback_thanks': 'ممنون از بازخوردتان 🙏',
   'bot.support.ai_feedback_handoff': 'پیام شما به همکاران پشتیبانی ارجاع شد.',
   'bot.support.ai_human_requested': 'گفتگو به پشتیبان انسانی سپرده شد.',
+  'bot.support.ai_incident_service':
+    'اتصال کدام سرویس را بررسی کنیم؟ فقط نام موقعیت آن را بفرمایید.',
+  'bot.support.ai_incident_network': 'از اینترنت کدام اپراتور استفاده می‌کنید؟',
+  'bot.support.ai_incident_app': 'با کدام برنامه وصل می‌شوید؟',
+  'bot.support.ai_incident_os': 'سیستم‌عامل دستگاهتان چیست؟',
+  'bot.support.ai_incident_gateway': 'در کدام روش پرداخت مشکل دارید؟',
+  'bot.support.ai_incident_active':
+    'در اتصال برخی سرویس‌های این موقعیت اختلال گزارش شده است. در حال بررسی هستیم و زمان قطعی رفع مشخص نیست.',
+  'bot.support.ai_incident_gateway_active':
+    'درگاه مربوط به این فاکتور با اختلال روبه‌رو است. لطفاً پرداخت را تکرار نکنید.',
+  'bot.support.ai_incident_gateway_resolved':
+    'اختلال گزارش‌شدهٔ درگاه رفع شده است. این خبر تأیید پرداخت شما نیست. بدون پرداخت دوباره، وضعیت فاکتور را بررسی کنید.',
+  'bot.support.ai_incident_resolved_error':
+    'اختلال گزارش‌شده برای این سرویس رفع شده است. متأسفم که هنوز متصل نیستید. لطفاً فقط متن خطای فعلی را بدون لینک یا اطلاعات خصوصی بفرستید.',
+  'bot.support.ai_incident_resolved_os':
+    'اختلال گزارش‌شده برای این سرویس رفع شده است. متأسفم که هنوز متصل نیستید. سیستم‌عامل دستگاهتان چیست؟',
+  'bot.support.ai_incident_resolved_app':
+    'اختلال گزارش‌شده برای این سرویس رفع شده است. متأسفم که هنوز متصل نیستید. با کدام برنامه وصل می‌شوید؟',
+  'bot.support.ai_incident_resolved_network':
+    'اختلال گزارش‌شده برای این سرویس رفع شده است. متأسفم که هنوز متصل نیستید. از اینترنت کدام اپراتور استفاده می‌کنید؟',
+  'bot.support.ai_incident_resolved_retry':
+    'اختلال گزارش‌شده برای این سرویس رفع شده است. متأسفم که هنوز متصل نیستید. آیا با اینترنت دیگری هم همین خطا را می‌بینید؟',
   'bot.support.ai_callback_stale':
     'نتیجهٔ این درخواست تأیید نشد. برای کمک، «پشتیبان می‌خوام» را بنویسید یا در ربات تیکت بدهید.',
   'bot.support.ai_button_human': '{icon:user} گفت‌وگو با پشتیبان',
