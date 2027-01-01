@@ -25,6 +25,7 @@ export const WEB_FA_COMMON = {
   'web.detail': 'توضیح',
   'web.up': 'در دسترس',
   'web.down': 'خارج از دسترس',
+  'web.list_updating': 'در حال به‌روزرسانی…',
   'web.loading': 'در حال بارگذاری…',
   'web.error': 'خطا در ارتباط با سرور',
   'web.sign_in': 'ورود به پنل',

@@ -195,10 +195,16 @@ export function SubscriptionList({
       }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
-    placeholderData: (previous) => previous,
   });
-  const totals = page.data?.pages[0]?.totals;
-  const items = page.data?.pages.flatMap((one) => one.items) ?? [];
+  const totals = page.isSuccess ? page.data.pages[0]?.totals : undefined;
+  const items = page.isSuccess ? page.data.pages.flatMap((one) => one.items) : [];
+  // A different list must never reopen an action for the previous filter.
+  const scope = JSON.stringify([filters.customerId, filters.search, state]);
+  const [previousScope, setScope] = useState(scope);
+  if (previousScope !== scope) {
+    setScope(scope);
+    setChosen(null);
+  }
   const count = (key: DigitalSubscriptionState) => totals?.[key] ?? 0;
   const columns: readonly Column<DigitalSubscription>[] = [
     {
@@ -242,13 +248,21 @@ export function SubscriptionList({
     <div className="stack">
       {tools}
       <div className="row">
-        <a
-          className="btn"
-          href={digitalSubscriptionExportUrl({ ...filters, ...(state === 'ALL' ? {} : { state }) })}
-          download
-        >
-          {t('web.dsub_export')}
-        </a>
+        {page.isSuccess && !page.isFetching ? (
+          <a
+            className="btn"
+            href={digitalSubscriptionExportUrl({
+              ...filters,
+              ...(state === 'ALL' ? {} : { state }),
+            })}
+            download
+          >
+            {t('web.dsub_export')}
+          </a>
+        ) : (
+          <Button disabled>{t('web.dsub_export')}</Button>
+        )}
+        {page.isFetching && <span role="status">{t('web.list_updating')}</span>}
       </div>
       <QuickFilters
         label={t('web.dsub_state')}
@@ -284,14 +298,14 @@ export function SubscriptionList({
           />
         </Card>
       </StateSwitch>
-      {page.hasNextPage && (
+      {page.isSuccess && page.hasNextPage && (
         <div className="row">
           <Button disabled={page.isFetchingNextPage} onClick={() => void page.fetchNextPage()}>
             {t('web.load_more')}
           </Button>
         </div>
       )}
-      {chosen !== null && (
+      {chosen !== null && page.isSuccess && (
         <SubscriptionDrawer
           key={chosen}
           orderId={chosen}

@@ -1117,13 +1117,18 @@ const EMBEDDED_PAGE = LIST_PAGE_SIZE;
  * customer for its whole life, and the page is keyed by that customer's id at the route,
  * so a different customer is a different component instance with an empty trail.
  */
-function useCursorTrail(): {
+function useCursorTrail(scope = ''): {
   readonly cursor: string | undefined;
   readonly hasPrevious: boolean;
   readonly back: () => void;
   readonly forward: (next: string | null) => void;
 } {
+  const [previousScope, setScope] = useState(scope);
   const [trail, setTrail] = useState<readonly string[]>([]);
+  if (scope !== previousScope) {
+    setScope(scope);
+    setTrail([]);
+  }
   return {
     cursor: trail.length > 0 ? trail[trail.length - 1] : undefined,
     hasPrevious: trail.length > 0,
@@ -1167,7 +1172,7 @@ function useCursorTrail(): {
  */
 function CustomerOrdersCard({ customerId, mayView }: { customerId: string; mayView: boolean }) {
   const onLink = useLinkHandler();
-  const pages = useCursorTrail();
+  const pages = useCursorTrail(customerId);
 
   const orders = useQuery(
     keepPageWhileTurning({
@@ -1347,7 +1352,7 @@ function CustomerServiceRows({
   empty: string;
 }) {
   const onLink = useLinkHandler();
-  const pages = useCursorTrail();
+  const pages = useCursorTrail(customerId + ':' + lifecycle);
 
   const services = useQuery(
     keepPageWhileTurning({
@@ -1497,9 +1502,12 @@ function WalletCard({
   /** W3: opens the page's wallet dialog for one direction. */
   onAdjust: (direction: LedgerDirection) => void;
 }) {
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [importedCursor, setImportedCursor] = useState<string | null>(null);
   const [chronology, setChronology] = useState<'newest' | 'oldest'>('newest');
+  const scope = customerId + ':' + chronology;
+  const ledger = useCursorTrail(scope);
+  const imported = useCursorTrail(scope);
+  const cursor = ledger.cursor ?? null;
+  const importedCursor = imported.cursor ?? null;
 
   const wallet = useQuery({
     queryKey: ['wallet', customerId],
@@ -1507,17 +1515,20 @@ function WalletCard({
     enabled: mayView,
   });
   const entries = useQuery(
-    keepPageWhileTurning({
-      queryKey: ['wallet-entries', customerId, cursor, importedCursor, chronology],
-      queryFn: () =>
-        fetchWalletEntries(customerId, {
-          chronology,
-          limit: LIST_PAGE_SIZE,
-          ...(cursor === null ? {} : { cursor }),
-          ...(importedCursor === null ? {} : { importedCursor }),
-        }),
-      enabled: mayView,
-    }),
+    keepPageWhileTurning(
+      {
+        queryKey: ['wallet-entries', customerId, cursor, importedCursor, chronology],
+        queryFn: () =>
+          fetchWalletEntries(customerId, {
+            chronology,
+            limit: LIST_PAGE_SIZE,
+            ...(cursor === null ? {} : { cursor }),
+            ...(importedCursor === null ? {} : { importedCursor }),
+          }),
+        enabled: mayView,
+      },
+      [2, 3],
+    ),
   );
 
   if (!mayView) {
@@ -1688,8 +1699,6 @@ function WalletCard({
         <select
           value={chronology}
           onChange={(event) => {
-            setCursor(null);
-            setImportedCursor(null);
             setChronology(event.target.value === 'oldest' ? 'oldest' : 'newest');
           }}
         >
@@ -1698,7 +1707,9 @@ function WalletCard({
         </select>
       </label>
       <StateSwitch query={entries}>
-        {entries.data === undefined ? null : walletRows.length === 0 && importedCursor === null ? (
+        {entries.data === undefined ? null : walletRows.length === 0 &&
+          cursor === null &&
+          importedCursor === null ? (
           <Empty variant="compact" title={t('web.wallet_history_empty')} />
         ) : (
           <>
@@ -1713,9 +1724,9 @@ function WalletCard({
               order={chronology === 'newest' ? 'newest-first' : 'oldest-first'}
               shown={entries.data.timeline?.length ?? entries.data.entries.length}
               hasPrevious={cursor !== null}
-              hasNext={entries.data.nextCursor !== null}
-              onPrevious={() => setCursor(null)}
-              onNext={() => setCursor(entries.data?.nextCursor ?? null)}
+              hasNext={!entries.isPlaceholderData && entries.data.nextCursor !== null}
+              onPrevious={ledger.back}
+              onNext={() => ledger.forward(entries.data?.nextCursor ?? null)}
             />
             {/*
               The one-time import's Mirza wallet history sits in the table above,
@@ -1731,9 +1742,12 @@ function WalletCard({
                     order="newest-first"
                     shown={(entries.data.importedEntries ?? []).length}
                     hasPrevious={importedCursor !== null}
-                    hasNext={(entries.data.importedNextCursor ?? null) !== null}
-                    onPrevious={() => setImportedCursor(null)}
-                    onNext={() => setImportedCursor(entries.data?.importedNextCursor ?? null)}
+                    hasNext={
+                      !entries.isPlaceholderData &&
+                      (entries.data.importedNextCursor ?? null) !== null
+                    }
+                    onPrevious={imported.back}
+                    onNext={() => imported.forward(entries.data?.importedNextCursor ?? null)}
                   />
                 )}
               </>

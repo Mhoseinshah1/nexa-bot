@@ -124,7 +124,6 @@ export function ProfitTab({
     queryKey: [KEY, 'profit', selection, section, granularity ?? 'AUTO', currency ?? 'SALES'],
     queryFn: () => fetchProfit(selection, { section, granularity, currency }),
     enabled: rangeIsComplete(selection),
-    placeholderData: (previous) => previous,
   });
   const data = query.data;
   const quiet =
@@ -162,7 +161,7 @@ export function ProfitTab({
           {mayEdit &&
             data &&
             (section === 'VPN' || section === 'ALL') &&
-            !query.isPlaceholderData &&
+            query.isSuccess &&
             rangeIsComplete(selection) && (
               <Button size="sm" onClick={() => setEstimate(data.period.current)}>
                 {t('web.estimate_title')}
@@ -177,7 +176,7 @@ export function ProfitTab({
           {mayEdit && estimate && (
             <EstimateCosts period={estimate} close={() => setEstimate(null)} />
           )}
-          {exports(data?.granularity ?? granularity)}
+          {query.isSuccess && exports(data.granularity)}
           {mayEdit && (
             <Button size="sm" variant="primary" icon="plus" onClick={() => setAdding(true)}>
               {t('web.expense_add')}
@@ -1092,10 +1091,9 @@ export function ExpensesTab({
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled: rangeIsComplete(selection),
-    placeholderData: (previous) => previous,
   });
   const rows = page.data?.pages.flatMap((one) => one.items) ?? [];
-  const totals = page.data?.pages[0]?.totals ?? [];
+  const totals = page.isSuccess ? (page.data.pages[0]?.totals ?? []) : [];
   const columns: readonly Column<Expense>[] = [
     {
       key: 'title',
@@ -1150,7 +1148,7 @@ export function ExpensesTab({
         hint={t('web.expense_hint')}
         actions={
           <>
-            {exports}
+            {page.isSuccess && exports}
             {mayEdit && (
               <Button size="sm" variant="primary" icon="plus" onClick={() => setAdding(true)}>
                 {t('web.expense_add')}

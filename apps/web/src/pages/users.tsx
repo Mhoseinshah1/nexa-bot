@@ -91,7 +91,12 @@ export function customersQuery(input: {
   // Joined on `|`, which a status literal cannot contain; the search text is LAST, so
   // whatever it contains, no two (status, tag, search) triples produce the same signature.
   const order = customerListOrder(appliedStatus, sort);
-  const searchSignature = [order, appliedStatus ?? '', appliedTag ?? '', appliedSearch].join('|');
+  const searchSignature = [
+    order,
+    appliedStatus ?? '',
+    appliedTag ?? '',
+    searching ? appliedSearch : '',
+  ].join('|');
   return {
     // The search is part of the key. Sharing one key across filters would serve
     // the previous result under the new heading for a frame, which is the sort
@@ -232,18 +237,21 @@ export function UsersPage({
   const searching = appliedSearch !== '' && maySearch;
 
   const customers = useQuery(
-    keepPageWhileTurning({
-      ...customersQuery({
-        appliedSearch,
-        appliedStatus,
-        appliedTag,
-        ...(purchaseFilter === undefined ? {} : { purchaseFilter }),
-        ...(sort === undefined ? {} : { sort }),
-        searching,
-        cursor,
-      }),
-      enabled: !denied,
-    }),
+    keepPageWhileTurning(
+      {
+        ...customersQuery({
+          appliedSearch,
+          appliedStatus,
+          appliedTag,
+          ...(purchaseFilter === undefined ? {} : { purchaseFilter }),
+          ...(sort === undefined ? {} : { sort }),
+          searching,
+          cursor,
+        }),
+        enabled: !denied,
+      },
+      [2],
+    ),
   );
 
   const total = useKeptTotal(
@@ -573,7 +581,7 @@ export function UsersPage({
                 selection={selection}
                 columns={exportColumns}
                 filename="users"
-                allowed={!denied}
+                allowed={!denied && customers.isSuccess && !customers.isPlaceholderData}
               />
             }
           />

@@ -79,7 +79,6 @@ export function CustomerPurchasesOverview({ route }: { route: Route }) {
     queryKey: ['reports', 'customer-purchases', selection, granularity ?? '', currency ?? ''],
     queryFn: () => fetchCustomerPurchasesReport(selection, { granularity, currency }),
     enabled: rangeIsComplete(selection),
-    placeholderData: (previous) => previous,
   });
   const data = query.data;
   return (
@@ -98,6 +97,7 @@ export function CustomerPurchasesOverview({ route }: { route: Route }) {
           compare={false}
           defaultRange="LAST_30_DAYS"
         />
+        {query.isFetching && <span role="status">{t('web.list_updating')}</span>}
         <StateSwitch
           query={query}
           isEmpty={data !== undefined && data.orders === 0 && data.currencies.length === 0}
@@ -289,10 +289,9 @@ export function CustomerPurchasesTab({
       }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
-    placeholderData: (previous) => previous,
   });
-  const first = query.data?.pages[0];
-  const rows = query.data?.pages.flatMap((one) => one.items) ?? [];
+  const first = query.isSuccess ? query.data.pages[0] : undefined;
+  const rows = query.isSuccess ? query.data.pages.flatMap((one) => one.items) : [];
   const counted = (one: BusinessDomain) =>
     first?.totals.reduce((n, row) => n + (row.section === one ? row.orders : 0), 0) ?? 0;
   const readable = (['VPN', 'DIGITAL'] as const).filter(
@@ -318,17 +317,18 @@ export function CustomerPurchasesTab({
                   {
                     key: 'ALL' as const,
                     label: t('web.all'),
-                    count: counted('VPN') + counted('DIGITAL'),
+                    ...(first && { count: counted('VPN') + counted('DIGITAL') }),
                   },
                   ...readable.map((one) => ({
                     key: one,
                     label: t(`web.profit_section_${one}`),
-                    count: counted(one),
+                    ...(first && { count: counted(one) }),
                   })),
                 ]}
               />
             </div>
           )}
+          {query.isFetching && <span role="status">{t('web.list_updating')}</span>}
           <StateSwitch
             query={query}
             isEmpty={rows.length === 0}
@@ -341,7 +341,7 @@ export function CustomerPurchasesTab({
           >
             <Purchases rows={rows} />
           </StateSwitch>
-          {query.hasNextPage && (
+          {query.isSuccess && query.hasNextPage && (
             <div className="cp-filter">
               <Button
                 disabled={query.isFetchingNextPage}
