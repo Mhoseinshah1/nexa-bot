@@ -281,6 +281,10 @@ export class DrizzleProfitReader implements ProfitReader {
          GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9`);
       return { credits, expenses, gifts };
     };
+    // ALL reads the same eligible orders for amounts and the currency picker.
+    // Reuse that scan. For a single domain, let Postgres push the predicate
+    // into the sales scan and keep the independent, cross-domain picker.
+    const reuseEligible = filter?.section === 'ALL';
     const [sales, refunds, { credits, expenses, gifts }] = await Promise.all([
       this.costRows<
         Choice<
@@ -305,7 +309,7 @@ export class DrizzleProfitReader implements ProfitReader {
           }
         >
       >(sql`
-        WITH eligible AS NOT MATERIALIZED (
+        WITH eligible AS ${reuseEligible ? sql`MATERIALIZED` : sql`NOT MATERIALIZED`} (
           SELECT o.tenant_id, o.id, o.settled_at, o.currency, o.subtotal_amount, o.discount_amount,
                  o.product_id, o.line_title, ${COST_FIELDS}
             FROM orders o
