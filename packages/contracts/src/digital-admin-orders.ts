@@ -5,6 +5,9 @@ import { publicCodeSchema } from './public-code.js';
 import { telegramUserIdSchema } from './customer.js';
 import { DIGITAL_FULFILLMENT_STATES, salesChannelSchema } from './virtual-services.js';
 
+// A pre-R11 API ignores this header. With no opt-in a new API must return the old strict rows.
+export const DIGITAL_ORDER_SUMMARY_HEADER = 'x-nexa-order-summary';
+
 export const DIGITAL_ADMIN_ORDER_ROUTES = {
   list: '/virtual-services/orders',
   detail: '/virtual-services/orders/:id',
@@ -51,7 +54,7 @@ export const digitalAdminOrderIdSchema = z.uuid();
  *   - `customer`: `users.view`, as the customer filter and search on both lists already require.
  *
  * `restricted` names what was withheld for want of a permission, so a page can say "restricted"
- * instead of "missing". Every field is optional: a console built before them reads the row as is.
+ * instead of "missing". Optional so a new console can still read an older API.
  */
 export const DIGITAL_ORDER_RESTRICTED_FIELDS = ['TOTAL', 'CUSTOMER'] as const;
 export const digitalOrderSummaryShape = {
