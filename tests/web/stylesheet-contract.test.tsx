@@ -459,7 +459,7 @@ describe('the no-scroll rules', () => {
   });
 
   it('reserves the viewport under the sales filters while orders are replaced', () => {
-    expect(block('#reports-panel .card-body > .filter-row + .skel')).toMatch(
+    expect(block('.report-orders .card-body > .filter-row + .skel')).toMatch(
       /min-block-size:\s*100dvh/,
     );
   });

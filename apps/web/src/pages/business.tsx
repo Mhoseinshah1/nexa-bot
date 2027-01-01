@@ -1141,6 +1141,7 @@ function OrdersDrilldown({ selection }: { selection: ReportRangeSelection }) {
   ];
   return (
     <Card
+      className="report-orders"
       title={t('web.report_orders_title')}
       hint={t('web.report_orders_hint')}
       actions={<ExportButtons selection={selection} report="SALES" />}

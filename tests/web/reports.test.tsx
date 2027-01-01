@@ -521,6 +521,8 @@ describe('report exports and paging (WP12 review)', () => {
     });
     fireEvent.click(chip);
     expect(chip).toHaveAttribute('aria-pressed', 'true');
+    expect(chips.closest('.card')).toHaveClass('report-orders');
+    expect(chips.nextElementSibling).toHaveClass('skel');
     expect(main.querySelector('.scroll-hold')).toHaveAttribute('height', '98');
     expect(screen.queryByRole('link', { name: 'Plan A' })).toBeNull();
     page.rerender(sales('range=YESTERDAY'));
