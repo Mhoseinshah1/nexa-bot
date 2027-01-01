@@ -463,6 +463,7 @@ export const ERROR_TEXT = {
   'control.destination_not_configured': 'web.destination_missing',
   'control.image_processor_unavailable': 'web.appearance_image_busy',
   'control.invalid_value': 'web.err_control_invalid_value',
+  'control.report_busy': 'web.err_control_report_busy',
   'control.appearance_review_session_changed': 'web.err_control_appearance_review_session_changed',
   'control.main_menu_revision_not_found': 'web.err_control_main_menu_revision_not_found',
   'control.notification_not_found': 'web.err_control_notification_not_found',
