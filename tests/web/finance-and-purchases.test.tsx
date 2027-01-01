@@ -17,7 +17,11 @@ import {
   CustomerPurchasesOverview,
   CustomerPurchasesTab,
 } from '../../apps/web/src/pages/customer-purchases';
-import { DigitalSalesMetrics } from '../../apps/web/src/pages/digital-sales-metrics';
+import {
+  DigitalSalesCard,
+  useDigitalSalesMetrics,
+  DigitalSalesMetrics,
+} from '../../apps/web/src/pages/digital-sales-metrics';
 import { ExpensesTab, ProfitTab } from '../../apps/web/src/pages/profit';
 import { renderPage, stubApi } from './harness';
 
@@ -614,15 +618,50 @@ describe('customer purchases', () => {
 
   it('marks digital metrics unavailable when the report response has no digital section', async () => {
     const report = { ...overview({ VPN: '500000', DIGITAL: '0' }), digitalSales: undefined };
-    stubApi([
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    function LiveCard() {
+      const query = useDigitalSalesMetrics(selection, true, true);
+      return <DigitalSalesCard query={query} />;
+    }
+    const api = stubApi([
       {
         url: CUSTOMER_PURCHASE_ROUTES.digitalSales,
         body: { period: PERIOD, digitalSales: report.digitalSales },
       },
     ]);
-    renderPage(<DigitalSalesMetrics selection={selection} />);
+    renderPage(<LiveCard />);
 
     expect(await screen.findByText(t('web.digital_sales_unavailable'))).toBeTruthy();
     expect(screen.queryByText(t('web.digital_sales_buyers'))).toBeNull();
+    await vi.advanceTimersByTimeAsync(125_000);
+    expect(api.calls).toHaveLength(1);
+    vi.useRealTimers();
   });
+});
+
+it('aborts only the superseded profit read when the section changes', async () => {
+  const requests: AbortSignal[] = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, options) => {
+    if (!options?.signal) throw Error('missing signal');
+    const signal = options.signal;
+    requests.push(signal);
+    return new Promise<Response>((_, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    });
+  });
+  const tab = (section: string) => (
+    <ProfitTab
+      route={route('section=' + section)}
+      selection={selection}
+      mayEdit={false}
+      exports={() => null}
+    />
+  );
+  const view = renderPage(tab('VPN'));
+  await waitFor(() => expect(requests).toHaveLength(1));
+  view.rerender(tab('DIGITAL'));
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests.map((r) => r.aborted)).toEqual([true, false]);
+  view.unmount();
+  expect(requests[1]?.aborted).toBe(true);
 });

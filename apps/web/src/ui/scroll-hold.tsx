@@ -48,6 +48,13 @@ export function useScrollHold(
     if (next !== heightRef.current) setHeight(next);
   };
 
+  useLayoutEffect(() => {
+    const el = scroller();
+    return () => {
+      if (target.current) el?.classList.remove('no-scroll-anchor');
+    };
+  }, [scrollerId]);
+
   // The swap rendered: keep the missing height before the browser paints the clamp.
   useLayoutEffect(() => {
     measure();

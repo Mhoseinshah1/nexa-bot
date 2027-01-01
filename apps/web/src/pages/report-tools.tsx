@@ -1,5 +1,5 @@
-import { useState, useRef, useEffect, type FormEvent } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useState, useEffect, type FormEvent } from 'react';
+import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import type { ReportRange } from '@nexa/contracts';
 import type { ReportRangeSelection } from '../api/client';
 import { setQueries, type Route } from '../router';
@@ -237,16 +237,18 @@ export function ReportTools({
 export function ReportRefresh({ tab }: { tab: string }) {
   const client = useQueryClient();
   const [state, set] = useState('idle');
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const queryKey = [tab === 'growth' || tab === 'costs' ? tab : 'reports'];
+  const fetching = useIsFetching({ queryKey }) > 0;
+  const busy = state === 'busy' || fetching;
+  useEffect(() => {
+    if (state !== 'done' && state !== 'error') return;
+    const timer = window.setTimeout(() => set('idle'), 1800);
+    return () => window.clearTimeout(timer);
+  }, [state]);
   const refresh = async () => {
-    window.clearTimeout(timer.current);
     set('busy');
     try {
-      await client.invalidateQueries(
-        { queryKey: [tab === 'growth' || tab === 'costs' ? tab : 'reports'] },
-        { throwOnError: true },
-      );
+      await client.invalidateQueries({ queryKey }, { throwOnError: true, cancelRefetch: false });
       set('done');
     } catch {
       set('error');
@@ -259,13 +261,13 @@ export function ReportRefresh({ tab }: { tab: string }) {
       className="btn sm rt-refresh"
       aria-live="polite"
       onClick={() => void refresh()}
-      disabled={state === 'busy'}
+      disabled={busy}
     >
-      <Icon name={state === 'done' ? 'check' : 'refresh'} size={15} />
-      {state === 'done'
-        ? t('web.report_refreshed')
-        : state === 'busy'
-          ? t('web.report_refreshing')
+      <Icon name={!busy && state === 'done' ? 'check' : 'refresh'} size={15} />
+      {busy
+        ? t('web.report_refreshing')
+        : state === 'done'
+          ? t('web.report_refreshed')
           : state === 'error'
             ? t('web.word_retry')
             : t('web.report_refresh')}

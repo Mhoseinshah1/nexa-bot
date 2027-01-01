@@ -185,13 +185,13 @@ const Compare = createContext(true);
  */
 function useReport<T>(
   key: readonly unknown[],
-  fetcher: () => Promise<T>,
+  fetcher: (signal: AbortSignal) => Promise<T>,
   enabled = true,
   pageAt?: readonly number[],
 ) {
   const options = {
     queryKey: [REPORTS_KEY, ...key],
-    queryFn: fetcher,
+    queryFn: ({ signal }: { signal: AbortSignal }) => fetcher(signal),
     enabled,
     refetchInterval: pollUnlessFinal(BUSINESS_REFRESH_MS),
   };
@@ -369,7 +369,9 @@ function RefreshButton() {
     <button
       type="button"
       className="btn sm"
-      onClick={() => void client.invalidateQueries({ queryKey: [REPORTS_KEY] })}
+      onClick={() =>
+        void client.invalidateQueries({ queryKey: [REPORTS_KEY] }, { cancelRefetch: false })
+      }
     >
       <Icon name="refresh" />
       {t('web.report_refresh')}
@@ -504,7 +506,7 @@ function SummaryCards({ selection }: { selection: ReportRangeSelection }) {
   const compare = useContext(Compare);
   const summary = useReport(
     ['summary', selection],
-    () => fetchReportSummary(selection),
+    (signal) => fetchReportSummary(selection, signal),
     rangeIsComplete(selection),
   );
   const data = summary.data;
@@ -589,7 +591,7 @@ function TrendCard({ selection }: { selection: ReportRangeSelection }) {
   const [metric, setMetric] = useState<ReportTrendMetric>('REVENUE');
   const trend = useReport(
     ['trend', selection, metric],
-    () => fetchReportTrend(selection, metric),
+    (signal) => fetchReportTrend(selection, metric, signal),
     rangeIsComplete(selection),
   );
   const data = trend.data;
@@ -734,7 +736,7 @@ function TopProducts({ selection }: { selection: ReportRangeSelection }) {
   const limit = LIST_PAGE_SIZE;
   const products = useReport(
     ['products', selection, by, page, limit],
-    () => fetchReportProducts(selection, { by, limit, page }),
+    (signal) => fetchReportProducts(selection, { by, limit, page }, signal),
     rangeIsComplete(selection),
     [-2],
   );
@@ -838,7 +840,7 @@ function TopProducts({ selection }: { selection: ReportRangeSelection }) {
 function FailureSummary({ selection }: { selection: ReportRangeSelection }) {
   const failures = useReport(
     ['failures', selection],
-    () => fetchReportFailures(selection),
+    (signal) => fetchReportFailures(selection, signal),
     rangeIsComplete(selection),
   );
   const data = failures.data;
@@ -979,7 +981,7 @@ export function ReportsPage({
                 ))}
               </select>
             </label>
-            <ReportRefresh tab={tab} />
+            <ReportRefresh key={route.query.toString()} tab={tab} />
           </>
         }
       />
@@ -1053,11 +1055,15 @@ function OrdersDrilldown({ selection }: { selection: ReportRangeSelection }) {
   const cursor = cursors.at(-1);
   const orders = useReport(
     ['orders', selection, purpose, cursor ?? null],
-    () =>
-      fetchReportOrders(selection, {
-        ...(purpose === 'ALL' ? {} : { purpose }),
-        ...(cursor === undefined ? {} : { cursor }),
-      }),
+    (signal) =>
+      fetchReportOrders(
+        selection,
+        {
+          ...(purpose === 'ALL' ? {} : { purpose }),
+          ...(cursor === undefined ? {} : { cursor }),
+        },
+        signal,
+      ),
     rangeIsComplete(selection),
     [-1],
   );
@@ -1200,7 +1206,7 @@ function ServicesReport({ selection }: { selection: ReportRangeSelection }) {
   const compare = useContext(Compare);
   const services = useReport(
     ['services', selection],
-    () => fetchReportServices(selection),
+    (signal) => fetchReportServices(selection, signal),
     rangeIsComplete(selection),
   );
   const data = services.data;
@@ -1335,7 +1341,7 @@ function paymentMethodSlices(
 function PaymentsReport({ selection }: { selection: ReportRangeSelection }) {
   const payments = useReport(
     ['payments', selection],
-    () => fetchReportPayments(selection),
+    (signal) => fetchReportPayments(selection, signal),
     rangeIsComplete(selection),
   );
   const data = payments.data;
@@ -1434,7 +1440,7 @@ function PaymentsReport({ selection }: { selection: ReportRangeSelection }) {
 function WalletReport({ selection }: { selection: ReportRangeSelection }) {
   const wallet = useReport(
     ['wallet', selection],
-    () => fetchReportWallet(selection),
+    (signal) => fetchReportWallet(selection, signal),
     rangeIsComplete(selection),
   );
   const data = wallet.data;
@@ -1519,7 +1525,7 @@ function WalletReport({ selection }: { selection: ReportRangeSelection }) {
 function InfrastructureReport({ selection }: { selection: ReportRangeSelection }) {
   const infra = useReport(
     ['infrastructure', selection],
-    () => fetchReportInfrastructure(selection),
+    (signal) => fetchReportInfrastructure(selection, signal),
     rangeIsComplete(selection),
   );
   const data = infra.data;
@@ -1619,7 +1625,7 @@ function ResellersReport({ selection }: { selection: ReportRangeSelection }) {
   const [kind, setKind] = useState<ResellerKind | undefined>();
   const resellers = useReport(
     ['resellers', selection, kind],
-    () => fetchReportResellers(selection, kind),
+    (signal) => fetchReportResellers(selection, kind, signal),
     rangeIsComplete(selection),
   );
   const data = resellers.data;
@@ -1734,7 +1740,7 @@ export function ReferralAnalytics({
   const limit = LIST_PAGE_SIZE;
   const referrals = useReport(
     ['referrals', selection, by, page],
-    () => fetchReportReferrals(selection, { by, limit, page }),
+    (signal) => fetchReportReferrals(selection, { by, limit, page }, signal),
     rangeIsComplete(selection),
     [-1],
   );
@@ -1962,7 +1968,7 @@ function FinancialReport({ selection, route }: { selection: ReportRangeSelection
   const granularity = financialGranularityOf(route);
   const report = useReport(
     ['financial', selection, granularity ?? 'AUTO'],
-    () => fetchReportFinancial(selection, granularity),
+    (signal) => fetchReportFinancial(selection, granularity, signal),
     rangeIsComplete(selection),
   );
   const data: ReportFinancialResponse | undefined = report.data;
@@ -1976,7 +1982,13 @@ function FinancialReport({ selection, route }: { selection: ReportRangeSelection
       <Card
         title={t('web.finance_title')}
         hint={t('web.finance_hint')}
-        actions={<ExportButtons selection={selection} report="FINANCIAL" granularity={resolved} />}
+        actions={
+          report.isSuccess &&
+          !report.isFetching &&
+          rangeIsComplete(selection) && (
+            <ExportButtons selection={selection} report="FINANCIAL" granularity={resolved} />
+          )
+        }
       >
         <div className="finance-controls">
           <Pills

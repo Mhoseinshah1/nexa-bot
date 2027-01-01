@@ -75,7 +75,7 @@ export function GrowthTab({
 }) {
   const report = useQuery({
     queryKey: ['growth', 'report', selection],
-    queryFn: () => fetchGrowthReport(selection),
+    queryFn: ({ signal }) => fetchGrowthReport(selection, signal),
     enabled: rangeIsComplete(selection),
   });
   const settings = useQuery({ queryKey: ['growth', 'settings'], queryFn: fetchGrowthSettings });
