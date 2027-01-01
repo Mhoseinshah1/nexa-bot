@@ -67,6 +67,7 @@ export type BotCommandName = (typeof BOT_COMMANDS)[number]['command'];
  * of every tenant (`ADMIN_MENU_COMMAND` below records the same rule for `/admin`).
  */
 export const ADMIN_ONLY_COMMANDS = [
+  'assistant',
   'admin',
   'link',
   'role',
