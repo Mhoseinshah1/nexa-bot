@@ -386,23 +386,26 @@ export function ServicesPage({
     keepPageWhileTurning(
       {
         queryKey: servicesKey,
-        queryFn: () =>
-          fetchServices({
-            limit: LIST_PAGE_SIZE,
-            ...(oldest ? { chronology: 'oldest' } : {}),
-            ...(cursor === null ? {} : { cursor }),
-            // Sent explicitly, ALL included: the server's default is ALL, the page's is LIVE.
-            lifecycle,
-            ...(state === null ? {} : { state: state as ServiceState }),
-            ...(delivery === null ? {} : { deliveryState: delivery as ServiceDeliveryState }),
-            ...(appliedSearch === '' ? {} : { q: appliedSearch }),
-            ...(filters.panelId === null ? {} : { panelId: filters.panelId }),
-            ...(filters.productId === null ? {} : { productId: filters.productId }),
-            ...(filters.locationKey === null ? {} : { locationKey: filters.locationKey }),
-            ...(filters.expiringWithinHours === null
-              ? {}
-              : { expiringWithinHours: filters.expiringWithinHours }),
-          }),
+        queryFn: ({ signal }) =>
+          fetchServices(
+            {
+              limit: LIST_PAGE_SIZE,
+              ...(oldest ? { chronology: 'oldest' } : {}),
+              ...(cursor === null ? {} : { cursor }),
+              // Sent explicitly, ALL included: the server's default is ALL, the page's is LIVE.
+              lifecycle,
+              ...(state === null ? {} : { state: state as ServiceState }),
+              ...(delivery === null ? {} : { deliveryState: delivery as ServiceDeliveryState }),
+              ...(appliedSearch === '' ? {} : { q: appliedSearch }),
+              ...(filters.panelId === null ? {} : { panelId: filters.panelId }),
+              ...(filters.productId === null ? {} : { productId: filters.productId }),
+              ...(filters.locationKey === null ? {} : { locationKey: filters.locationKey }),
+              ...(filters.expiringWithinHours === null
+                ? {}
+                : { expiringWithinHours: filters.expiringWithinHours }),
+            },
+            signal,
+          ),
         enabled: !denied,
       },
       [1],

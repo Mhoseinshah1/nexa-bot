@@ -107,18 +107,21 @@ export function customersQuery(input: {
       cursor ?? null,
       ...(purchaseFilter === undefined ? [] : [purchaseFilter]),
     ],
-    queryFn: () =>
-      fetchCustomers({
-        limit: LIST_PAGE_SIZE,
-        ...(purchaseFilter === undefined ? {} : { purchaseFilter }),
-        ...(sort === undefined ? {} : { sort }),
-        ...(cursor === undefined ? {} : { cursor }),
-        // Only for an actor holding `users.search`: the server charges it for `q`, and a
-        // search left in the URL by somebody else must not turn the list into a 403.
-        ...(searching ? { q: appliedSearch } : {}),
-        ...(appliedStatus === null ? {} : { status: appliedStatus }),
-        ...(appliedTag === null ? {} : { tag: appliedTag }),
-      }),
+    queryFn: (context) =>
+      fetchCustomers(
+        {
+          limit: LIST_PAGE_SIZE,
+          ...(purchaseFilter === undefined ? {} : { purchaseFilter }),
+          ...(sort === undefined ? {} : { sort }),
+          ...(cursor === undefined ? {} : { cursor }),
+          // Only for an actor holding `users.search`: the server charges it for `q`, and a
+          // search left in the URL by somebody else must not turn the list into a 403.
+          ...(searching ? { q: appliedSearch } : {}),
+          ...(appliedStatus === null ? {} : { status: appliedStatus }),
+          ...(appliedTag === null ? {} : { tag: appliedTag }),
+        },
+        context?.signal,
+      ),
     staleTime: NAV_PREFETCH_FRESH_MS,
   };
 }

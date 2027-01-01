@@ -1136,12 +1136,16 @@ function TranscriptCard({
   const askServer = term !== '' && filter !== 'events';
   const hits = useInfiniteQuery({
     queryKey: ['business-chat-history', conversationId, 'search', term, sender],
-    queryFn: ({ pageParam }) =>
-      fetchBusinessChatHistory(conversationId, {
-        q: term,
-        ...(sender === null ? {} : { sender }),
-        ...(pageParam === '' ? {} : { before: pageParam }),
-      }),
+    queryFn: ({ pageParam, signal }) =>
+      fetchBusinessChatHistory(
+        conversationId,
+        {
+          q: term,
+          ...(sender === null ? {} : { sender }),
+          ...(pageParam === '' ? {} : { before: pageParam }),
+        },
+        signal,
+      ),
     initialPageParam: '',
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     enabled: askServer,

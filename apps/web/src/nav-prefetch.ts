@@ -53,7 +53,7 @@ export const NAV_PREFETCH_FRESH_MS = 5_000;
 /** What `prefetchQuery` needs, and what the page's `useQuery` is spread from. */
 export interface PageQuery<TData = unknown> {
   readonly queryKey: readonly unknown[];
-  readonly queryFn: () => Promise<TData>;
+  readonly queryFn: (context?: { readonly signal: AbortSignal }) => Promise<TData>;
   readonly staleTime: number;
 }
 

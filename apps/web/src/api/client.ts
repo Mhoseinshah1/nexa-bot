@@ -1438,14 +1438,21 @@ export function setAdminTelegramBinding(input: {
 async function authedGet<T>(
   path: string,
   schema: { parse: (v: unknown) => T },
-  options: { absolute?: boolean; cache?: RequestCache; headers?: Record<string, string> } = {},
+  options: {
+    signal?: AbortSignal | undefined;
+    absolute?: boolean;
+    cache?: RequestCache;
+    headers?: Record<string, string>;
+  } = {},
 ): Promise<T> {
   const response = await fetch(options.absolute === true ? path : `${API_PREFIX}${path}`, {
     ...(options.cache === undefined ? {} : { cache: options.cache }),
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
     credentials: 'same-origin',
     headers: { accept: 'application/json', ...options.headers },
   });
   const payload: unknown = await response.json().catch(() => null);
+  options.signal?.throwIfAborted();
   if (!response.ok) throw toApiError(response.status, payload);
   return schema.parse(payload);
 }
@@ -1743,6 +1750,7 @@ export function fetchCustomers(
     /** Only rows from this source (the source filter). */
     source?: RecordSource;
   } = {},
+  signal?: AbortSignal,
 ): Promise<CustomerListResponse> {
   const params = new URLSearchParams();
   if (query.purchaseFilter !== undefined)
@@ -1763,6 +1771,7 @@ export function fetchCustomers(
   return authedGet(
     suffix ? `${CUSTOMER_ROUTES.list}?${suffix}` : CUSTOMER_ROUTES.list,
     customerListResponseSchema,
+    { signal },
   );
 }
 
@@ -1771,10 +1780,11 @@ export function fetchCustomers(
  * returns only the kinds the signed-in operator may read; a kind that is absent is simply not
  * drawn. Read-only, so no idempotency key.
  */
-export function fetchGlobalSearch(q: string): Promise<GlobalSearchResponse> {
+export function fetchGlobalSearch(q: string, signal?: AbortSignal): Promise<GlobalSearchResponse> {
   return authedGet(
     `${GLOBAL_SEARCH_ROUTES.search}?${new URLSearchParams({ q }).toString()}`,
     globalSearchResponseSchema,
+    { signal },
   );
 }
 
@@ -1827,6 +1837,7 @@ export function fetchProducts(
     /** Only what could be sold today: for a selector that configures future sales. */
     sellable?: true;
   } = {},
+  signal?: AbortSignal,
 ): Promise<ProductListResponse> {
   const params = new URLSearchParams();
   if (query.limit !== undefined) params.set('limit', String(query.limit));
@@ -1851,6 +1862,7 @@ export function fetchProducts(
   return authedGet(
     suffix ? `${PRODUCT_ROUTES.list}?${suffix}` : PRODUCT_ROUTES.list,
     productListResponseSchema,
+    { signal },
   );
 }
 
@@ -2061,6 +2073,7 @@ export function fetchOrders(
     /** Only rows from this source (the source filter). */
     source?: RecordSource;
   } = {},
+  signal?: AbortSignal,
 ): Promise<OrderListResponse> {
   const params = new URLSearchParams();
   if (query.chronology !== undefined) params.set('chronology', query.chronology);
@@ -2080,16 +2093,20 @@ export function fetchOrders(
   return authedGet(
     suffix ? `${ORDER_ROUTES.list}?${suffix}` : ORDER_ROUTES.list,
     orderListResponseSchema,
+    { signal },
   );
 }
 
-export function fetchUnifiedOrders(query: {
-  chronology?: 'newest' | 'oldest';
-  limit?: number;
-  cursor?: string;
-  state?: OrderState;
-  q?: string;
-}): Promise<UnifiedOrderListResponse> {
+export function fetchUnifiedOrders(
+  query: {
+    chronology?: 'newest' | 'oldest';
+    limit?: number;
+    cursor?: string;
+    state?: OrderState;
+    q?: string;
+  },
+  signal?: AbortSignal,
+): Promise<UnifiedOrderListResponse> {
   const params = new URLSearchParams();
   if (query.chronology !== undefined) params.set('chronology', query.chronology);
   if (query.limit !== undefined) params.set('limit', String(query.limit));
@@ -2100,6 +2117,7 @@ export function fetchUnifiedOrders(query: {
   return authedGet(
     suffix === '' ? ORDER_ROUTES.unified : `${ORDER_ROUTES.unified}?${suffix}`,
     unifiedOrderListResponseSchema,
+    { signal },
   );
 }
 
@@ -2203,6 +2221,7 @@ export function fetchPayments(
     /** Only rows from this source (the source filter). */
     source?: RecordSource;
   } = {},
+  signal?: AbortSignal,
 ): Promise<PaymentListResponse> {
   const params = new URLSearchParams();
   if (query.workspace !== undefined) params.set('workspace', query.workspace);
@@ -2229,6 +2248,7 @@ export function fetchPayments(
   return authedGet(
     suffix ? `${PAYMENT_ROUTES.list}?${suffix}` : PAYMENT_ROUTES.list,
     paymentListResponseSchema,
+    { signal },
   );
 }
 
@@ -2261,6 +2281,7 @@ export function fetchServices(
     /** Track 3 §3: the lifecycle tab. Absent is ALL, the server's default. */
     lifecycle?: ServiceListLifecycle;
   } = {},
+  signal?: AbortSignal,
 ): Promise<ServiceListResponse> {
   const params = new URLSearchParams();
   if (query.chronology !== undefined) params.set('chronology', query.chronology);
@@ -2305,6 +2326,7 @@ export function fetchServices(
   return authedGet(
     suffix ? `${SERVICE_ROUTES.list}?${suffix}` : SERVICE_ROUTES.list,
     serviceListResponseSchema,
+    { signal },
   );
 }
 
@@ -4596,8 +4618,9 @@ function reportGet<T>(
   path: string,
   schema: { parse: (v: unknown) => T },
   params: URLSearchParams,
+  signal?: AbortSignal,
 ): Promise<T> {
-  return authedGet(`${path}?${params.toString()}`, schema);
+  return authedGet(`${path}?${params.toString()}`, schema, { signal });
 }
 
 export function fetchDashboardExtras(s: ReportRangeSelection) {
@@ -5104,7 +5127,10 @@ export interface TicketFilters {
   readonly limit?: number;
 }
 
-export function fetchTickets(filters: TicketFilters = {}): Promise<TicketListResponse> {
+export function fetchTickets(
+  filters: TicketFilters = {},
+  signal?: AbortSignal,
+): Promise<TicketListResponse> {
   const params = new URLSearchParams();
   if (filters.status !== undefined) params.set('status', filters.status);
   if (filters.feedback !== undefined) params.set('feedback', filters.feedback);
@@ -5124,6 +5150,7 @@ export function fetchTickets(filters: TicketFilters = {}): Promise<TicketListRes
   return authedGet(
     suffix ? `${TICKET_ROUTES.list}?${suffix}` : TICKET_ROUTES.list,
     ticketListResponseSchema,
+    { signal },
   );
 }
 
@@ -5283,6 +5310,7 @@ export function fetchBusinessChatHistory(
     readonly q?: string;
     readonly sender?: BusinessMessageSender;
   } = {},
+  signal?: AbortSignal,
 ): Promise<BusinessChatHistoryResponse> {
   return authedGet(
     paged(BUSINESS_CHAT_ROUTES.history(id), {
@@ -5291,6 +5319,7 @@ export function fetchBusinessChatHistory(
       sender: query.sender,
     }),
     businessChatHistoryResponseSchema,
+    { signal },
   );
 }
 
@@ -7555,13 +7584,17 @@ import {
   type DigitalSubscriptionListQuery,
 } from '@nexa/contracts';
 
-export function fetchDigitalSubscriptions(query: Partial<DigitalSubscriptionListQuery>) {
+export function fetchDigitalSubscriptions(
+  query: Partial<DigitalSubscriptionListQuery>,
+  signal?: AbortSignal,
+) {
   const params = new URLSearchParams(
     Object.entries(query).map(([key, value]) => [key, String(value)]),
   );
   return authedGet(
     `${DIGITAL_SUBSCRIPTION_ROUTES.list}?${params.toString()}`,
     digitalSubscriptionListSchema,
+    { signal },
   );
 }
 
@@ -7641,8 +7674,14 @@ export function fetchExpenses(
     search: string | undefined;
     cursor: string | undefined;
   },
+  signal?: AbortSignal,
 ) {
-  return reportGet(PROFIT_ROUTES.expenses, expensePageSchema, reportParams(selection, query));
+  return reportGet(
+    PROFIT_ROUTES.expenses,
+    expensePageSchema,
+    reportParams(selection, query),
+    signal,
+  );
 }
 
 export function recordExpense(input: {
@@ -7683,12 +7722,17 @@ import {
   type CustomerPurchasesQuery,
 } from '@nexa/contracts';
 
-export function fetchCustomerPurchases(customerId: string, query: CustomerPurchasesQuery) {
+export function fetchCustomerPurchases(
+  customerId: string,
+  query: CustomerPurchasesQuery,
+  signal?: AbortSignal,
+) {
   const params = new URLSearchParams({ section: query.section });
   if (query.cursor !== undefined) params.set('cursor', query.cursor);
   return authedGet(
     `${CUSTOMER_PURCHASE_ROUTES.customer(customerId)}?${params.toString()}`,
     customerPurchasesPageSchema,
+    { signal },
   );
 }
 

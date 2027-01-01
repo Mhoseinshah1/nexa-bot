@@ -1082,12 +1082,16 @@ export function ExpensesTab({
   const [voiding, setVoiding] = useState<Expense | null>(null);
   const page = useInfiniteQuery({
     queryKey: [KEY, 'expenses', selection, category, search.trim()],
-    queryFn: ({ pageParam }) =>
-      fetchExpenses(selection, {
-        category: category === 'ALL' ? undefined : category,
-        search: search.trim() === '' ? undefined : search.trim(),
-        cursor: pageParam ?? undefined,
-      }),
+    queryFn: ({ pageParam, signal }) =>
+      fetchExpenses(
+        selection,
+        {
+          category: category === 'ALL' ? undefined : category,
+          search: search.trim() === '' ? undefined : search.trim(),
+          cursor: pageParam ?? undefined,
+        },
+        signal,
+      ),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled: rangeIsComplete(selection),

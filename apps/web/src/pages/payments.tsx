@@ -1287,21 +1287,24 @@ export function PaymentsPage({
           range,
           oldest,
         ],
-        queryFn: () =>
-          fetchPayments({
-            workspace: workspace ?? 'active',
-            // W1.8: ten rows a page; the keyset cursor is unchanged.
-            limit: LIST_PAGE_SIZE,
-            ...(oldest ? { chronology: 'oldest' } : {}),
-            ...(cursor === null ? {} : { cursor }),
-            ...(state === null ? {} : { state: state as PaymentState }),
-            ...(method === null ? {} : { method: method as PaymentMethod }),
-            ...(disposition === null ? {} : { disposition: disposition as ReceiptDisposition }),
-            ...(appliedSearch === '' ? {} : { q: appliedSearch }),
-            ...(queue === null ? {} : { queue }),
-            ...(gateway === null ? {} : { gateway }),
-            ...(range === null ? {} : { range }),
-          }),
+        queryFn: ({ signal }) =>
+          fetchPayments(
+            {
+              workspace: workspace ?? 'active',
+              // W1.8: ten rows a page; the keyset cursor is unchanged.
+              limit: LIST_PAGE_SIZE,
+              ...(oldest ? { chronology: 'oldest' } : {}),
+              ...(cursor === null ? {} : { cursor }),
+              ...(state === null ? {} : { state: state as PaymentState }),
+              ...(method === null ? {} : { method: method as PaymentMethod }),
+              ...(disposition === null ? {} : { disposition: disposition as ReceiptDisposition }),
+              ...(appliedSearch === '' ? {} : { q: appliedSearch }),
+              ...(queue === null ? {} : { queue }),
+              ...(gateway === null ? {} : { gateway }),
+              ...(range === null ? {} : { range }),
+            },
+            signal,
+          ),
         enabled: !denied,
       },
       [1],

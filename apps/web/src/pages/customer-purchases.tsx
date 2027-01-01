@@ -282,11 +282,15 @@ export function CustomerPurchasesTab({
   const [section, setSection] = useState<'ALL' | BusinessDomain>('ALL');
   const query = useInfiniteQuery({
     queryKey: ['customer-purchases', customerId, section],
-    queryFn: ({ pageParam }) =>
-      fetchCustomerPurchases(customerId, {
-        section,
-        ...(pageParam === null ? {} : { cursor: pageParam }),
-      }),
+    queryFn: ({ pageParam, signal }) =>
+      fetchCustomerPurchases(
+        customerId,
+        {
+          section,
+          ...(pageParam === null ? {} : { cursor: pageParam }),
+        },
+        signal,
+      ),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
   });

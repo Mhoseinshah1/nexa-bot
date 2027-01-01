@@ -187,12 +187,15 @@ export function SubscriptionList({
   const [chosen, setChosen] = useState<string | null>(null);
   const page = useInfiniteQuery({
     queryKey: ['digital-subscriptions', filters, state],
-    queryFn: ({ pageParam }) =>
-      fetchDigitalSubscriptions({
-        ...filters,
-        ...(state === 'ALL' ? {} : { state }),
-        ...(pageParam === null ? {} : { cursor: pageParam }),
-      }),
+    queryFn: ({ pageParam, signal }) =>
+      fetchDigitalSubscriptions(
+        {
+          ...filters,
+          ...(state === 'ALL' ? {} : { state }),
+          ...(pageParam === null ? {} : { cursor: pageParam }),
+        },
+        signal,
+      ),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
   });

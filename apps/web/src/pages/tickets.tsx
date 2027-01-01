@@ -404,12 +404,15 @@ export function TicketsPage({
   const tickets = useQuery(
     keepPageWhileTurning({
       queryKey: ['tickets', searchSignature, cursor ?? null],
-      queryFn: () =>
-        fetchTickets({
-          ...filters,
-          limit: LIST_PAGE_SIZE,
-          ...(cursor === undefined ? {} : { cursor }),
-        }),
+      queryFn: ({ signal }) =>
+        fetchTickets(
+          {
+            ...filters,
+            limit: LIST_PAGE_SIZE,
+            ...(cursor === undefined ? {} : { cursor }),
+          },
+          signal,
+        ),
       enabled: !denied,
     }),
   );
