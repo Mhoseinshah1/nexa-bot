@@ -129,7 +129,7 @@ describe('the transfer code', () => {
     const look = { ...DEFAULT_APPEARANCE, palette: 'custom' as const, recent: ['#112233'] };
     const code = appearanceCode(look);
     expect(code).toBe('NEXA9-custom-3666C9-50-1-system-1');
-    const { recent: _recent, ...visual } = look;
+    const { recent: _recent, performance: _local, ...visual } = look;
     expect(readAppearanceCode(` ${code.toLowerCase()} `)).toEqual(visual);
   });
 
@@ -253,4 +253,29 @@ describe('undo', () => {
     expect(screen.queryByRole('button', { name: t('web.ap_undo') })).toBeNull();
     expect(currentAppearance().artwork).toBe(false);
   });
+});
+
+it('keeps the rendering mode local to this account and device, independent of palette and menu', () => {
+  const { performance: _old, ...legacy } = DEFAULT_APPEARANCE;
+  expect(parseAppearance(JSON.stringify(legacy))).toEqual(DEFAULT_APPEARANCE);
+  expect(parseAppearance(JSON.stringify({ ...legacy, performance: 'invalid' }))?.performance).toBe(
+    'auto',
+  );
+  changeAppearance({ palette: 'rose', menu: 'classic' });
+  renderPage(<AdminThemesPage />);
+  for (const id of ['light', 'max', 'full', 'auto', 'light'] as const) {
+    const choice = screen.getByRole('radio', { name: t(`web.ap_perf_${id}`) });
+    fireEvent.click(choice);
+    expect(choice).toBeChecked();
+    expect(document.documentElement.dataset['performance']).toBe(id);
+    expect(stored(`${HOST}:one`)).toMatchObject({
+      palette: 'rose',
+      menu: 'classic',
+      performance: id,
+    });
+  }
+  act(() => openAppearance(`${HOST}:two`));
+  expect(currentAppearance().performance).toBe('auto');
+  act(() => openAppearance(`${HOST}:one`));
+  expect(currentAppearance().performance).toBe('light');
 });

@@ -12,7 +12,7 @@ import { isPaletteId } from './palettes';
  * `NEXA9-<palette>-<custom>-<intensity>-<artwork>-<mode>-<menu>`: the approved reference's
  * format, so a code made there is read here.
  */
-export type TransferredLook = Omit<Appearance, 'recent'>;
+export type TransferredLook = Omit<Appearance, 'recent' | 'performance'>;
 
 export function appearanceCode(look: TransferredLook): string {
   return [

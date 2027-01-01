@@ -22,7 +22,11 @@ import { setRuntimeVars } from './runtime-vars';
  */
 export type MenuLayout = 'tasks' | 'classic';
 
+export const PERFORMANCE_MODES = ['auto', 'full', 'light', 'max'] as const;
+export type PerformanceMode = (typeof PERFORMANCE_MODES)[number];
+
 export interface Appearance {
+  readonly performance: PerformanceMode;
   readonly palette: PaletteId;
   readonly custom: string;
   readonly strength: number;
@@ -36,6 +40,7 @@ export interface Appearance {
 export const RECENT_COLOURS = 6;
 
 export const DEFAULT_APPEARANCE: Appearance = {
+  performance: 'auto',
   palette: 'azure',
   custom: '#3666C9',
   strength: 50,
@@ -66,6 +71,8 @@ export function parseAppearance(raw: string | null): Appearance | null {
     )
       return null;
     return {
+      // A v1 record written before performance choices keeps every other preference.
+      performance: PERFORMANCE_MODES.find((mode) => mode === one['performance']) ?? 'auto',
       palette: one['palette'],
       custom: one['custom'].toUpperCase(),
       strength: clampStrength(one['strength']),
@@ -117,6 +124,7 @@ function write(key: string, value: Appearance): boolean {
 
 function paint(value: Appearance): void {
   const root = document.documentElement;
+  root.setAttribute('data-performance', value.performance);
   root.setAttribute('data-palette', value.palette);
   root.setAttribute('data-artwork', value.artwork ? 'on' : 'off');
   if (value.palette === 'custom') root.setAttribute('data-hue-family', hueFamily(value.custom));

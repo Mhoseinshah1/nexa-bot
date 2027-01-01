@@ -9,7 +9,7 @@ import {
 } from '../appearance/controls';
 import { PRESETS, isHexColour, pigment, readableShade, type Preset } from '../appearance/palettes';
 import { clearRuntimeVars, setRuntimeVars } from '../appearance/runtime-vars';
-import { DEFAULT_APPEARANCE, useAppearance } from '../appearance/store';
+import { DEFAULT_APPEARANCE, PERFORMANCE_MODES, useAppearance } from '../appearance/store';
 import { appearanceCode, readAppearanceCode } from '../appearance/transfer';
 import { applyWithUndo } from '../appearance/undo';
 import { formatNumber } from '../format';
@@ -152,6 +152,30 @@ export function AdminThemesPage() {
               </button>
             </div>
           </section>
+          <fieldset className="ap-pane ap-performance">
+            <legend>{t('web.ap_performance')}</legend>
+            <div className="ap-performance-options">
+              {PERFORMANCE_MODES.map((mode) => (
+                <label key={mode}>
+                  <input
+                    type="radio"
+                    name="performance"
+                    value={mode}
+                    checked={look.performance === mode}
+                    onChange={(event) =>
+                      applyWithUndo(
+                        { performance: mode },
+                        t(`web.ap_perf_${mode}`),
+                        event.currentTarget,
+                      )
+                    }
+                  />
+                  {t(`web.ap_perf_${mode}`)}
+                </label>
+              ))}
+            </div>
+            <p className="small muted">{t(`web.ap_perf_${look.performance}_hint`)}</p>
+          </fieldset>
         </div>
       </div>
       {moving && <Transfer control={moveButton.current} close={() => setMoving(false)} />}

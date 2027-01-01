@@ -11,6 +11,17 @@ export const WEB_FA_ADMIN_THEMES = {
   'web.ap_mode_light': 'روشن',
   'web.ap_mode_dark': 'تیره',
   'web.ap_mode_system': 'سیستم',
+  'web.ap_performance': 'عملکرد پنل',
+  'web.ap_perf_auto': 'خودکار',
+  'web.ap_perf_full': 'کامل',
+  'web.ap_perf_light': 'سبک',
+  'web.ap_perf_max': 'حداکثر سرعت',
+  'web.ap_perf_auto_hint': 'ظاهر پیش‌فرض پنل با رعایت تنظیمات حرکت و شفافیت دستگاه.',
+  'web.ap_perf_full_hint':
+    'شیشه، تصویر و حرکت کامل با رعایت تنظیمات دسترسی‌پذیری. فعلاً با حالت خودکار یکسان است.',
+  'web.ap_perf_light_hint':
+    'کارت‌های مات‌تر و حرکت کوتاه‌تر. محوشدگی فقط در بخش‌های محدود باقی می‌ماند.',
+  'web.ap_perf_max_hint': 'سطوح مات، بدون محوشدگی، تصویر زمینه و حرکت تزئینی.',
   'web.ap_mode_label': 'حالت نمایش',
   'web.ap_library': 'پالت رنگی',
   'web.ap_saved': 'ذخیرهٔ خودکار',
