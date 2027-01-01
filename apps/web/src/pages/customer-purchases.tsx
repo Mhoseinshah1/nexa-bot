@@ -1,3 +1,4 @@
+import { staleAfterError } from '../view-state';
 import { titleText } from '../digits';
 import { useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
@@ -77,7 +78,8 @@ export function CustomerPurchasesOverview({ route }: { route: Route }) {
   const currency = oneOf(CURRENCY_CODES, route.query.get('currency'));
   const query = useQuery({
     queryKey: ['reports', 'customer-purchases', selection, granularity ?? '', currency ?? ''],
-    queryFn: () => fetchCustomerPurchasesReport(selection, { granularity, currency }),
+    queryFn: ({ signal }) =>
+      fetchCustomerPurchasesReport(selection, { granularity, currency }, signal),
     enabled: rangeIsComplete(selection),
   });
   const data = query.data;
@@ -295,7 +297,8 @@ export function CustomerPurchasesTab({
     getNextPageParam: (last) => last.nextCursor,
   });
   const first = query.isSuccess ? query.data.pages[0] : undefined;
-  const rows = query.isSuccess ? query.data.pages.flatMap((one) => one.items) : [];
+  const pages = query.isSuccess || staleAfterError(query) ? query.data?.pages : undefined;
+  const rows = pages?.flatMap((one) => one.items) ?? [];
   const counted = (one: BusinessDomain) =>
     first?.totals.reduce((n, row) => n + (row.section === one ? row.orders : 0), 0) ?? 0;
   const readable = (['VPN', 'DIGITAL'] as const).filter(
@@ -343,7 +346,7 @@ export function CustomerPurchasesTab({
               />
             }
           >
-            <Purchases rows={rows} />
+            <Purchases rows={rows} disabled={!query.isSuccess} />
           </StateSwitch>
           {query.isSuccess && query.hasNextPage && (
             <div className="cp-filter">
@@ -422,7 +425,7 @@ function Totals({ totals }: { totals: CustomerPurchasesPage['totals'] }) {
 
 type Purchase = CustomerPurchasesPage['items'][number];
 
-function Purchases({ rows }: { rows: readonly Purchase[] }) {
+function Purchases({ rows, disabled }: { rows: readonly Purchase[]; disabled: boolean }) {
   const follow = useLinkHandler();
   const columns: readonly Column<Purchase>[] = [
     {
@@ -431,9 +434,13 @@ function Purchases({ rows }: { rows: readonly Purchase[] }) {
       wrap: true,
       render: (row) => (
         <>
-          <a className="strong" href={orderPath(row.section, row.orderId)} onClick={follow}>
-            {titleText(row.title)}
-          </a>
+          {disabled ? (
+            titleText(row.title)
+          ) : (
+            <a className="strong" href={orderPath(row.section, row.orderId)} onClick={follow}>
+              {titleText(row.title)}
+            </a>
+          )}
           <span className="muted small">
             {' '}
             {t(`web.profit_section_${row.section}`)}

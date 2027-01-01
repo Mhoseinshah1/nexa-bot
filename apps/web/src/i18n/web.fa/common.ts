@@ -245,7 +245,9 @@ export const WEB_FA_COMMON = {
   'web.dashboard_col_product': 'محصول',
   'web.dashboard_col_orders': 'تعداد',
   'web.dashboard_other_figures': 'سایر شاخص‌های دوره',
-  'web.dashboard_other_figures_hint': 'از گزارش خلاصه، هر پنج دقیقه یک بار.',
+  'web.dashboard_other_figures_hint': 'شاخص‌های تکمیلی از گزارش پنج‌دقیقه‌ای',
+  'web.dashboard_period_changed':
+    'بازهٔ گزارش تکمیلی متفاوت است. برای دریافت ارقام تازه، دوباره به‌روزرسانی کنید.',
   'web.dashboard_trial_services': 'سرویس آزمایشی',
   'web.dashboard_new_buyers': 'خریدار جدید',
   'web.dashboard_active_customers': 'مشتری فعال (اکنون)',

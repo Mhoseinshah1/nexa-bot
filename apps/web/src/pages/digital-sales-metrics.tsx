@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { fetchDigitalSales, type ReportRangeSelection } from '../api/client';
 import { DASHBOARD_SUMMARY_REFRESH_MS } from '@nexa/contracts';
 import { pollUnlessFinal } from '../polling';
+import { staleAfterError } from '../view-state';
 import { currencyLabel } from '../format';
 import { t } from '../i18n/web.fa';
 import { formatInstantIn, rangeIsComplete } from '../report-view';
@@ -15,7 +16,7 @@ export function useDigitalSalesMetrics(
 ) {
   return useQuery({
     queryKey: ['reports', 'digital-sales', selection],
-    queryFn: () => fetchDigitalSales(selection),
+    queryFn: ({ signal }) => fetchDigitalSales(selection, signal),
     enabled: permitted && rangeIsComplete(selection),
     refetchInterval: live ? pollUnlessFinal(DASHBOARD_SUMMARY_REFRESH_MS) : false,
   });
@@ -33,7 +34,7 @@ export function DigitalSalesCard({ query }: { query: ReturnType<typeof useDigita
     <Card
       title={t('web.digital_sales_metrics')}
       hint={
-        period && !query.isError
+        period && (query.isSuccess || staleAfterError(query))
           ? t('web.dashboard_updated_at') +
             ' ' +
             formatInstantIn(period.generatedAt, period.timezone, period.calendar)
@@ -41,6 +42,9 @@ export function DigitalSalesCard({ query }: { query: ReturnType<typeof useDigita
       }
     >
       <p className="muted small">{t('web.digital_sales_vpn_note')}</p>
+      {query.error instanceof Error && query.error.name === 'ZodError' && (
+        <p className="muted small">{t('web.digital_sales_unavailable')}</p>
+      )}
       <StateSwitch
         query={query}
         isEmpty={digitalSales?.totals.length === 0}

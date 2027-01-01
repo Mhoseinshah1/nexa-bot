@@ -2,7 +2,7 @@ import { persianDigits } from '../digits';
 import { DashboardRangeDialog } from './dashboard-range';
 import { DashRail } from '../workspace';
 import { DigitalSalesCard, useDigitalSalesMetrics } from './digital-sales-metrics';
-import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   DASHBOARD_OPERATIONS_REFRESH_MS,
@@ -13,6 +13,7 @@ import {
   type DashboardSummaryResponse,
   type MoneyComparison,
   type PaymentMethod,
+  type ReportPeriodResponse,
   type ReportProductRanking,
   type ReportComparisonIssue,
   type PermissionKey,
@@ -150,7 +151,7 @@ export function DashboardPage({
 
   const summary = useQuery({
     queryKey: ['dashboard', 'summary', selection],
-    queryFn: () => fetchDashboardSummary(selection),
+    queryFn: ({ signal }) => fetchDashboardSummary(selection, signal),
     enabled: superAdmin && complete,
     refetchInterval: pollUnlessFinal(DASHBOARD_SUMMARY_REFRESH_MS),
   });
@@ -189,7 +190,7 @@ export function DashboardPage({
   const needsCalendar = !complete || (summary.isError && !shownSummary);
   const calendar = useQuery({
     queryKey: ['dashboard', 'summary', { range: 'TODAY' }],
-    queryFn: () => fetchDashboardSummary({ range: 'TODAY' }),
+    queryFn: ({ signal }) => fetchDashboardSummary({ range: 'TODAY' }, signal),
     enabled: superAdmin && picking && needsCalendar,
   });
   const pickerSummary = !needsCalendar
@@ -214,8 +215,10 @@ export function DashboardPage({
     superAdmin &&
     complete &&
     shownSummary !== undefined &&
+    summary.isSuccess &&
     periodHasNothing(shownSummary) &&
     digitalSales.isSuccess &&
+    calendarWindow(shownSummary.period) === calendarWindow(digitalSales.data.period) &&
     digitalSales.data?.digitalSales?.totals.length === 0;
 
   // The shell keeps one scroller for every page, so a page left half-way down used to open
@@ -357,7 +360,11 @@ export function DashboardPage({
           )}
 
           {superAdmin && complete && (
-            <OtherFigures selection={selection} compare={compare} summary={shownSummary} />
+            <OtherFigures
+              selection={selection}
+              compare={compare}
+              summary={summary.isSuccess ? shownSummary : undefined}
+            />
           )}
         </>
       )}
@@ -1082,7 +1089,8 @@ function TopProducts({ selection }: { selection: ReportRangeSelection }) {
   const [by, setBy] = useState<ReportProductRanking>('REVENUE');
   const products = useQuery({
     queryKey: ['reports', 'products', selection, by, 1, TOP_PRODUCTS_SHOWN],
-    queryFn: () => fetchReportProducts(selection, { by, limit: TOP_PRODUCTS_SHOWN, page: 1 }),
+    queryFn: ({ signal }) =>
+      fetchReportProducts(selection, { by, limit: TOP_PRODUCTS_SHOWN, page: 1 }, signal),
     refetchInterval: pollUnlessFinal(BUSINESS_REFRESH_MS),
   });
   const onLink = useLinkHandler();
@@ -1156,7 +1164,7 @@ function MiniTile({ label, value }: { label: ReactNode; value: ReactNode }) {
 function FailureSummary({ selection }: { selection: ReportRangeSelection }) {
   const failures = useQuery({
     queryKey: ['reports', 'failures', selection],
-    queryFn: () => fetchReportFailures(selection),
+    queryFn: ({ signal }) => fetchReportFailures(selection, signal),
     refetchInterval: pollUnlessFinal(BUSINESS_REFRESH_MS),
   });
   const data = failures.data;
@@ -1196,6 +1204,19 @@ function FailureSummary({ selection }: { selection: ReportRangeSelection }) {
   );
 }
 
+// Snapshots taken at different instants of the same business day are compatible.
+// A change of timezone, calendar or either comparison window is not.
+function calendarWindow(period: ReportPeriodResponse) {
+  return JSON.stringify([
+    period.timezone,
+    period.calendar,
+    period.current.start,
+    period.current.end,
+    period.previous.start,
+    period.previous.end,
+  ]);
+}
+
 /**
  * The report figures the dashboard summary deliberately does not carry. New
  * buyers and active customers are scans no window bounds, so they stay on
@@ -1214,11 +1235,30 @@ function OtherFigures({
 }) {
   const report = useQuery({
     queryKey: ['reports', 'dashboard-extras', selection],
-    queryFn: () => fetchDashboardExtras(selection),
+    queryFn: ({ signal }) => fetchDashboardExtras(selection, signal),
     refetchInterval: pollUnlessFinal(BUSINESS_REFRESH_MS),
   });
   const onLink = useLinkHandler();
-  const data = shownData(report, queryState(report), report.data);
+  const snapshot = shownData(report, queryState(report), report.data);
+  const windowKey = summary && calendarWindow(summary.period);
+  const mismatch = snapshot && windowKey && calendarWindow(snapshot.period) !== windowKey;
+  const data = mismatch ? undefined : snapshot;
+  const retried = useRef<string | undefined>(undefined);
+  const { refetch, isFetching } = report;
+  useEffect(() => {
+    if (
+      !mismatch ||
+      !windowKey ||
+      isFetching ||
+      !snapshot ||
+      !summary ||
+      snapshot.period.generatedAt > summary.period.generatedAt ||
+      retried.current === windowKey
+    )
+      return;
+    retried.current = windowKey;
+    void refetch();
+  }, [mismatch, windowKey, isFetching, snapshot, summary, refetch]);
   const selected = summary?.selected;
   const count = (value: { current: number; previous: number }): ReactNode => (
     <span className="dash-figure">
@@ -1256,15 +1296,37 @@ function OtherFigures({
         </a>
       }
     >
+      {summary && selected && (
+        <>
+          <p className="small muted">
+            {t('web.dashboard_updated_at')}{' '}
+            {formatInstantIn(
+              summary.period.generatedAt,
+              summary.period.timezone,
+              summary.period.calendar,
+            )}
+          </p>
+          <KV
+            items={[
+              [
+                t('web.report_kpi_successful_orders'),
+                selected.successfulOrders ? count(selected.successfulOrders) : '—',
+              ],
+              [t('web.dashboard_discount'), selected.discount ? money(selected.discount) : '—'],
+            ]}
+          />
+        </>
+      )}
       <StateSwitch query={report}>
+        {mismatch && (
+          <p role="status">
+            {t(isFetching ? 'web.list_updating' : 'web.dashboard_period_changed')}
+          </p>
+        )}
         {data !== undefined && (
           <div className="dash-figures">
             <KV
               items={[
-                [
-                  t('web.report_kpi_successful_orders'),
-                  selected?.successfulOrders ? count(selected.successfulOrders) : '—',
-                ],
                 [t('web.report_kpi_new_services'), count(data.newServices)],
                 [t('web.dashboard_trial_services'), count(data.newTrialServices)],
                 [t('web.dashboard_new_buyers'), count(data.newBuyers)],
@@ -1275,7 +1337,6 @@ function OtherFigures({
                 [t('web.dashboard_active_customers'), <Num key="a" value={data.activeCustomers} />],
                 [t('web.report_kpi_topup'), money(data.walletTopup)],
                 [t('web.dashboard_topup_count'), count(data.walletTopupCount)],
-                [t('web.dashboard_discount'), selected?.discount ? money(selected.discount) : '—'],
               ]}
             />
           </div>

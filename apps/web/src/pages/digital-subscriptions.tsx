@@ -1,3 +1,4 @@
+import { staleAfterError } from '../view-state';
 import { titleText } from '../digits';
 import { memo, useMemo, useId, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -200,7 +201,7 @@ export function SubscriptionList({
     getNextPageParam: (last) => last.nextCursor,
   });
   const totals = page.isSuccess ? page.data.pages[0]?.totals : undefined;
-  const pages = page.isSuccess ? page.data.pages : undefined;
+  const pages = page.isSuccess || staleAfterError(page) ? page.data?.pages : undefined;
   const items = useMemo(() => pages?.flatMap((one) => one.items) ?? [], [pages]);
   // A different list must never reopen an action for the previous filter.
   const scope = JSON.stringify([filters.customerId, filters.search, state]);
@@ -254,7 +255,12 @@ export function SubscriptionList({
         isEmpty={items.length === 0}
         empty={<Empty title={t('web.dsub_empty')} hint={t('web.dsub_empty_hint')} />}
       >
-        <SubscriptionTable items={items} setChosen={setChosen} customerColumn={customerColumn} />
+        <SubscriptionTable
+          disabled={!page.isSuccess}
+          items={items}
+          setChosen={setChosen}
+          customerColumn={customerColumn}
+        />
       </StateSwitch>
       {page.isSuccess && page.hasNextPage && (
         <div className="row">
@@ -280,10 +286,12 @@ export function SubscriptionList({
 const SubscriptionTable = memo(function SubscriptionTable({
   items,
   setChosen,
+  disabled,
   customerColumn,
 }: {
   items: DigitalSubscription[];
   setChosen: (id: string) => void;
+  disabled: boolean;
   customerColumn: boolean;
 }) {
   const columns: readonly Column<DigitalSubscription>[] = [
@@ -291,7 +299,12 @@ const SubscriptionTable = memo(function SubscriptionTable({
       key: 'product',
       header: t('web.dsub_product'),
       render: (one) => (
-        <button type="button" className="link strong" onClick={() => setChosen(one.orderId)}>
+        <button
+          type="button"
+          disabled={disabled}
+          className="link strong"
+          onClick={() => setChosen(one.orderId)}
+        >
           {titleText(one.productTitle)}
         </button>
       ),
@@ -330,7 +343,9 @@ const SubscriptionTable = memo(function SubscriptionTable({
         caption={t('web.dsub_title')}
         rows={items}
         rowKey={(one) => one.orderId}
-        onRowActivate={(one) => setChosen(one.orderId)}
+        {...(disabled
+          ? {}
+          : { onRowActivate: (one: DigitalSubscription) => setChosen(one.orderId) })}
         columns={columns}
       />
     </Card>

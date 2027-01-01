@@ -4634,106 +4634,142 @@ function reportGet<T>(
   return authedGet(`${path}?${params.toString()}`, schema, { signal });
 }
 
-export function fetchDashboardExtras(s: ReportRangeSelection) {
-  return reportGet(REPORT_ROUTES.dashboardExtras, dashboardExtrasSchema, reportParams(s));
+export function fetchDashboardExtras(s: ReportRangeSelection, signal?: AbortSignal) {
+  return reportGet(REPORT_ROUTES.dashboardExtras, dashboardExtrasSchema, reportParams(s), signal);
 }
 
-// An omitted aggregate is unavailable, never evidence of zero sales.
-const digitalCardSchema = digitalSalesResponseSchema.partial({ digitalSales: true });
-export function fetchDigitalSales(s: ReportRangeSelection) {
-  return reportGet(CUSTOMER_PURCHASE_ROUTES.digitalSales, digitalCardSchema, reportParams(s));
+export function fetchDigitalSales(s: ReportRangeSelection, signal?: AbortSignal) {
+  return reportGet(
+    CUSTOMER_PURCHASE_ROUTES.digitalSales,
+    digitalSalesResponseSchema,
+    reportParams(s),
+    signal,
+  );
 }
 
-export function fetchReportSummary(s: ReportRangeSelection): Promise<ReportSummaryResponse> {
-  return reportGet(REPORT_ROUTES.summary, reportSummaryResponseSchema, reportParams(s));
+export function fetchReportSummary(
+  s: ReportRangeSelection,
+  signal?: AbortSignal,
+): Promise<ReportSummaryResponse> {
+  return reportGet(REPORT_ROUTES.summary, reportSummaryResponseSchema, reportParams(s), signal);
 }
 
 export function fetchReportTrend(
   s: ReportRangeSelection,
   metric: ReportTrendMetric,
+  signal?: AbortSignal,
 ): Promise<ReportTrendResponse> {
-  return reportGet(REPORT_ROUTES.trend, reportTrendResponseSchema, reportParams(s, { metric }));
+  return reportGet(
+    REPORT_ROUTES.trend,
+    reportTrendResponseSchema,
+    reportParams(s, { metric }),
+    signal,
+  );
 }
 
 export function fetchReportProducts(
   s: ReportRangeSelection,
   query: { by: ReportProductRanking; limit?: number; page?: number },
+  signal?: AbortSignal,
 ): Promise<ReportProductsResponse> {
   return reportGet(
     REPORT_ROUTES.products,
     reportProductsResponseSchema,
     reportParams(s, { by: query.by, limit: query.limit, page: query.page }),
+    signal,
   );
 }
 
-export function fetchReportServices(s: ReportRangeSelection): Promise<ReportServicesResponse> {
-  return reportGet(REPORT_ROUTES.services, reportServicesResponseSchema, reportParams(s));
+export function fetchReportServices(
+  s: ReportRangeSelection,
+  signal?: AbortSignal,
+): Promise<ReportServicesResponse> {
+  return reportGet(REPORT_ROUTES.services, reportServicesResponseSchema, reportParams(s), signal);
 }
 
 export function fetchReportInfrastructure(
   s: ReportRangeSelection,
+  signal?: AbortSignal,
 ): Promise<ReportInfrastructureResponse> {
   return reportGet(
     REPORT_ROUTES.infrastructure,
     reportInfrastructureResponseSchema,
     reportParams(s),
+    signal,
   );
 }
 
-export function fetchReportPayments(s: ReportRangeSelection): Promise<ReportPaymentsResponse> {
-  return reportGet(REPORT_ROUTES.payments, reportPaymentsResponseSchema, reportParams(s));
+export function fetchReportPayments(
+  s: ReportRangeSelection,
+  signal?: AbortSignal,
+): Promise<ReportPaymentsResponse> {
+  return reportGet(REPORT_ROUTES.payments, reportPaymentsResponseSchema, reportParams(s), signal);
 }
 
-export function fetchReportWallet(s: ReportRangeSelection): Promise<ReportWalletResponse> {
-  return reportGet(REPORT_ROUTES.wallet, reportWalletResponseSchema, reportParams(s));
+export function fetchReportWallet(
+  s: ReportRangeSelection,
+  signal?: AbortSignal,
+): Promise<ReportWalletResponse> {
+  return reportGet(REPORT_ROUTES.wallet, reportWalletResponseSchema, reportParams(s), signal);
 }
 
 /** Phase E2: the financial statement, bucketed by the granularity the page shows. */
 export function fetchReportFinancial(
   s: ReportRangeSelection,
   granularity: FinancialGranularity | undefined,
+  signal?: AbortSignal,
 ): Promise<ReportFinancialResponse> {
   return reportGet(
     REPORT_ROUTES.financial,
     reportFinancialResponseSchema,
     reportParams(s, { granularity }),
+    signal,
   );
 }
 
 export function fetchReportReferrals(
   s: ReportRangeSelection,
   query: { by: ReportReferrerRanking; limit?: number; page?: number },
+  signal?: AbortSignal,
 ): Promise<ReportReferralsResponse> {
   return reportGet(
     REPORT_ROUTES.referrals,
     reportReferralsResponseSchema,
     reportParams(s, { by: query.by, limit: query.limit, page: query.page }),
+    signal,
   );
 }
 
 export function fetchReportResellers(
   s: ReportRangeSelection,
   kind?: ResellerKind,
+  signal?: AbortSignal,
 ): Promise<ReportResellersResponse> {
   return reportGet(
     REPORT_ROUTES.resellers,
     reportResellersResponseSchema,
     reportParams(s, { kind }),
+    signal,
   );
 }
 
-export function fetchReportFailures(s: ReportRangeSelection): Promise<ReportFailuresResponse> {
-  return reportGet(REPORT_ROUTES.failures, reportFailuresResponseSchema, reportParams(s));
+export function fetchReportFailures(
+  s: ReportRangeSelection,
+  signal?: AbortSignal,
+): Promise<ReportFailuresResponse> {
+  return reportGet(REPORT_ROUTES.failures, reportFailuresResponseSchema, reportParams(s), signal);
 }
 
 export function fetchReportOrders(
   s: ReportRangeSelection,
   query: { purpose?: ReportOrderPurpose; productId?: string; cursor?: string },
+  signal?: AbortSignal,
 ): Promise<ReportOrdersResponse> {
   return reportGet(
     REPORT_ROUTES.orders,
     reportOrdersResponseSchema,
     reportParams(s, { purpose: query.purpose, productId: query.productId, cursor: query.cursor }),
+    signal,
   );
 }
 
@@ -4760,8 +4796,16 @@ export function reportExportUrl(
  * The owner's business summary for one period (`docs/web-redesign/dashboard.md`). The
  * reports' own range parameters, so a CUSTOM range is two tenant-calendar dates.
  */
-export function fetchDashboardSummary(s: ReportRangeSelection): Promise<DashboardSummaryResponse> {
-  return reportGet(DASHBOARD_ROUTES.summary, dashboardSummaryResponseSchema, reportParams(s));
+export function fetchDashboardSummary(
+  s: ReportRangeSelection,
+  signal?: AbortSignal,
+): Promise<DashboardSummaryResponse> {
+  return reportGet(
+    DASHBOARD_ROUTES.summary,
+    dashboardSummaryResponseSchema,
+    reportParams(s),
+    signal,
+  );
 }
 
 /** Fleet, provisioning lane and expiring services, NOW. A withheld section is `null`. */
@@ -7534,8 +7578,11 @@ import {
 } from '@nexa/contracts';
 
 /** W09, W10, W11: the growth tab of the reports page. */
-export function fetchGrowthReport(s: ReportRangeSelection): Promise<GrowthReport> {
-  return reportGet(GROWTH_ROUTES.report, growthReportSchema, reportParams(s));
+export function fetchGrowthReport(
+  s: ReportRangeSelection,
+  signal?: AbortSignal,
+): Promise<GrowthReport> {
+  return reportGet(GROWTH_ROUTES.report, growthReportSchema, reportParams(s), signal);
 }
 export function fetchGrowthSettings(): Promise<GrowthSettings> {
   return authedGet(GROWTH_ROUTES.settings, growthSettingsSchema);
@@ -7560,13 +7607,13 @@ export function setCampaignLink(
   return post(GROWTH_ROUTES.link.replace(':linkId', id), input, campaignLinkSchema);
 }
 
-export function fetchCostRules(cursor?: string) {
+export function fetchCostRules(cursor?: string, signal?: AbortSignal) {
   const query = cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`;
-  return authedGet(`${COST_ROUTES.rules}${query}`, costRulesPageSchema);
+  return authedGet(`${COST_ROUTES.rules}${query}`, costRulesPageSchema, { signal });
 }
 
-export function fetchHistoricalCostHistory() {
-  return authedGet(COST_ROUTES.estimateHistory, historicalCostHistorySchema);
+export function fetchHistoricalCostHistory(signal?: AbortSignal) {
+  return authedGet(COST_ROUTES.estimateHistory, historicalCostHistorySchema, { signal });
 }
 
 export function previewHistoricalCosts(input: HistoricalCostInput) {
@@ -7667,15 +7714,27 @@ export function fetchProfit(
     granularity: FinancialGranularity | undefined;
     currency: CurrencyCode | undefined;
   },
+  signal?: AbortSignal,
 ) {
-  return reportGet(PROFIT_ROUTES.report, profitReportSchema, reportParams(selection, query));
+  return reportGet(
+    PROFIT_ROUTES.report,
+    profitReportSchema,
+    reportParams(selection, query),
+    signal,
+  );
 }
 
 export function fetchOrdersWithoutCost(
   selection: ReportRangeSelection,
   query: { section: ProfitSection; currency: CurrencyCode; cursor: string | undefined },
+  signal?: AbortSignal,
 ) {
-  return reportGet(PROFIT_ROUTES.missing, profitMissingPageSchema, reportParams(selection, query));
+  return reportGet(
+    PROFIT_ROUTES.missing,
+    profitMissingPageSchema,
+    reportParams(selection, query),
+    signal,
+  );
 }
 
 export function fetchExpenses(
@@ -7753,11 +7812,13 @@ export function fetchCustomerPurchasesReport(
     granularity: FinancialGranularity | undefined;
     currency: CurrencyCode | undefined;
   },
+  signal?: AbortSignal,
 ) {
   return reportGet(
     CUSTOMER_PURCHASE_ROUTES.report,
     customerPurchasesReportSchema,
     reportParams(selection, query),
+    signal,
   );
 }
 
