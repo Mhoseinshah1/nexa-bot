@@ -500,7 +500,12 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       },
       ids: c.ids,
       context: {
-        build: async () => ({
+        build: async (_scope, customer, options) => ({
+          incidentSnapshot: await c.supportContext.incidentSnapshotFor(
+            tenantA,
+            customer,
+            options?.transcript?.findLast((line) => line.origin === 'INBOUND')?.text ?? '',
+          ),
           json: contextJson,
           aliases: new Map([...references.services.keys()].map((alias) => [alias, alias])),
           knowledgeAliases: new Map(),
@@ -1396,7 +1401,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       ],
       [
         {
-          label: '👤 پشتیبان انسانی',
+          label: '👤 گفت‌وگو با پشتیبان',
           url: null,
           callbackData: supportAiCallbackData('human', row!.id),
         },
@@ -4029,7 +4034,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(sent?.text).toContain('https://t.me/nexa_test_bot?start=support');
     expect(sent?.buttons?.flat().map((b) => b.label)).toEqual([
       '🤖 ورود به ربات',
-      '👤 پشتیبان انسانی',
+      '👤 گفت‌وگو با پشتیبان',
     ]);
   });
 });
