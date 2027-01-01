@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Cdp } from './cdp.mjs';
+import { captureReady } from './policy.mjs';
 
 export const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../..');
 export const API_PREFIX = '/api/admin/v1';
@@ -342,7 +343,14 @@ export async function openPage(cdp, page) {
     while (Date.now() < deadline) {
       await delay(150);
       if (inflight > 0 || Date.now() - lastActivity < 600) continue;
-      if ((await evaluate(`document.querySelectorAll('.skel').length`)) === 0) return true;
+      // A quiet network can precede React's first commit or the session response.
+      // Recheck the network after CDP returns, too: mounting starts more requests.
+      const state = await evaluate(`({
+        mounting: document.querySelector('#root')?.childElementCount === 0,
+        sessionPending: document.querySelector('.screen-loading') !== null,
+        skeletons: document.querySelectorAll('.skel').length
+      })`);
+      if (captureReady(state, inflight, Date.now() - lastActivity)) return true;
     }
     return false;
   };
