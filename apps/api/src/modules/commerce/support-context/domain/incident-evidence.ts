@@ -1,0 +1,239 @@
+import {
+  assistantAudienceSchema,
+  PAYMENT_GATEWAY_PROVIDERS,
+  isPublicCode,
+  type IncidentTarget,
+  type SupportAiDecision,
+} from '@nexa/contracts';
+import { answerScope } from './answer-scope.js';
+import { normalizePersian } from './persian-text.js';
+import { knowledgePlatformInText } from './knowledge-relevance.js';
+
+export interface IncidentEvidence {
+  readonly id: string;
+  readonly version: number;
+  readonly targets: readonly IncidentTarget[];
+  readonly audience: unknown;
+  readonly message: string;
+  readonly start: string;
+  readonly end: string | null;
+  readonly resolved: string | null;
+  readonly updated: string;
+}
+export interface OwnedService {
+  readonly id: string;
+  readonly panel: string;
+  readonly product: string | null;
+  readonly location: string | null;
+  readonly label: string;
+}
+export interface IncidentInputs {
+  readonly incidents: readonly IncidentEvidence[];
+  readonly services: readonly OwnedService[];
+  readonly gateways: readonly { provider: string; code: string; order: string | null }[];
+}
+export interface IncidentSnapshot {
+  readonly customerId: string | null;
+  readonly digest: string;
+  readonly filter?: IncidentFilter;
+}
+export const RECENT_RESOLUTION_MS = 24 * 3600_000;
+
+function matchesService(targets: readonly IncidentTarget[], service: OwnedService) {
+  return (
+    targets.length === 0 ||
+    targets.some(
+      ({ kind, ref }) =>
+        (kind === 'LOCATION' && service.location === ref.toLowerCase()) ||
+        (kind === 'PRODUCT' && service.product === ref.toLowerCase()) ||
+        (kind === 'PANEL' && service.panel === ref.toLowerCase()),
+    )
+  );
+}
+function serviceRegions(label: string) {
+  const regions = answerScope(label).countries;
+  return regions.length
+    ? regions
+    : label
+        .split(/[^A-Za-z]+/u)
+        .filter((s) => s.length === 2)
+        .map((s) => s.toUpperCase());
+}
+const overlaps = (expected: readonly string[], actual: readonly string[]) =>
+  !expected.length || actual.some((x) => expected.includes(x));
+// Keep only bounded, normalized selectors in the private job, never the customer's text.
+// The same filter is used again even when there were no incidents at generation time.
+export function incidentFilter(question: string) {
+  const query = normalizePersian(question);
+  const words = query.split(/[^a-z0-9_]+/u).map((w) => w.toUpperCase());
+  const providers = PAYMENT_GATEWAY_PROVIDERS.filter((g) => words.includes(g));
+  const alias = /ناو ?پیمنت|now payments/u.test(query)
+    ? 'NOWPAYMENTS'
+    : /تون ?پیز|تن ?پیز|ton pays/u.test(query)
+      ? 'TONPAYS'
+      : /کارت به کارت|واریز دستی/u.test(query)
+        ? 'MANUAL_TRANSFER'
+        : /استارز|telegram stars/u.test(query)
+          ? 'TELEGRAM_STARS'
+          : /تترا ?پی/u.test(query)
+            ? 'TETRAPAY'
+            : /ریالیت/u.test(query)
+              ? 'RIALIT'
+              : /سنترال ?پی/u.test(query)
+                ? 'CENTRALPAY'
+                : null;
+  const requested = [...new Set([...providers, ...(alias ? [alias] : [])])];
+  const codes = words.filter((w) => isPublicCode(w) && !requested.includes(w));
+  const payment = /درگاه|پرداخت|فاکتور|gateway|pardakht/u.test(query) || requested.length > 0;
+  return {
+    scope: answerScope(query),
+    platform: knowledgePlatformInText(query) ?? null,
+    payment,
+    requested,
+    codes: codes.slice(0, 2),
+    connection:
+      !query.trim() ||
+      /اتصال|وصل|قطع|اختلال|مشکل شبکه|سرور|کانکت|کندی|اینترنت|کار نمیکن|connect|vasl|ghat|server/u.test(
+        query,
+      ),
+  };
+}
+export type IncidentFilter = ReturnType<typeof incidentFilter>;
+export function isFilter(o: unknown): o is IncidentFilter {
+  if (!o || typeof o !== 'object') return false;
+  const f = o as IncidentFilter;
+  return (
+    typeof f.connection === 'boolean' &&
+    typeof f.payment === 'boolean' &&
+    [f.scope?.countries, f.scope?.apps, f.scope?.networks, f.codes, f.requested].every(
+      (a) => Array.isArray(a) && a.length <= 32 && a.every((v) => typeof v === 'string'),
+    )
+  );
+}
+export function unsafeIncidentText(text: string) {
+  return /https?:|@|رمز|کد ورود|شماره کارت|تضمین|حتما|قطعا|[0-9]+\s*(دقیقه|ساعت)|(?:تا |ظرف |حداکثر |بعد از ).{0,26}(?:دقیقه|ساعت|امشب|فردا|لحظات|زودی)|(?:برطرف|رفع|حل|وصل|برقرار|درست|عادی)\s*(?:شد|گردید|می ?ش|است|هست)|سالم|بدون مشکل|restored|resolved|online|\d+\s*(?:min|hour)/iu.test(
+    normalizePersian(text),
+  );
+}
+export function relevantIncidents(
+  input: IncidentInputs,
+  question: string | IncidentFilter,
+  now: Date,
+  limit: number,
+) {
+  const filter = typeof question === 'string' ? incidentFilter(question) : question;
+  const {
+    scope,
+    platform,
+    payment: isPayment,
+    connection: isConnection,
+    requested,
+    codes,
+  } = filter;
+  const serviceSet = input.services.filter((s) =>
+    overlaps(scope.countries, serviceRegions(s.label)),
+  );
+  const eligible = input.gateways.filter(
+    (g) =>
+      (!requested.length || requested.includes(g.provider)) &&
+      (!codes.length || (codes.length === 1 && (g.code === codes[0] || g.order === codes[0]))),
+  );
+  const routes = [...new Set(eligible.map((g) => g.provider))];
+  let clarify: string | null = null;
+  const facts: IncidentEvidence[] = [];
+  for (const row of input.incidents) {
+    const resolved = row.resolved !== null;
+    if (
+      resolved &&
+      ((!isConnection && !isPayment) ||
+        Date.parse(row.resolved!) <= now.getTime() - RECENT_RESOLUTION_MS)
+    )
+      continue;
+    const parsed = assistantAudienceSchema.safeParse(row.audience);
+    if (row.audience != null && !parsed.success) continue;
+    const audience = parsed.data;
+    const expires = audience
+      ? Date.parse(audience.reviewAt)
+      : Date.parse(row.updated) + RECENT_RESOLUTION_MS;
+    if (!resolved && expires <= now.getTime()) continue;
+    const hasGateway = row.targets.some((t) => t.kind === 'GATEWAY');
+    if (isPayment) {
+      if (!hasGateway || !row.targets.some((t) => t.kind === 'GATEWAY' && routes.includes(t.ref)))
+        continue;
+      if (routes.length !== 1 || requested.length > 1) {
+        clarify = 'در کدام روش پرداخت مشکل دارید؟';
+        continue;
+      }
+    } else {
+      if (!isConnection) continue;
+      const matching = serviceSet.filter(
+        (s) =>
+          matchesService(row.targets, s) &&
+          overlaps(audience?.countries ?? [], serviceRegions(s.label)),
+      );
+      if (!matching.length) continue;
+      if (serviceSet.length !== matching.length || scope.countries.length > 1) {
+        clarify = 'اتصال کدام سرویس را بررسی کنیم؟ فقط نام موقعیت آن را بفرمایید.';
+        continue;
+      }
+    }
+    if (audience) {
+      if (
+        (scope.apps.length && !overlaps(audience.apps, scope.apps)) ||
+        (scope.networks.length && !overlaps(audience.networks, scope.networks)) ||
+        (audience.platform && platform && platform !== audience.platform)
+      )
+        continue;
+      if (audience.networks.length && !scope.networks.length) {
+        clarify = 'از اینترنت کدام اپراتور استفاده می‌کنید؟';
+        continue;
+      }
+      if (audience.apps.length && !scope.apps.length) {
+        clarify = 'با کدام برنامه وصل می‌شوید؟';
+        continue;
+      }
+      if (audience.platform && !platform) {
+        clarify = 'سیستم‌عامل دستگاهتان چیست؟';
+        continue;
+      }
+    }
+    if (facts.length && facts[0]!.resolved === null && resolved) continue;
+    facts.push(row);
+    if (facts.length >= limit) break;
+  }
+  return {
+    facts,
+    clarify: facts.length ? null : clarify,
+    isPayment,
+    subjects: facts.length || clarify ? (isPayment ? eligible : serviceSet) : [],
+  };
+}
+
+// Only server-selected text is eligible for a live notice. A resolution never asserts that
+// the individual account is working, or reuses the superseded outage wording.
+export function incidentDecision(
+  selection: ReturnType<typeof relevantIncidents>,
+  question: string,
+): SupportAiDecision | undefined {
+  const current = selection.facts[0];
+  const resolved = current?.resolved != null;
+  if (!question || (!current && !selection.clarify)) return undefined;
+  const text =
+    selection.clarify ??
+    (resolved
+      ? selection.isPayment
+        ? 'اختلال گزارش‌شدهٔ درگاه رفع شده است. این خبر تأیید پرداخت شما نیست. بدون پرداخت دوباره، وضعیت فاکتور را بررسی کنید.'
+        : 'اختلال گزارش‌شده برای این سرویس رفع شده است. متأسفم که هنوز متصل نیستید. لطفاً فقط متن خطای فعلی را بدون لینک یا اطلاعات خصوصی بفرستید.'
+      : current!.message);
+  return {
+    decision: selection.clarify ? 'ASK_CLARIFYING_QUESTION' : 'REPLY',
+    replyText: text,
+    topic: selection.isPayment ? 'PAYMENT_HOWTO' : 'CONNECTION_TROUBLESHOOTING',
+    confidence: 'HIGH',
+    factRefs: [],
+    knowledgeRefs: [],
+    ticketAction: 'NONE',
+    summary: 'بررسی وضعیت مرتبط با پرسش مشتری',
+    intent: 'پیگیری وضعیت',
+  };
+}

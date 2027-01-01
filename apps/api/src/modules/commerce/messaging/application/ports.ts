@@ -938,5 +938,6 @@ export interface CustomerNotificationRepository {
     subjectId: string,
     now: Date,
     tx: TransactionScope,
+    claim?: { id: string; lease: Date | null },
   ): Promise<boolean>;
 }

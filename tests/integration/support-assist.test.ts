@@ -178,8 +178,20 @@ describe('Assist Mode (TB5)', () => {
             throw new Error('TB5 tests carry no image');
           },
         },
+        draftSourcesCurrent: async (_scope, draft, customer, tx) =>
+          c.supportContext.queuedIncidentsStillCurrent(
+            tenantA,
+            draft.incidentSnapshot,
+            customer,
+            tx,
+          ),
         context: {
-          build: async () => ({
+          build: async (_scope, customer) => ({
+            incidentSnapshot: await c.supportContext.incidentSnapshotFor(
+              tenantA,
+              customer,
+              'اتصال',
+            ),
             json: '{"services":[{"alias":"S1"}]}',
             aliases: new Map([['S1', 'سرویس user123']]),
             knowledgeAliases: new Map([
@@ -275,6 +287,39 @@ describe('Assist Mode (TB5)', () => {
     );
     return (rows.rows[0] as { n: number }).n;
   }
+
+  it.each(['edit', 'deletion', 'newer'])(
+    'AI-01: an inbound %s invalidates the draft before approval',
+    async (change) => {
+      const draft = await readyDraft();
+      if (change === 'newer') await customerSays(77, 'هلند');
+      else
+        await ctx.container.database.db.execute(
+          sql`UPDATE business_messages SET content_version=content_version+1, text=CASE WHEN ${change}='deletion' THEN NULL ELSE 'هلند' END, deleted_at=CASE WHEN ${change}='deletion' THEN now() ELSE NULL END WHERE conversation_id=${conversationId} AND origin='INBOUND'`,
+        );
+      await expect(
+        service.send(scopeA, operator, draft.id, {
+          idempotencyKey: key('mutated'),
+          text: 'بررسی اتصال',
+        }),
+      ).rejects.toMatchObject({ code: SUPPORT_ASSIST_ERROR_CODES.NOT_READY });
+      expect(await outboundCount()).toBe(0);
+    },
+  );
+
+  it('AI-01: an assist draft loses its approval on takeover and cannot re-enter the lane', async () => {
+    const draft = await readyDraft();
+    await ctx.container.database.db.execute(
+      sql`UPDATE business_conversations SET control_epoch=control_epoch+1 WHERE id=${conversationId}`,
+    );
+    await expect(
+      service.send(scopeA, operator, draft.id, {
+        idempotencyKey: key('stale'),
+        text: 'بررسی اتصال',
+      }),
+    ).rejects.toMatchObject({ code: SUPPORT_ASSIST_ERROR_CODES.NOT_READY });
+    expect(await outboundCount()).toBe(0);
+  });
 
   it('produces a draft and sends nothing by itself', async () => {
     const job = await service.request(scopeA, operator, {

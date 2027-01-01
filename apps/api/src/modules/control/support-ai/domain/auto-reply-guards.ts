@@ -1007,6 +1007,7 @@ export function isClosingAcknowledgement(text: string | null): boolean {
     .split(' ')
     .filter((word) => word !== '');
   if (words.length === 0 || words.length > 8) return false;
+  if (/^مال من (?:درست|حل) شد(?: مرسی| ممنون)?$/u.test(words.join(' '))) return true;
   if (words.some((word) => QUESTION_WORDS.has(word))) return false;
   const known = (word: string) =>
     THANKS_OR_OK.has(word) ||

@@ -392,6 +392,11 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
         build: async (_scope, forCustomer) => {
           builtFor.push(forCustomer);
           return {
+            incidentSnapshot: await ctx.container.supportContext.incidentSnapshotFor(
+              tenantA,
+              forCustomer,
+              'اتصال',
+            ),
             json:
               queuedKnowledge === undefined ? contextJson : JSON.stringify(queuedKnowledge.payload),
             aliases: new Map(
@@ -2343,6 +2348,32 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       }
     },
   );
+
+  it('AI-01: a new incident after generation supersedes the ticket notification at dispatch', async () => {
+    await enable();
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    await liveService();
+    const ticketId = await run('اتصال برقرار نمی‌شود');
+    const [reply] = await aiMessages(ticketId);
+    expect(reply).toBeDefined();
+    await db()
+      .execute(sql`INSERT INTO incidents (id,tenant_id,kind,severity,status,title,customer_message,started_at,created_at,updated_at)
+      VALUES (${c.ids.uuid()},${tenantA.tenantId},'INCIDENT','MAJOR','ACTIVE','test','در حال بررسی',now(),now(),now())`);
+    await db().execute(
+      sql`UPDATE customer_notifications SET next_attempt_at=NOW()-interval '1 second' WHERE state='PENDING' AND subject_id=${reply!.id}`,
+    );
+    await c.customerNotificationLoop.tick();
+    expect(telegramSent.filter((one) => one.url.endsWith('/sendMessage'))).toEqual([]);
+    expect(
+      (
+        await db().execute(
+          sql`SELECT state,send_started_at FROM customer_notifications WHERE kind='TICKET_REPLY' AND subject_id=${reply!.id}`,
+        )
+      ).rows,
+    ).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+    expect(await hold(ticketId)).toMatchObject({ state: 'HANDOFF_REQUIRED' });
+  });
 
   it('supersedes the queued ticket reply at the send stamp when its article is disabled', async () => {
     await enable();

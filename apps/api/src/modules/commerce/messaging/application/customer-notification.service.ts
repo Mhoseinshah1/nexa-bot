@@ -773,6 +773,8 @@ export function neverSentBackoffMs(attempts: number): number {
  * `ProvisionerLoop`'s structural guarantee — a failed Telegram send cannot reach a
  * business transaction — true for every kind rather than only for the subscription link.
  */
+class LostReplyClaim extends Error {}
+
 export class CustomerNotificationService {
   constructor(private readonly deps: CustomerNotificationDeps) {}
 
@@ -1836,15 +1838,20 @@ export class CustomerNotificationService {
           row.kind === 'TICKET_REPLY' &&
           (await this.deps.tickets?.canStampReplyNotification?.(scope, row.subjectId, tx)) === false
         ) {
-          return (await this.deps.notifications.supersedeUnsent(
-            scope,
-            row.kind,
-            row.subjectId,
-            sendStartedAt,
-            tx,
-          ))
-            ? 'superseded'
-            : 'lost';
+          // The ticket lock can outlast this worker's claim. Roll back *all* effects,
+          // including a new handoff hold, when a successor already owns the notification.
+          if (
+            !(await this.deps.notifications.supersedeUnsent(
+              scope,
+              row.kind,
+              row.subjectId,
+              this.deps.clock.now(),
+              tx,
+              { id: row.id, lease: row.nextAttemptAt },
+            ))
+          )
+            throw new LostReplyClaim();
+          return 'superseded';
         }
         // Acquiring the transaction and ticket lock can outlast the claim.
         sendStartedAt = this.deps.clock.now();
@@ -2137,6 +2144,7 @@ export class CustomerNotificationService {
             ? 'failed'
             : 'pending';
     } catch (error: unknown) {
+      if (error instanceof LostReplyClaim) return 'lost';
       /*
        * The lease stands and the row comes back later.
        *

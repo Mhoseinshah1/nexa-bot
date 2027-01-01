@@ -712,6 +712,31 @@ describe('durable troubleshooting service selection', () => {
     expect(await uow.run(otherBot, (tx) => repo.active(otherBot, thread, now, tx))).toBeNull();
   });
 
+  it('AI-03: personal recovery closes the verified customer episode only', async () => {
+    const episode = randomUUID(),
+      id = randomUUID(),
+      now = new Date();
+    await uow.run(tenantA, (tx) => repo.open(tenantA, thread, episode, now, tx));
+    await ctx.container.database.db.execute(sql`
+     INSERT INTO business_messages (id,tenant_id,conversation_id,telegram_message_id,origin,kind,text,sent_at,content_version)
+     VALUES (${id},${SEED_IDS.tenantA},${thread.threadId},3,'INBOUND','TEXT','مال من درست شد',${now.toISOString()}::timestamptz,1)`);
+    const at = new Date(now.getTime() + 1000);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(
+          tenantA,
+          thread,
+          episode,
+          { messageId: id, businessVersion: 1 },
+          1,
+          at,
+          tx,
+        ),
+      ),
+    ).toBe(true);
+    expect(await uow.run(tenantA, (tx) => repo.active(tenantA, thread, at, tx))).toBeNull();
+  });
+
   it('records only structured evidence from the latest owned message at its exact revision', async () => {
     const episode = randomUUID();
     const now = new Date();

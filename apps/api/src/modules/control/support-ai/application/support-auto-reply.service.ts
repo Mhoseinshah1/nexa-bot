@@ -623,6 +623,11 @@ export class SupportAutoReplyService {
       conversationId: conversation.id,
       transcript,
     });
+    job = {
+      ...job,
+      incidentSnapshot: context.incidentSnapshot,
+      ...(context.knowledgeStillCurrent ? { recheckEvidence: context.knowledgeStillCurrent } : {}),
+    };
     // Phase 4 PR-3: the owner's switches (tools off unless `support.ai.actions_enabled`).
     const tools = await this.toolSettings(scope);
     const { verdict: preflight, trigger } = await this.preflight(
@@ -844,6 +849,34 @@ export class SupportAutoReplyService {
           text: trigger.text,
           business: { telegramId: trigger.telegramMessageId, version: trigger.contentVersion },
         })) ?? null;
+    }
+    if (context.incidentReply && trigger?.kind === 'TEXT' && !asksPaymentStatus) {
+      const decision = context.incidentReply;
+      const message = await this.composeMessage(scope, tools, {
+        reply: decision.replyText,
+        extra: null,
+        actionButton: null,
+        feedback: false,
+      });
+      if (message === 'TOO_LONG')
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('reply_bounds', 'REPLY_OUT_OF_BOUNDS'),
+          null,
+          null,
+        );
+      return this.enqueue(
+        scope,
+        job,
+        decision,
+        null,
+        { knownAliases: new Set(), knownKnowledgeAliases: new Set() },
+        since,
+        undefined,
+        [],
+        { link: null, citedLabels: [], ...(message ? { message } : {}) },
+      );
     }
     if (followUp === 'INVITE') {
       const text = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.followupInvite);
@@ -2038,7 +2071,7 @@ export class SupportAutoReplyService {
           extra.tool === undefined ? {} : { toolAction: extra.tool.toolAction },
         );
       }
-      if (extra.knowledgeStillCurrent !== undefined && !(await extra.knowledgeStillCurrent(tx))) {
+      if ((await (extra.knowledgeStillCurrent ?? job.recheckEvidence)?.(tx)) === false) {
         // Stale output and its summary are no longer suitable evidence for handoff.
         return this.handOffChecked(
           scope,
@@ -2244,6 +2277,7 @@ export class SupportAutoReplyService {
           model: produced?.model ?? null,
           sentOutboundId: queued.row.id,
           knowledgeLabels,
+          incidentSnapshot: job.incidentSnapshot,
           knowledgeVersions:
             extra.tool?.toolAction === 'PAYMENT_STATUS' ? null : (extra.knowledgeVersions ?? null),
           knowledgeCited: extra.knowledgeCited ?? null,

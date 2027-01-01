@@ -1,3 +1,4 @@
+import type { SupportAiDecision } from '@nexa/contracts';
 import {
   assistantDispatchCanWrite,
   assistantDispatchEnded,
@@ -126,6 +127,8 @@ export interface SupportContextSource {
      * `knowledgeRefs` alias in these (hotfix 2026-10-06).
      */
     readonly knowledgeAliases?: ReadonlyMap<string, string>;
+    readonly incidentSnapshot?: unknown;
+    readonly incidentReply?: SupportAiDecision;
     readonly knowledgeStillCurrent?: (tx?: TransactionScope) => Promise<boolean>;
     readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[];
     readonly knowledgeArticleRevisions?: readonly SupportKnowledgeRevisionRef[];
@@ -242,6 +245,12 @@ export interface SupportAssistServiceDeps {
   readonly messages: Pick<BusinessMessageRepository, 'recent'>;
   /** D7: NEXA's delivered replies, which the transcript carries whether or not they echoed. */
   readonly outbound: Pick<BusinessOutboundRepository, 'deliveredSince'>;
+  readonly draftSourcesCurrent?: (
+    scope: ScopeContext,
+    draft: SupportAiJobRecord,
+    customerId: string | null,
+    tx: TransactionScope,
+  ) => Promise<boolean>;
   readonly sender: Pick<BusinessConversationService, 'enqueueHumanSend'>;
   readonly guard: PermissionGuard;
   readonly uow: UnitOfWork<TransactionScope>;
@@ -450,6 +459,12 @@ export class SupportAssistService {
       assist: true,
     });
 
+    const trigger = transcript.findLast((line) => line.origin === 'INBOUND');
+    const incidentSnapshot = {
+      ...(typeof context.incidentSnapshot === 'object' ? context.incidentSnapshot : {}),
+      sourceId: trigger?.id ?? null,
+      sourceVersion: trigger?.contentVersion ?? null,
+    };
     /*
      * TB6 — vision. Which customer images may go with this request, fetched OUTSIDE any
      * transaction through the tenant-scoped source. Every image considered ends with exactly
@@ -508,6 +523,8 @@ export class SupportAssistService {
         imagesInWindow,
         skipped,
         loaded,
+        incidentSnapshot,
+        conversation.controlEpoch,
       );
     }
 
@@ -605,6 +622,8 @@ export class SupportAssistService {
         imagesInWindow,
         skipped,
         loaded,
+        incidentSnapshot,
+        conversation.controlEpoch,
       );
     }
     const answered = result.outcome.outcome === 'OK' && result.step !== null;
@@ -670,6 +689,9 @@ export class SupportAssistService {
           {
             decision,
             factLabels,
+            incidentSnapshot,
+            knowledgeVersions: context.knowledgeVersions,
+            controlEpoch: conversation.controlEpoch,
             knowledgeLabels,
             reviewDueKnowledge: context.includesReviewDueKnowledge === true,
             provider: step.provider,
@@ -796,6 +818,8 @@ export class SupportAssistService {
     imagesInWindow: number,
     skipped: ReadonlyMap<string, SupportAiImageSkipReason>,
     loaded: ReadonlyMap<string, LoadedImage>,
+    incidentSnapshot: unknown,
+    controlEpoch: number,
   ): Promise<SupportAssistProduceResult> {
     return this.record(
       scope,
@@ -805,7 +829,7 @@ export class SupportAssistService {
         this.deps.jobs.markUnseenImageHandoff(
           scope,
           job.id,
-          { reason, imagesUnseen: imagesInWindow, now },
+          { reason, imagesUnseen: imagesInWindow, now, incidentSnapshot, controlEpoch },
           tx,
         ),
       this.imageWriter(scope, job.id, skipped, loaded, () => 'NOT_ANSWERED'),
@@ -909,6 +933,26 @@ export class SupportAssistService {
           tx,
         );
         inserted = true;
+      },
+      async (conversation, tx) => {
+        await this.deps.guard.check(scope, actor, SUPPORT_AI_ASSIST_PERMISSION, tx);
+        const current = await this.deps.jobs.findById(scope, draft.id, tx);
+        if (
+          current?.state !== 'READY' ||
+          !current.incidentSnapshot ||
+          typeof current.incidentSnapshot !== 'object' ||
+          !('draftEpoch' in current.incidentSnapshot) ||
+          current.incidentSnapshot.draftEpoch !== conversation.controlEpoch ||
+          !(await this.deps.jobs.draftTriggerCurrent(
+            scope,
+            conversation.id,
+            current.incidentSnapshot,
+            tx,
+          )) ||
+          (await this.deps.configs.get(scope, tx)).config.mode === 'OFF' ||
+          !(await this.deps.draftSourcesCurrent?.(scope, current, conversation.customerId, tx))
+        )
+          throw this.notReady();
       },
     );
     if (!inserted) {

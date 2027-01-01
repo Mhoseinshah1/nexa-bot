@@ -8,6 +8,8 @@ import {
   type TenantContext,
 } from '@nexa/contracts';
 import { CATALOGUE_FA, PAYMENT_METHOD_NAMES_FA, formatMoney } from '@nexa/i18n';
+import { incidentQuestion, followIncident } from '../domain/incident-followup.js';
+
 import type { SupportContextBuilder } from '../../../commerce/support-context/application/support-context.builder.js';
 import type { KnowledgeArticleFact } from '../../../commerce/support-context/application/ports.js';
 import type { KnowledgeQuery } from '../../../commerce/support-context/domain/knowledge-relevance.js';
@@ -59,11 +61,14 @@ export class TbSupportContextSource implements SupportContextSource {
       knowledgeAvailable,
       references,
       protectedValues,
+      incidentSnapshot,
+      incidentReply,
       knowledgeStillCurrent,
       knowledgeVersions,
       knowledgeArticleRevisions,
     } = await this.builder.build(tenantOf(scope), customerId, {
       query: await this.queryFor(scope, options),
+      question: incidentQuestion(options.transcript, options.query ?? ''),
       ...(options.assist === true ? { assist: true } : {}),
       ...(options.previewArticles === undefined
         ? {}
@@ -87,8 +92,11 @@ export class TbSupportContextSource implements SupportContextSource {
         return revision == null ? [] : [[alias, revision] as const];
       }),
     );
+    const notice = followIncident(incidentReply, options.transcript);
     return {
       json: JSON.stringify(payload),
+      ...(incidentSnapshot ? { incidentSnapshot } : {}),
+      ...(notice ? { incidentReply: notice } : {}),
       ...(protectedValues === undefined ? {} : { protectedValues }),
       aliases,
       knowledgeAliases,

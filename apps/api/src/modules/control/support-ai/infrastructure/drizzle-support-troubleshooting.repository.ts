@@ -1178,6 +1178,10 @@ export class DrizzleSupportTroubleshootingRepository {
             }),
         evidence: parsed.data,
         lastActivityAt: now,
+        // A customer's explicit recovery terminates only this locked, owned episode.
+        ...(recordedTroubleshootingStepResult(turn.text) === 'WORKED'
+          ? { ...emptyOffer, closedAt: now }
+          : {}),
         ...(changedSelection ? { failedStepSource: null } : {}),
         ...(failedStepSource === undefined ? {} : { failedStepSource }),
       },
