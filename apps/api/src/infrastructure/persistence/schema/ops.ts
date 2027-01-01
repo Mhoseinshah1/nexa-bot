@@ -68,6 +68,7 @@ export const incidents = pgTable(
     description: text('description').notNull().default(''),
     /** What customers read when an operator sends a notice; null means nothing to send. */
     customerMessage: text('customer_message'),
+    supportAudience: jsonb('support_audience'),
     stopSales: boolean('stop_sales').notNull().default(false),
     adminBanner: boolean('admin_banner').notNull().default(true),
     scheduledStartAt: timestamptz('scheduled_start_at'),

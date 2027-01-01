@@ -664,6 +664,7 @@ export const supportAiJobs = pgTable(
     model: text('model'),
     sentOutboundId: uuid('sent_outbound_id'),
     knowledgeVersions: jsonb('knowledge_versions'),
+    incidentSnapshot: jsonb('incident_snapshot'),
     /** Exact scoped versions named by an accepted decision, never model-supplied IDs. */
     knowledgeCited: jsonb('knowledge_cited'),
     /** Exact message versions needed by the last outbound authorization. */
@@ -874,6 +875,7 @@ export const supportAiTicketJobs = pgTable(
     /** The AI's message in the ticket (`ticket_messages.id`), when one was written. */
     replyMessageId: uuid('reply_message_id'),
     knowledgeVersions: jsonb('knowledge_versions'),
+    incidentSnapshot: jsonb('incident_snapshot'),
     /** Exact scoped versions named by an accepted decision, never model-supplied IDs. */
     knowledgeCited: jsonb('knowledge_cited'),
     /** Local, short-lived proof of the offered payment rows. It carries no codes or amounts. */
