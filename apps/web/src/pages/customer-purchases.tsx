@@ -1,3 +1,4 @@
+import { staleAfterError } from '../view-state';
 import { titleText } from '../digits';
 import { useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
@@ -77,9 +78,9 @@ export function CustomerPurchasesOverview({ route }: { route: Route }) {
   const currency = oneOf(CURRENCY_CODES, route.query.get('currency'));
   const query = useQuery({
     queryKey: ['reports', 'customer-purchases', selection, granularity ?? '', currency ?? ''],
-    queryFn: () => fetchCustomerPurchasesReport(selection, { granularity, currency }),
+    queryFn: ({ signal }) =>
+      fetchCustomerPurchasesReport(selection, { granularity, currency }, signal),
     enabled: rangeIsComplete(selection),
-    placeholderData: (previous) => previous,
   });
   const data = query.data;
   return (
@@ -98,6 +99,7 @@ export function CustomerPurchasesOverview({ route }: { route: Route }) {
           compare={false}
           defaultRange="LAST_30_DAYS"
         />
+        {query.isFetching && <span role="status">{t('web.list_updating')}</span>}
         <StateSwitch
           query={query}
           isEmpty={data !== undefined && data.orders === 0 && data.currencies.length === 0}
@@ -282,25 +284,29 @@ export function CustomerPurchasesTab({
   const [section, setSection] = useState<'ALL' | BusinessDomain>('ALL');
   const query = useInfiniteQuery({
     queryKey: ['customer-purchases', customerId, section],
-    queryFn: ({ pageParam }) =>
-      fetchCustomerPurchases(customerId, {
-        section,
-        ...(pageParam === null ? {} : { cursor: pageParam }),
-      }),
+    queryFn: ({ pageParam, signal }) =>
+      fetchCustomerPurchases(
+        customerId,
+        {
+          section,
+          ...(pageParam === null ? {} : { cursor: pageParam }),
+        },
+        signal,
+      ),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
-    placeholderData: (previous) => previous,
   });
-  const first = query.data?.pages[0];
-  const rows = query.data?.pages.flatMap((one) => one.items) ?? [];
+  const first = query.isSuccess ? query.data.pages[0] : undefined;
+  const pages = query.isSuccess || staleAfterError(query) ? query.data?.pages : undefined;
+  const rows = pages?.flatMap((one) => one.items) ?? [];
   const counted = (one: BusinessDomain) =>
     first?.totals.reduce((n, row) => n + (row.section === one ? row.orders : 0), 0) ?? 0;
   const readable = (['VPN', 'DIGITAL'] as const).filter(
-    (one) => !(first?.withheld ?? []).includes(one),
+    (one) => !(pages?.[0]?.withheld ?? []).includes(one),
   );
   return (
     <div className="cp-page">
-      {first?.withheld.map((one) => (
+      {pages?.[0]?.withheld.map((one) => (
         <Banner key={one} tone="info" slim>
           {t(`web.cp_withheld_${one}`)}
         </Banner>
@@ -308,7 +314,7 @@ export function CustomerPurchasesTab({
       {first !== undefined && <Totals totals={first.totals} />}
       {readable.length > 0 && (
         <Card title={t('web.cp_list')} hint={t('web.cp_list_hint')} tight>
-          {readable.length > 1 && (
+          {pages && readable.length > 1 && (
             <div className="cp-filter">
               <QuickFilters
                 label={t('web.profit_section')}
@@ -318,17 +324,18 @@ export function CustomerPurchasesTab({
                   {
                     key: 'ALL' as const,
                     label: t('web.all'),
-                    count: counted('VPN') + counted('DIGITAL'),
+                    ...(first && { count: counted('VPN') + counted('DIGITAL') }),
                   },
                   ...readable.map((one) => ({
                     key: one,
                     label: t(`web.profit_section_${one}`),
-                    count: counted(one),
+                    ...(first && { count: counted(one) }),
                   })),
                 ]}
               />
             </div>
           )}
+          {query.isFetching && <span role="status">{t('web.list_updating')}</span>}
           <StateSwitch
             query={query}
             isEmpty={rows.length === 0}
@@ -339,9 +346,9 @@ export function CustomerPurchasesTab({
               />
             }
           >
-            <Purchases rows={rows} />
+            <Purchases rows={rows} disabled={!query.isSuccess} />
           </StateSwitch>
-          {query.hasNextPage && (
+          {query.isSuccess && query.hasNextPage && (
             <div className="cp-filter">
               <Button
                 disabled={query.isFetchingNextPage}
@@ -418,7 +425,7 @@ function Totals({ totals }: { totals: CustomerPurchasesPage['totals'] }) {
 
 type Purchase = CustomerPurchasesPage['items'][number];
 
-function Purchases({ rows }: { rows: readonly Purchase[] }) {
+function Purchases({ rows, disabled }: { rows: readonly Purchase[]; disabled: boolean }) {
   const follow = useLinkHandler();
   const columns: readonly Column<Purchase>[] = [
     {
@@ -427,9 +434,13 @@ function Purchases({ rows }: { rows: readonly Purchase[] }) {
       wrap: true,
       render: (row) => (
         <>
-          <a className="strong" href={orderPath(row.section, row.orderId)} onClick={follow}>
-            {titleText(row.title)}
-          </a>
+          {disabled ? (
+            titleText(row.title)
+          ) : (
+            <a className="strong" href={orderPath(row.section, row.orderId)} onClick={follow}>
+              {titleText(row.title)}
+            </a>
+          )}
           <span className="muted small">
             {' '}
             {t(`web.profit_section_${row.section}`)}

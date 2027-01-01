@@ -9,15 +9,27 @@ import {
 } from '../appearance/controls';
 import { PRESETS, isHexColour, pigment, readableShade, type Preset } from '../appearance/palettes';
 import { clearRuntimeVars, setRuntimeVars } from '../appearance/runtime-vars';
-import { DEFAULT_APPEARANCE, useAppearance } from '../appearance/store';
+import {
+  DEFAULT_APPEARANCE,
+  PERFORMANCE_MODES,
+  useAppearance,
+  type PerformanceMode,
+} from '../appearance/store';
 import { appearanceCode, readAppearanceCode } from '../appearance/transfer';
 import { applyWithUndo } from '../appearance/undo';
 import { formatNumber } from '../format';
-import { t } from '../i18n/web.fa';
+import { t, type WebKey } from '../i18n/web.fa';
 import { navigate } from '../router';
 import { Icon } from '../ui/icons';
 import { Badge, PageHead } from '../ui/kit';
 import { Modal } from '../ui/overlays';
+
+const performanceCopy = {
+  auto: { label: 'web.ap_perf_auto', hint: 'web.ap_perf_auto_hint' },
+  full: { label: 'web.ap_perf_full', hint: 'web.ap_perf_full_hint' },
+  light: { label: 'web.ap_perf_light', hint: 'web.ap_perf_light_hint' },
+  max: { label: 'web.ap_perf_max', hint: 'web.ap_perf_max_hint' },
+} satisfies Record<PerformanceMode, { label: WebKey; hint: WebKey }>;
 
 /**
  * «ظاهر و قالب‌ها» (R11): the look of the Web Admin on this device, for this administrator.
@@ -152,6 +164,30 @@ export function AdminThemesPage() {
               </button>
             </div>
           </section>
+          <fieldset className="ap-pane ap-performance">
+            <legend>{t('web.ap_performance')}</legend>
+            <div className="ap-performance-options">
+              {PERFORMANCE_MODES.map((mode) => (
+                <label key={mode}>
+                  <input
+                    type="radio"
+                    name="performance"
+                    value={mode}
+                    checked={look.performance === mode}
+                    onChange={(event) =>
+                      applyWithUndo(
+                        { performance: mode },
+                        t(performanceCopy[mode].label),
+                        event.currentTarget,
+                      )
+                    }
+                  />
+                  {t(performanceCopy[mode].label)}
+                </label>
+              ))}
+            </div>
+            <p className="small muted">{t(performanceCopy[look.performance].hint)}</p>
+          </fieldset>
         </div>
       </div>
       {moving && <Transfer control={moveButton.current} close={() => setMoving(false)} />}

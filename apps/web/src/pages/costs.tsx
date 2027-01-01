@@ -181,7 +181,7 @@ export function CostRules({ mayEdit }: { mayEdit: boolean }) {
   const page = useQuery(
     keepPageWhileTurning({
       queryKey: ['costs', 'rules', cursor ?? null],
-      queryFn: () => fetchCostRules(cursor),
+      queryFn: ({ signal }) => fetchCostRules(cursor, signal),
     }),
   );
   const rows = page.data?.items ?? [];

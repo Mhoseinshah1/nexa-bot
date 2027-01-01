@@ -1,6 +1,7 @@
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import type { ReactElement } from 'react';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { PAYMENT_OPS_QUEUES, type PaymentAttentionResponse } from '@nexa/contracts';
 import { PaymentsPage, paymentsViews, queueCountsFor } from '../../apps/web/src/pages/payments';
 import { PaymentTimelineCard } from '../../apps/web/src/pages/payment-timeline';
@@ -575,4 +576,31 @@ it('does not expose review actions or status to a view-only operator even with c
   fireEvent.click(screen.getByText(t('web.payment_actions')));
   expect(screen.queryByText(t('web.payment_case_reviewed'), { exact: false })).toBeNull();
   expect(screen.queryByText(t('web.payment_case_reopen'))).toBeNull();
+});
+
+it('closes a selected payment preview when the refreshed page refuses access', async () => {
+  let queries!: QueryClient;
+  function List() {
+    queries = useQueryClient();
+    return <PaymentsPage route={routeOf()} denied={false} mayReconcile />;
+  }
+  stubApi(routes([gatewayRow({ state: 'FAILED', operations: ['ARCHIVE'] })]));
+  renderPage(<List />);
+  fireEvent.click(await screen.findByRole('checkbox', { name: t('web.export_select_row') }));
+  const group = screen.getByRole('group', { name: t('web.payment_selected_actions') });
+  fireEvent.click(within(group).getByRole('button', { name: t('web.payment_manage_archive') }));
+  expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  const api = stubApi([
+    {
+      url: '/payments',
+      status: 403,
+      body: { error: { kind: 'FORBIDDEN', code: 'denied', message: 'no', correlationId: 'c1' } },
+    },
+  ]);
+  await act(async () => {
+    await queries.invalidateQueries({ queryKey: ['payments'] });
+  });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.queryByRole('group', { name: t('web.payment_selected_actions') })).toBeNull();
+  expect(api.calls.some((c) => c.method === 'POST')).toBe(false);
 });

@@ -29,6 +29,7 @@ export function holdFor(bottomLine: number, naturalHeight: number): number {
 export function useScrollHold(
   scrollerId: string,
   changed: unknown,
+  scope?: string,
 ): {
   readonly hold: () => void;
   readonly release: () => void;
@@ -47,6 +48,33 @@ export function useScrollHold(
     const next = holdFor(target.current.bottomLine, natural);
     if (next !== heightRef.current) setHeight(next);
   };
+
+  useLayoutEffect(() => {
+    const el = scroller();
+    if (heightRef.current > 0) setHeight(0);
+    // A slow answer can resize the panel after the reader has moved on.
+    // Follow that movement without re-rendering on each scroll. Until the
+    // natural content reaches the new offset, removing the spacer would
+    // itself cause a jump.
+    const followScroll = () => {
+      if (!el || !target.current || Math.abs(el.scrollTop - target.current.top) < 1) return;
+      const top = el.scrollTop;
+      const bottomLine = top + el.clientHeight;
+      if (bottomLine > el.scrollHeight - heightRef.current) {
+        target.current = { top, bottomLine };
+        return;
+      }
+      target.current = null;
+      el.classList.remove('no-scroll-anchor');
+      setHeight(0);
+    };
+    el?.addEventListener('scroll', followScroll, { passive: true });
+    return () => {
+      el?.removeEventListener('scroll', followScroll);
+      if (target.current) el?.classList.remove('no-scroll-anchor');
+      target.current = null;
+    };
+  }, [scrollerId, scope]);
 
   // The swap rendered: keep the missing height before the browser paints the clamp.
   useLayoutEffect(() => {

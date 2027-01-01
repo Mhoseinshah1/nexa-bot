@@ -183,6 +183,7 @@ export interface BroadcastAudienceSnapshot {
 export type BroadcastPreparationError = 'snapshot_mismatch' | 'recipient_unavailable';
 
 export interface BroadcastRepository {
+  hasBroadcasts?(scope: TenantContext): Promise<boolean>;
   create(scope: TenantContext, draft: BroadcastDraftInput, tx: TransactionScope): Promise<void>;
   find(scope: TenantContext, id: string, tx?: unknown): Promise<BroadcastRecord | null>;
   /** Locks the row (`FOR UPDATE`) and reads it. */

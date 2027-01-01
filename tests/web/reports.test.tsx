@@ -1,5 +1,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import type { ReactElement } from 'react';
+import { onlineManager, useQuery } from '@tanstack/react-query';
+import { ReportRefresh } from '../../apps/web/src/pages/report-tools';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import {
   OWNER_ROLE_KEY,
@@ -170,7 +172,7 @@ describe('who sees business reports', () => {
     expect(api.calls.some((call) => call.url.includes('/reports/'))).toBe(false);
   });
 
-  it('answers /reports for a non-owner with the owner-only notice, and fetches nothing', () => {
+  it('answers /reports for a non-owner with the owner-only notice, and fetches nothing', async () => {
     const api = stubApi(BUSINESS_ROUTES);
     const resolved = resolve(
       { path: '/reports', query: new URLSearchParams() },
@@ -178,7 +180,9 @@ describe('who sees business reports', () => {
       ['finance'],
     );
     const view = renderPage(resolved.element as never);
-    expect(within(view.container).getByText('این گزارش فقط برای مالک است.')).toBeInTheDocument();
+    expect(
+      await within(view.container).findByText('این گزارش فقط برای مالک است.'),
+    ).toBeInTheDocument();
     expect(api.calls.some((call) => call.url.includes('/reports/'))).toBe(false);
   });
 });
@@ -190,6 +194,53 @@ describe('who sees business reports', () => {
  */
 
 describe('the report range and cadence', () => {
+  it('does not announce success when the refresh is paused offline', async () => {
+    const fetch = vi.fn(async () => 1);
+    function ActiveReport() {
+      useQuery({ queryKey: ['reports', 'profit'], queryFn: fetch });
+      return <ReportRefresh tab="profit" />;
+    }
+    const view = renderPage(<ActiveReport />);
+    const refresh = await screen.findByRole('button', { name: t('web.report_refresh') });
+    try {
+      onlineManager.setOnline(false);
+      fireEvent.click(refresh);
+      await screen.findByRole('button', { name: t('web.word_retry') });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText(t('web.report_refreshed'))).toBeNull();
+    } finally {
+      view.unmount();
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it('joins a pending report read and allows only one manual refresh at a time', async () => {
+    let finish!: () => void;
+    const fetch = vi.fn(
+      () =>
+        new Promise<number>((resolve) => {
+          finish = () => resolve(1);
+        }),
+    );
+    function ActiveReport() {
+      useQuery({ queryKey: ['reports', 'profit'], queryFn: fetch });
+      return <ReportRefresh tab="profit" />;
+    }
+    const view = renderPage(<ActiveReport />);
+    const busy = () => screen.getByRole('button', { name: t('web.report_refreshing') });
+    await waitFor(() => expect(busy()).toBeDisabled());
+    fireEvent.click(busy());
+    expect(fetch).toHaveBeenCalledTimes(1);
+    finish();
+    fireEvent.click(await screen.findByRole('button', { name: t('web.report_refresh') }));
+    expect(busy()).toBeDisabled();
+    fireEvent.click(busy());
+    expect(fetch).toHaveBeenCalledTimes(2);
+    finish();
+    await screen.findByRole('button', { name: t('web.report_refreshed') });
+    view.unmount();
+  });
+
   it('reads a range from the URL, and falls back on anything unknown', () => {
     expect(rangeFromRoute(route('range=LAST_7_DAYS'), 'TODAY')).toEqual({ range: 'LAST_7_DAYS' });
     expect(rangeFromRoute(route('range=nonsense'), 'TODAY')).toEqual({ range: 'TODAY' });
@@ -329,7 +380,10 @@ describe('the Reports page', () => {
     stubApi([
       ...BUSINESS_ROUTES,
       { url: '/reports/orders', body: { period: PERIOD, rows: [], nextCursor: null } },
-      { url: CUSTOMER_PURCHASE_ROUTES.report, body: digital },
+      {
+        url: CUSTOMER_PURCHASE_ROUTES.digitalSales,
+        body: { period: PERIOD, digitalSales: digital.digitalSales },
+      },
     ]);
     renderPage(
       <ReportsPage
@@ -445,6 +499,35 @@ describe('report exports and paging (WP12 review)', () => {
     expect(
       within(range).getByRole('button', { name: t('web.report_period_today') }),
     ).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('keeps the active purpose chip in place while replacing tall order rows on mobile', async () => {
+    stubApi([...BUSINESS_ROUTES, ORDERS_ROUTE]);
+    const sales = (range: string) => (
+      <main id="main">
+        <ReportsPage route={reportsRoute(range)} denied={false} />
+      </main>
+    );
+    const page = renderPage(sales('range=TODAY'));
+    await screen.findByRole('link', { name: 'Plan A' });
+    const main = screen.getByRole('main');
+    const chips = screen.getByRole('group', { name: t('web.report_col_purpose') });
+    const chip = within(chips).getByRole('button', { name: t('web.report_purpose_trial') });
+    // The loading state would clamp scrollTop to 1501, moving this chip by 98px.
+    main.scrollTop = 1599;
+    Object.defineProperties(main, {
+      clientHeight: { value: 800 },
+      scrollHeight: { value: 2301 },
+    });
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+    expect(chips.closest('.card')).toHaveClass('report-orders');
+    expect(chips.nextElementSibling).toHaveClass('skel');
+    expect(main.querySelector('.scroll-hold')).toHaveAttribute('height', '98');
+    expect(screen.queryByRole('link', { name: 'Plan A' })).toBeNull();
+    page.rerender(sales('range=YESTERDAY'));
+    expect(main.querySelector('.scroll-hold')).toBeNull();
+    expect(main).not.toHaveClass('no-scroll-anchor');
   });
 
   it('starts the orders drill-down over when the range changes, never paging the new range with an old cursor', async () => {

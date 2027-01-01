@@ -215,6 +215,28 @@ export class DrizzleRefundRepository implements RefundRepository {
     };
   }
 
+  async refundsForGuide(scope: TenantContext, ids: readonly PaymentId[]) {
+    const tenantId = requireTenantId(scope);
+    const result = new Map<PaymentId, RefundRecord[] | Error>();
+    if (!ids.length) return result;
+    const rows = await this.exec()
+      .select(COLUMNS)
+      .from(refunds)
+      .where(and(eq(refunds.tenantId, tenantId), inArray(refunds.paymentId, [...ids])));
+    for (const row of rows) {
+      const id = row.paymentId as PaymentId;
+      const records = result.get(id) ?? [];
+      if (records instanceof Error) continue;
+      try {
+        records.push(toRecord(row));
+        result.set(id, records);
+      } catch (error) {
+        result.set(id, error instanceof Error ? error : new Error('Invalid refund'));
+      }
+    }
+    return result;
+  }
+
   async listForPayment(
     scope: TenantContext,
     paymentId: PaymentId,

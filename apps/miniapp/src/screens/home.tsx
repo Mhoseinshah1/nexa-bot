@@ -49,70 +49,90 @@ function servicePriority(service: MiniAppServiceSummary, now: Date): number {
   return soon || (share !== null && share >= 0.9) ? 0 : 1;
 }
 
-export function Home() {
-  const { api, me, navigate, refreshMe } = useApp();
-  // Returning from a payment refreshes the displayed balance. A failed read keeps the snapshot.
-  useEffect(() => {
-    refreshMe().catch(() => undefined);
-  }, [refreshMe]);
-  const { loaded, reload } = useLoad(
-    () => api.get(MINIAPP_ROUTES.services, {}, miniAppServicesResponseSchema, 'page=0'),
-    [api],
-  );
-  useReloadWhenVisible(reload);
+// Mount the reads with their sections. Hidden sections have no request,
+// visibility listener or retry loop.
+function HomePending() {
+  const { api } = useApp();
   const payments = useLoad(
     () => api.get(MINIAPP_ROUTES.payments, {}, miniAppPaymentListSchema),
     [api],
   );
   useReloadWhenVisible(payments.reload);
+  return payments.loaded.state === 'ready' ? (
+    <PendingPayments first={payments.loaded.data} />
+  ) : null;
+}
+
+function HomeServices() {
+  const { api, navigate } = useApp();
+  const { loaded, reload } = useLoad(
+    () => api.get(MINIAPP_ROUTES.services, {}, miniAppServicesResponseSchema, 'page=0'),
+    [api],
+  );
+  useReloadWhenVisible(reload);
+  const now = new Date();
+  return (
+    <Loading loaded={loaded} reload={reload}>
+      {(page) => (
+        <section className="section home-services">
+          <div className="section-head">
+            <h2>{t('miniapp.home_my_services')}</h2>
+            {page.total > 0 && (
+              <button type="button" className="link" onClick={() => navigate({ name: 'services' })}>
+                {t('miniapp.home_all_services', { count: page.total })}
+              </button>
+            )}
+          </div>
+          {page.items.length === 0 ? (
+            <Card>
+              <p className="muted">{t('miniapp.home_no_services')}</p>
+            </Card>
+          ) : (
+            <div className="home-services-rail">
+              {[...page.items]
+                .sort((left, right) => servicePriority(left, now) - servicePriority(right, now))
+                .slice(0, 3)
+                .map((service) => (
+                  <ServiceCard
+                    key={service.id}
+                    service={service}
+                    now={now}
+                    tank
+                    onOpen={() => navigate({ name: 'service', serviceId: service.id })}
+                  />
+                ))}
+            </div>
+          )}
+        </section>
+      )}
+    </Loading>
+  );
+}
+
+function HomeTrial() {
+  const { navigate } = useApp();
   const trial = useTrialOffers();
+  if (trial.loaded.state !== 'ready' || !trial.loaded.data.offers.length) return null;
+  return (
+    <Button onClick={() => navigate({ name: 'trial' })}>{t('miniapp.home_shortcut_trial')}</Button>
+  );
+}
+
+export function Home({ refreshOnMount = true }: { refreshOnMount?: boolean }) {
+  const { me, navigate, refreshMe } = useApp();
+  // Boot already verified /me. Returning from a payment or another tab
+  // still reads the balance again, as does a return from the background.
+  useEffect(() => {
+    if (refreshOnMount) void refreshMe().catch(() => undefined);
+  }, [refreshMe, refreshOnMount]);
+  useReloadWhenVisible(() => void refreshMe().catch(() => undefined));
   const name = me.customer.firstName;
   const design = me.appearance?.design ?? DEFAULT_MINIAPP_DESIGN;
-  const now = new Date();
   const openStore = () => navigate({ name: 'store' });
 
   const sections: Record<MiniAppDesign['home'][number]['id'], ReactNode> = {
-    pending: payments.loaded.state === 'ready' && <PendingPayments first={payments.loaded.data} />,
-    services: (
-      <Loading loaded={loaded} reload={reload}>
-        {(page) => (
-          <section className="section home-services">
-            <div className="section-head">
-              <h2>{t('miniapp.home_my_services')}</h2>
-              {page.total > 0 && (
-                <button
-                  type="button"
-                  className="link"
-                  onClick={() => navigate({ name: 'services' })}
-                >
-                  {t('miniapp.home_all_services', { count: page.total })}
-                </button>
-              )}
-            </div>
-            {page.items.length === 0 ? (
-              <Card>
-                <p className="muted">{t('miniapp.home_no_services')}</p>
-              </Card>
-            ) : (
-              <div className="home-services-rail">
-                {[...page.items]
-                  .sort((left, right) => servicePriority(left, now) - servicePriority(right, now))
-                  .slice(0, 3)
-                  .map((service) => (
-                    <ServiceCard
-                      key={service.id}
-                      service={service}
-                      now={now}
-                      tank
-                      onOpen={() => navigate({ name: 'service', serviceId: service.id })}
-                    />
-                  ))}
-              </div>
-            )}
-          </section>
-        )}
-      </Loading>
-    ),
+    pending: <HomePending />,
+    services: <HomeServices />,
     banner: <HomeBanner />,
     vpn: (
       <section className="section home-store">
@@ -128,11 +148,7 @@ export function Home() {
             {t('miniapp.home_buy')}
           </Button>
         </Card>
-        {trial.loaded.state === 'ready' && trial.loaded.data.offers.length > 0 && (
-          <Button onClick={() => navigate({ name: 'trial' })}>
-            {t('miniapp.home_shortcut_trial')}
-          </Button>
-        )}
+        <HomeTrial />
       </section>
     ),
     digital: me.digitalShop && (

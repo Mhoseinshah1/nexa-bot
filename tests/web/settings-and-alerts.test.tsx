@@ -16,6 +16,27 @@ const settings = (rows: unknown[]) => [{ url: '/settings', body: { settings: row
 const reread = () => act(() => void window.dispatchEvent(new Event('visibilitychange')));
 
 describe('the settings screen', () => {
+  it('mounts only visited groups and reads the deletion preview in services', async () => {
+    const url = '/services/auto-delete/preview';
+    const api = stubApi([
+      ...settings([
+        setting({ key: 'sales.currency', value: 'IRT', configures: null }),
+        setting({ key: 'service.auto_delete.after_time_days', value: 7, configures: null }),
+      ]),
+      {
+        url,
+        body: { windowHours: 24, traffic: 3, time: 5, suspended: 2, total: 10, enabled: false },
+      },
+    ]);
+    renderPage(<SettingsPage mayEdit denied={false} />);
+    await openSettingsGroupOf('sales.currency');
+    expect(document.querySelectorAll('.settings-group')).toHaveLength(1);
+    expect(api.calls.filter((c) => c.url.includes(url))).toHaveLength(0);
+    await openSettingsGroupOf('service.auto_delete.after_time_days');
+    await waitFor(() => expect(api.calls.filter((c) => c.url.includes(url))).toHaveLength(1));
+    expect(document.querySelectorAll('.settings-group')).toHaveLength(2);
+  });
+
   /**
    * Owner revision 22 — several support accounts, with add, remove, reorder and
    * validate. None of those is expressible in a text field, which is why the

@@ -54,6 +54,12 @@ describe('digital sales in the profit report', () => {
       ['با هزینه · یک‌ماهه', 'دستهٔ با هزینه', '1200'],
       ['بی هزینه · یک‌ماهه', 'دستهٔ بی هزینه', '0'],
     ]);
+    // Excluding every order before pricing must keep the original currency choices.
+    const empty = await report({ section: 'VPN', currency: 'USD' });
+    expect(empty.currencies).toEqual(first.currencies);
+    expect(empty.currencies).toContain('IRT');
+    expect(empty.products).toEqual([]);
+    expect(empty.totals.orders).toBe(0);
     // A later edit of the variant's cost is not this sale's.
     await world.rows(sql`UPDATE dp_variants SET cost_amount = 999 WHERE id = ${known.variantId}`);
     expect((await report()).totals.directCost).toBe('800');
@@ -96,6 +102,36 @@ describe('digital sales in the profit report', () => {
       directCost: '400',
       grossProfit: '-400',
     });
+  });
+
+  it('keeps the page and timeline export equal for more than one line on a refunded order', async () => {
+    const token = await world.session(9002);
+    const order = await world.order(token, await world.variant('چند ردیف', { cost: 400 }));
+    await world.pay(token, order);
+    await world.refund(token, order);
+    // Today checkout creates one line, but the schema also admits historical multi-line orders.
+    await world.rows(sql`INSERT INTO dp_order_lines
+      SELECT (jsonb_populate_record(NULL::dp_order_lines,
+        to_jsonb(l) || jsonb_build_object('id', gen_random_uuid(), 'variant_title', 'another'))).*
+        FROM dp_order_lines l WHERE tenant_id = ${tenantA.tenantId} AND order_id = ${order}`);
+    const current = await report({ section: 'DIGITAL', granularity: 'DAY' });
+    const file = await ctx.container.reports.export(
+      tenantA,
+      world.owner,
+      { range: 'TODAY' },
+      'PROFIT',
+      'csv',
+      'DAY',
+    );
+    const [header = '', ...rows] = new TextDecoder().decode(file.bytes).trim().split('\r\n');
+    const columns = header.split(',');
+    const cell = (row: string, title: string) => row.split(',')[columns.indexOf(title)];
+    const digital = rows.find(
+      (row) => cell(row, 'بخش') === 'DIGITAL' && cell(row, 'واحد پول') === 'IRT',
+    );
+    expect(digital).toBeDefined();
+    expect(cell(digital!, 'هزینهٔ مستقیم')).toBe(current.totals.directCost);
+    expect(cell(digital!, 'سود نهایی')).toBe(current.totals.operatingProfit);
   });
 
   it('uses the buyer tier at checkout even if the product had no tier price and the tier was renamed', async () => {
@@ -247,6 +283,14 @@ describe('digital sales in the profit report', () => {
         { currency: 'USD', orders: 1, paidMinor: '75', refundedMinor: '0', netMinor: '75' },
       ],
     });
+    const compact = await ctx.container.reports.digitalSales(tenantA, world.owner, {
+      range: 'TODAY',
+    });
+    expect(compact.digitalSales).toEqual(mixed.digitalSales);
+    expect(Object.keys(compact).sort()).toEqual(['digitalSales', 'period']);
+    await expect(
+      ctx.container.reports.digitalSales(tenantA, nobody, { range: 'TODAY' }),
+    ).rejects.toThrow();
     expect(mixed.netMinor).toBe('75');
   });
 });

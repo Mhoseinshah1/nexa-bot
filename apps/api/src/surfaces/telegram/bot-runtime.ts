@@ -1008,9 +1008,23 @@ export class BotRuntime {
         : null;
     const navigationEdit =
       editTarget === null ? null : await state?.claimNavigationEdit(scope, actor, editTarget);
-    let sent =
+    const editing =
       editTarget !== null && navigationEdit !== 'BUSY'
-        ? await this.editOrSend(scope, editTarget, reply, asText)
+        ? this.editOrSend(scope, editTarget, reply, asText)
+        : null;
+    // The edit has started, and this turn's toast (including any alert) is
+    // final. Observe failures immediately but surface them only after the
+    // edit's normal recording, fallback and retry handling has completed.
+    const acknowledgement =
+      editing === null
+        ? null
+        : this.stopSpinner(scope, command, input.botInstanceId, reply.toast).then(
+            () => null,
+            (error: unknown) => ({ error }),
+          );
+    let sent =
+      editing !== null
+        ? await editing
         : reply.editOnly === true
           ? { outcome: 'REFUSED' as const, reason: 'NOT_EDITABLE' as const }
           : reply.welcomeImage !== undefined && this.deps.welcome !== undefined
@@ -1203,10 +1217,12 @@ export class BotRuntime {
       );
     }
 
-    // After the real answer, not before it. The spinner is cosmetic and its failure is
-    // silent; putting it first would let a slow acknowledgement delay the message the
-    // customer is actually waiting for.
-    await this.stopSpinner(scope, command, input.botInstanceId, reply.toast);
+    if (acknowledgement === null) {
+      await this.stopSpinner(scope, command, input.botInstanceId, reply.toast);
+    } else {
+      const failure = await acknowledgement;
+      if (failure !== null) throw failure.error;
+    }
 
     return {
       intent,

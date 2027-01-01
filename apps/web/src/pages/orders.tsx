@@ -261,14 +261,17 @@ export function OrdersPage({ route, denied }: { route: Route; denied: boolean })
   const orders = useQuery(
     keepPageWhileTurning({
       queryKey: ['orders', searchSignature, cursor ?? null],
-      queryFn: () =>
-        fetchOrders({
-          limit: LIST_PAGE_SIZE,
-          ...(oldest ? { chronology: 'oldest' } : {}),
-          ...(cursor === undefined ? {} : { cursor }),
-          ...(appliedState === null ? {} : { state: appliedState }),
-          ...(appliedSearch === '' ? {} : { q: appliedSearch }),
-        }),
+      queryFn: ({ signal }) =>
+        fetchOrders(
+          {
+            limit: LIST_PAGE_SIZE,
+            ...(oldest ? { chronology: 'oldest' } : {}),
+            ...(cursor === undefined ? {} : { cursor }),
+            ...(appliedState === null ? {} : { state: appliedState }),
+            ...(appliedSearch === '' ? {} : { q: appliedSearch }),
+          },
+          signal,
+        ),
       enabled: !denied,
     }),
   );

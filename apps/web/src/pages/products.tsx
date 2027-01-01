@@ -394,17 +394,20 @@ export function ProductsPage({
   const products = useQuery(
     keepPageWhileTurning({
       queryKey: ['products', searchSignature, cursor ?? null],
-      queryFn: () =>
-        fetchProducts({
-          // W1.8: ten rows a page on the keyset.
-          limit: LIST_PAGE_SIZE,
-          ...(cursor === undefined ? {} : { cursor }),
-          view: PRODUCT_VIEW_OF[viewTab],
-          ...(appliedStatus === null ? {} : { status: appliedStatus }),
-          ...(appliedAudience === null ? {} : { audience: appliedAudience }),
-          ...(appliedTitle === '' ? {} : { title: appliedTitle }),
-          ...(appliedCategory === '' ? {} : { categoryId: appliedCategory }),
-        }),
+      queryFn: ({ signal }) =>
+        fetchProducts(
+          {
+            // W1.8: ten rows a page on the keyset.
+            limit: LIST_PAGE_SIZE,
+            ...(cursor === undefined ? {} : { cursor }),
+            view: PRODUCT_VIEW_OF[viewTab],
+            ...(appliedStatus === null ? {} : { status: appliedStatus }),
+            ...(appliedAudience === null ? {} : { audience: appliedAudience }),
+            ...(appliedTitle === '' ? {} : { title: appliedTitle }),
+            ...(appliedCategory === '' ? {} : { categoryId: appliedCategory }),
+          },
+          signal,
+        ),
       enabled: !denied,
     }),
   );

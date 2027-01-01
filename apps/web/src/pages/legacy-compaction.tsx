@@ -1,3 +1,4 @@
+import { pollCompaction } from '../operation-polling';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -95,10 +96,7 @@ export function LegacyCompactionCard({ mayApply }: { mayApply: boolean }) {
   const status = useQuery({
     queryKey: ['legacy-compaction'],
     queryFn: fetchLegacyCompaction,
-    refetchInterval: (query) => {
-      const state = query.state.data?.run?.state;
-      return state !== undefined && state !== 'COMPLETED' && state !== 'FAILED' ? 5_000 : false;
-    },
+    refetchInterval: pollCompaction,
   });
   const request = useMutation({
     mutationFn: () => requestLegacyCompaction({ idempotencyKey: key.current({ phrase }), phrase }),

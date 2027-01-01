@@ -29,7 +29,7 @@ const PURGE_LIMIT = 5_000;
 export class PurchaseRecoveryService {
   constructor(
     private readonly deps: {
-      readonly repository: Pick<GrowthRepository, 'recoverable' | 'purge'>;
+      readonly repository: Pick<GrowthRepository, 'settings' | 'recoverable' | 'purge'>;
       readonly notifier: Pick<CustomerNotifier, 'notify'>;
       readonly scopeActivity: ScopeActivityReader;
       readonly uow: UnitOfWork<TransactionScope>;
@@ -53,8 +53,21 @@ export class PurchaseRecoveryService {
   ) {}
 
   async runOnce(scope: TenantContext): Promise<number> {
+    // A negative read only postpones newly enabled work until the next pass.
+    // The full query still rechecks the tenant, current rules and eligibility
+    // inside the protected transaction. Digital channels are independent of VPN.
+    const settings = await this.deps.repository.settings(scope);
+    if (!settings.recoveryEnabled) return 0;
     let queued = 0;
     for (const kind of RECOVERY_KINDS) {
+      if (
+        !settings.rules.some(
+          (rule) =>
+            rule.kind === kind &&
+            (rule.enabled || rule.digitalBot || rule.digitalMiniApp || rule.digitalWeb),
+        )
+      )
+        continue;
       queued += await this.deps.uow.run(scope, async (tx) => {
         if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 0;
         const now = this.deps.clock.now();

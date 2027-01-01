@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ActorContext, OperationalEventInput, TenantContext } from '@nexa/contracts';
 import { ReportAccess } from '../../apps/api/src/modules/commerce/reporting/application/report-access';
 import {
@@ -108,7 +108,14 @@ describe('reporting service rules', () => {
         comparisonHistoryIssues: async () => new Map(),
         salesTotals: async (_scope: unknown, window: { from: Date; to: Date }) => {
           windows.push(`${window.from.toISOString()}:${window.to.toISOString()}`);
-          return { sales: 0, renewals: 0, revenue: [] };
+          return {
+            sales: 0,
+            renewals: 0,
+            revenue: [],
+            successfulOrders: 1,
+            discount: [],
+            gross: [],
+          };
         },
         paymentFailures: async () => ({ failed: 0 }),
         salesTrendByPurpose: async () => new Map(),
@@ -117,6 +124,10 @@ describe('reporting service rules', () => {
         revenueCurrencies: async () => [],
         newCustomers: async () => 0,
         activeServices: async () => 0,
+        newServices: async () => ({ paid: 3, trial: 1 }),
+        newBuyerCounts: async () => ({ current: 2, previous: 1 }),
+        topups: async () => [],
+        activeCustomers: async () => 4,
         trend: async (_scope: unknown, metric: string, _currency: unknown, bounds: Date[]) => {
           if (metric === 'REVENUE')
             scanned.push(bounds.map((bound) => bound.toISOString()).join(','));
@@ -140,6 +151,21 @@ describe('reporting service rules', () => {
     expect(new Set(windows).size).toBe(4);
     expect(scanned).toHaveLength(3);
     expect(new Set(scanned).size).toBe(3);
+    for (const range of ['TODAY', 'YESTERDAY', 'LAST_7_DAYS', 'THIS_MONTH', 'CUSTOM'] as const) {
+      const request =
+        range === 'CUSTOM' ? { range, from: '1405-06-01', to: '1405-06-10' } : { range };
+      windows.length = 0;
+      const dashboard = await service.dashboard(scope, actor, request);
+      const n = windows.length;
+      const extras = await service.dashboardExtras(scope, actor, request);
+      expect(windows).toHaveLength(n);
+      const full = await service.summary(scope, actor, request);
+      expect(windows).toHaveLength(n + 2);
+      expect(dashboard.selected.discount).toEqual(full.discount);
+      expect(dashboard.selected.successfulOrders).toEqual(full.successfulOrders);
+      expect(full).toMatchObject(extras);
+      expect(extras.newBuyers).toEqual({ current: 2, previous: 1 });
+    }
   });
 
   it('cuts the previous trend like for like: no figure after its effective end, none read past it', async () => {
@@ -179,6 +205,61 @@ describe('reporting service rules', () => {
     expect(values.slice(11)).toEqual(Array(13).fill(null));
     // And the current side stops at now exactly as before.
     expect(body.current.map((bucket) => bucket.value).slice(11)).toEqual(Array(13).fill(null));
+  });
+
+  it('drops a disconnected profit export in line and completes the admitted export and alert', async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const facts = vi.fn(async () => {
+      await pending;
+      return { sales: [], refunds: [], credits: [], expenses: [], gifts: [] };
+    });
+    const dataExported = vi.fn(async () => undefined);
+    const authorize = vi.fn(async () => undefined);
+    const service = new ReportingService({
+      access: { authorize } as never,
+      repository: {} as never,
+      periods: new IntlReportPeriodResolver(),
+      presentation: {
+        presentationFor: async () => ({ timezone: 'Asia/Tehran', calendar: 'jalali' }),
+      },
+      salesCurrency: { salesCurrency: async () => 'IRT' },
+      writer: { csv: () => new Uint8Array(1) } as never,
+      profit: { facts } as never,
+      profitCapacity: { poolSize: 3, waitMs: 5000 },
+      ownerAlerts: { dataExported } as never,
+      customerPurchases: undefined as never,
+      expenses: undefined as never,
+      clock: { now: () => new Date('2026-09-25T07:00:00Z') },
+    });
+    const download = (signal: AbortSignal) =>
+      service.export(
+        scope,
+        actor,
+        { range: 'TODAY' },
+        'PROFIT',
+        'csv',
+        undefined,
+        undefined,
+        signal,
+      );
+    const active = new AbortController();
+    const waiting = new AbortController();
+    const first = download(active.signal);
+    await vi.waitFor(() => expect(facts).toHaveBeenCalledTimes(1));
+    const second = download(waiting.signal);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    active.abort();
+    waiting.abort();
+    await expect(second).rejects.toMatchObject({ code: 'control.report_busy' });
+    finish();
+    expect((await first).bytes).toHaveLength(1);
+    expect(authorize).toHaveBeenCalledTimes(2);
+    expect(facts).toHaveBeenCalledTimes(1);
+    expect(facts).toHaveBeenCalledWith(scope, expect.any(Array), 'timeline', undefined);
+    expect(dataExported).toHaveBeenCalledTimes(1);
   });
 
   it('names export files by the tenant-calendar range, with no identifier', () => {

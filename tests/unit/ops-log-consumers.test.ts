@@ -940,8 +940,10 @@ describe('the nightly report’s time and day', () => {
     now: { current: Date },
     settings: Record<string, unknown>,
     scheduleOffsetMs?: () => number,
+    race = false,
   ) {
     const posted = new Set<string>();
+    const lookups: number[] = [];
     const queued: { dedupeKey: string; logType: string; windowStart?: Date }[] = [];
     const reads: { start: Date; end: Date; previousStart: Date; previousEnd: Date }[] = [];
     const clock: Clock = { now: () => now.current };
@@ -953,7 +955,10 @@ describe('the nightly report’s time and day', () => {
       } as never,
       scopeActivity: { scopeIsActive: async () => true } as never,
       reader: {
-        alreadyPosted: async (_s: unknown, key: string) => posted.has(key),
+        postedKeys: async (_s: unknown, keys: string[]) => {
+          lookups.push(keys.length);
+          return new Set(keys.filter((key) => posted.has(key)));
+        },
         read: async (_s: unknown, window: (typeof reads)[number]) => {
           reads.push(window);
           const { day: _day, ...rest } = reportData();
@@ -963,8 +968,9 @@ describe('the nightly report’s time and day', () => {
       lane: {
         queue: async (_scope, input) => {
           posted.add(input.dedupeKey);
+          if (race && posted.size === 2) return { created: false };
           queued.push({ dedupeKey: input.dedupeKey, logType: String(input.logType) });
-          return undefined;
+          return { created: true };
         },
       },
       words,
@@ -976,13 +982,34 @@ describe('the nightly report’s time and day', () => {
       periods,
       clock,
     });
-    return { reporter, queued, reads };
+    return { reporter, queued, reads, lookups };
   }
   const DEFAULTS: Record<string, unknown> = {
     'ops.log.disabled_types': [],
     'ops.log.nightly_report_time': '00:05',
     'sales.currency': 'IRT',
   };
+
+  it('counts only newly queued reports when another worker wins after the recheck', async () => {
+    const { reporter, queued } = service(
+      { current: new Date('2026-10-12T20:35:00Z') },
+      {},
+      undefined,
+      true,
+    );
+    expect(await reporter.runOnce(SCOPE)).toBe(2);
+    expect(queued).toHaveLength(2);
+    expect(await reporter.runOnce(SCOPE)).toBe(0);
+  });
+
+  it('checks all enabled keys together before and after the read, once on a settled pass', async () => {
+    const { reporter, lookups, reads } = service({ current: new Date('2026-10-12T20:35:00Z') }, {});
+    expect(await reporter.runOnce(SCOPE)).toBe(3);
+    expect(lookups).toEqual([3, 3]);
+    expect(await reporter.runOnce(SCOPE)).toBe(0);
+    expect(lookups).toEqual([3, 3, 3]);
+    expect(reads).toHaveLength(1);
+  });
 
   it('phase 6A: a hosted bot’s report comes its own stable minutes after the configured time', async () => {
     const now = { current: new Date('2026-10-12T20:35:00Z') }; // 00:05 Tehran

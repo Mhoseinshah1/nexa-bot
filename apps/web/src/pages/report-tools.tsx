@@ -1,11 +1,12 @@
-import { useState, useRef, useEffect, type FormEvent } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useState, useEffect, type FormEvent } from 'react';
+import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import type { ReportRange } from '@nexa/contracts';
 import type { ReportRangeSelection } from '../api/client';
 import { setQueries, type Route } from '../router';
 import { latinDigits } from '../ui/jalali';
 import { Icon } from '../ui/icons';
 import { t } from '../i18n/web.fa';
+import { finalAnswer } from '../polling';
 import { REPORT_RANGE_LABELS } from '../report-view';
 
 const quick = [
@@ -234,24 +235,41 @@ export function ReportTools({
   );
 }
 
-export function ReportRefresh({ tab }: { tab: string }) {
+export function ReportRefresh({ tab, disabled = false }: { tab: string; disabled?: boolean }) {
   const client = useQueryClient();
   const [state, set] = useState('idle');
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const queryKey = [tab === 'growth' || tab === 'costs' ? tab : 'reports'];
+  const fetching = useIsFetching({ queryKey }) > 0;
+  const busy = state === 'busy' || fetching;
+  useEffect(() => {
+    if (state !== 'done' && state !== 'error') return;
+    const timer = window.setTimeout(() => set('idle'), 1800);
+    return () => window.clearTimeout(timer);
+  }, [state]);
   const refresh = async () => {
-    window.clearTimeout(timer.current);
     set('busy');
     try {
-      await client.invalidateQueries(
-        { queryKey: [tab === 'growth' || tab === 'costs' ? tab : 'reports'] },
-        { throwOnError: true },
+      // A paused or disabled read can resolve without receiving any data.
+      const active = client.getQueryCache().findAll({ queryKey, type: 'active' });
+      const counts = new Map(
+        active.filter((q) => !finalAnswer(q.state.error)).map((q) => [q, q.state.dataUpdateCount]),
       );
-      set('done');
+      await client.refetchQueries(
+        { queryKey, type: 'active', predicate: (q) => counts.has(q) },
+        { throwOnError: true, cancelRefetch: false },
+      );
+      const fresh =
+        active.length > 0 &&
+        active.every(
+          (q) =>
+            q.isActive() &&
+            q.state.status === 'success' &&
+            q.state.dataUpdateCount > (counts.get(q) ?? Infinity),
+        );
+      set(fresh ? 'done' : 'error');
     } catch {
       set('error');
     }
-    timer.current = window.setTimeout(() => set('idle'), 1800);
   };
   return (
     <button
@@ -259,13 +277,13 @@ export function ReportRefresh({ tab }: { tab: string }) {
       className="btn sm rt-refresh"
       aria-live="polite"
       onClick={() => void refresh()}
-      disabled={state === 'busy'}
+      disabled={disabled || busy}
     >
-      <Icon name={state === 'done' ? 'check' : 'refresh'} size={15} />
-      {state === 'done'
-        ? t('web.report_refreshed')
-        : state === 'busy'
-          ? t('web.report_refreshing')
+      <Icon name={!busy && state === 'done' ? 'check' : 'refresh'} size={15} />
+      {busy
+        ? t('web.report_refreshing')
+        : state === 'done'
+          ? t('web.report_refreshed')
           : state === 'error'
             ? t('web.word_retry')
             : t('web.report_refresh')}

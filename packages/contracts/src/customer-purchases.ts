@@ -79,6 +79,8 @@ export const CUSTOMER_PURCHASE_ROUTES = {
   customer: (id: string) => `/users/${encodeURIComponent(id)}/purchases`,
   /** Every customer's, over a period (the owner's, as every financial report). */
   report: '/reports/customer-purchases',
+  /** Same owner gate and effective window, without chart or customer detail. */
+  digitalSales: '/reports/digital-sales',
 } as const;
 
 const count = z.number().int().nonnegative();
@@ -183,3 +185,8 @@ export const customerPurchasesReportSchema = z.strictObject({
     .max(CUSTOMER_PURCHASES_TOP),
 });
 export type CustomerPurchasesReport = z.infer<typeof customerPurchasesReportSchema>;
+
+export const digitalSalesResponseSchema = customerPurchasesReportSchema
+  .pick({ period: true, digitalSales: true })
+  .required();
+export type DigitalSalesResponse = z.infer<typeof digitalSalesResponseSchema>;

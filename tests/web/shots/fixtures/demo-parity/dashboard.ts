@@ -1,6 +1,6 @@
 import {
   PAYMENT_OPS_QUEUES,
-  customerPurchasesReportSchema,
+  digitalSalesResponseSchema,
   dashboardOperationsResponseSchema,
   dashboardSummaryResponseSchema,
   navCountersResponseSchema,
@@ -8,7 +8,7 @@ import {
   paymentAttentionResponseSchema,
   reportFailuresResponseSchema,
   reportProductsResponseSchema,
-  reportSummaryResponseSchema,
+  dashboardExtrasSchema,
   systemDiagnosticsResponseSchema,
   systemReadinessResponseSchema,
 } from '@nexa/contracts';
@@ -236,18 +236,9 @@ const CONDITIONS = [
   ['payments.gateway_inquiry_failing', 'WARN', 'The gateway inquiry is failing.', 1800],
 ] as const;
 
-const EMPTY_DIGITAL_SALES = fixture('/reports/customer-purchases', customerPurchasesReportSchema, {
+const EMPTY_DIGITAL_SALES = fixture('/reports/digital-sales', digitalSalesResponseSchema, {
   period: REPORT_PERIOD,
-  granularity: 'DAY',
-  currency: 'IRT',
-  currencies: [],
-  buyers: { total: 0, vpnOnly: 0, digitalOnly: 0, both: 0 },
-  orders: 0,
-  netMinor: '0',
-  averageMinor: null,
   digitalSales: { buyers: 0, totals: [] },
-  buckets: [],
-  top: [],
 });
 
 export const DEMO_DASHBOARD: readonly ShotFixture[] = [
@@ -332,21 +323,13 @@ export const DEMO_DASHBOARD: readonly ShotFixture[] = [
     },
     { query: { scope: 'MANAGEMENT_CONDITIONS', open: 'true' } },
   ),
-  fixture('/reports/summary', reportSummaryResponseSchema, {
+  fixture('/reports/summary/dashboard', dashboardExtrasSchema, {
     period: REPORT_PERIOD,
-    sales: count(1360, 1256),
-    revenue: irt(sum(REVENUE_CURRENT), sum(REVENUE_PREVIOUS)),
-    grossValue: irt(sum(REVENUE_CURRENT) + 18_400_000, sum(REVENUE_PREVIOUS)),
-    discount: irt(18_400_000, 15_200_000),
-    successfulOrders: count(1180, 1094),
-    newUsers: count(612, 561),
     newBuyers: count(260, 277),
     newServices: count(940, 839),
     newTrialServices: count(210, 219),
-    renewals: count(1094, 960),
     walletTopupCount: count(380, 362),
     walletTopup: irt(312_500_000, 281_000_000),
-    activeServices: 37,
     activeCustomers: 2074,
   }),
   fixture('/reports/products', reportProductsResponseSchema, {
@@ -464,21 +447,13 @@ export const DEMO_DASHBOARD_EMPTY: readonly ShotFixture[] = [
     { events: [], nextCursor: null },
     { query: { scope: 'MANAGEMENT_CONDITIONS', open: 'true' } },
   ),
-  fixture('/reports/summary', reportSummaryResponseSchema, {
+  fixture('/reports/summary/dashboard', dashboardExtrasSchema, {
     period: REPORT_PERIOD,
-    sales: count(0, 0),
-    revenue: [],
-    grossValue: [],
-    discount: [],
-    successfulOrders: count(0, 0),
-    newUsers: count(0, 0),
     newBuyers: count(0, 0),
     newServices: count(0, 0),
     newTrialServices: count(0, 0),
-    renewals: count(0, 0),
     walletTopupCount: count(0, 0),
     walletTopup: [],
-    activeServices: 0,
     activeCustomers: 0,
   }),
   fixture('/reports/products', reportProductsResponseSchema, {

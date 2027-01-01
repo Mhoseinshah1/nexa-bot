@@ -1,3 +1,4 @@
+import { useSessionSnapshot } from '../session-snapshot';
 import { formatNumber } from '../format';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -19,9 +20,8 @@ import {
   fetchAppearance,
   fetchBotMenuBuilder,
   fetchProductCategories,
-  fetchSession,
   fetchSettings,
-  fetchTemplates,
+  templatesQuery,
 } from '../api/client';
 import { APPEARANCE_SLOT_LABEL } from '../appearance-labels';
 import { t } from '../i18n/web.fa';
@@ -148,9 +148,9 @@ function appearanceSessionKey(session: SessionResponse | null | undefined): stri
 }
 
 export function AppearanceWorkbench(props: WorkbenchProps) {
-  const session = useQuery({ queryKey: ['session'], queryFn: fetchSession, enabled: false });
+  const session = useSessionSnapshot();
   const key = [
-    appearanceSessionKey(session.data),
+    appearanceSessionKey(session),
     props.mode,
     props.mayEdit,
     props.mayViewCategories,
@@ -178,8 +178,7 @@ function ScopedAppearanceWorkbench({
     enabled: mayViewCategories,
   });
   const templates = useQuery({
-    queryKey: ['templates'],
-    queryFn: fetchTemplates,
+    ...templatesQuery({ group: 'APPEARANCE' }),
     enabled: mayViewTemplates,
   });
   const client = useQueryClient();

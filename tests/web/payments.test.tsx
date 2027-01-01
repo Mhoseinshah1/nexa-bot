@@ -1,5 +1,6 @@
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { PaymentDetailPage, PaymentsPage } from '../../apps/web/src/pages/payments';
 import { resolve } from '../../apps/web/src/app';
@@ -462,13 +463,13 @@ describe('the payments route', () => {
   const ALL: readonly PermissionKey[] = ['payments.view', 'receipts.review'];
   const NONE: readonly PermissionKey[] = [];
 
-  it('resolves to the real page, not the planned placeholder', () => {
+  it('resolves to the real page, not the planned placeholder', async () => {
     stubApi(list([payment()]));
     const resolved = resolve({ path: '/payments', query: new URLSearchParams() }, ALL);
     const view = renderPage(resolved.element as ReactElement);
     // The placeholder's own heading, which must NOT be here any more.
+    await waitFor(() => expect(view.container.textContent).toContain(t('web.payment_ops_title')));
     expect(view.container.textContent).not.toContain('چرا هنوز فعال نیست');
-    expect(view.container.textContent).toContain(t('web.payment_ops_title'));
   });
 
   /*
@@ -2317,4 +2318,76 @@ it('reopens from the detail preview and gives a safe reason on stale evidence', 
     reviewRevision: revision,
     note: 'needs more proof',
   });
+});
+
+it('disables an open case preview after the server changes its revision', async () => {
+  let queries!: QueryClient;
+  function Detail() {
+    queries = useQueryClient();
+    return (
+      <PaymentDetailPage
+        id={ROW_ID}
+        mayViewReceipts={false}
+        mayViewRefunds={false}
+        mayIssueRefunds={false}
+        mayReconcile
+        denied={false}
+      />
+    );
+  }
+  const current = (letter: string) =>
+    detail({
+      caseReview: {
+        status: 'REVIEWED',
+        action: 'REOPEN_REVIEW',
+        revision: letter.repeat(64),
+        at: '2026-09-10T13:00:00.000Z',
+      },
+    });
+  stubApi(current('a'));
+  renderPage(<Detail />);
+  fireEvent.click(await screen.findByRole('button', { name: t('web.payment_case_reopen') }));
+  fireEvent.change(screen.getByLabelText(t('web.payment_manage_privacy')), {
+    target: { value: 'draft' },
+  });
+  const api = stubApi(current('b'));
+  await act(async () => {
+    await queries.invalidateQueries({ queryKey: ['payment', ROW_ID] });
+  });
+  await screen.findByText(t('web.payment_preview_changed'));
+  expect(inDialog(t('web.payment_manage_confirm'))).toBeDisabled();
+  expect(api.calls.some((c) => c.method === 'POST')).toBe(false);
+});
+
+it('preserves a review draft as read-only when another operator resolves the receipt', async () => {
+  let queries!: QueryClient;
+  function Detail() {
+    queries = useQueryClient();
+    return (
+      <PaymentDetailPage
+        id={ROW_ID}
+        mayViewReceipts={false}
+        mayReviewReceipts
+        mayViewRefunds={false}
+        mayIssueRefunds={false}
+        denied={false}
+      />
+    );
+  }
+  stubApi(detail());
+  renderPage(<Detail />);
+  fireEvent.click(await screen.findByRole('button', { name: t('web.receipt_reject') }));
+  fireEvent.change(await screen.findByLabelText(t('web.receipt_reject_reason'), { exact: false }), {
+    target: { value: 'operator draft' },
+  });
+  const api = stubApi(detail({ state: 'CONFIRMED', evidenceKind: 'OPERATOR_REVIEW' }));
+  await act(async () => {
+    await queries.invalidateQueries({ queryKey: ['payment', ROW_ID] });
+  });
+  expect(await screen.findByText('operator draft')).toBeVisible();
+  expect(screen.queryByRole('button', { name: t('web.receipt_reject') })).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: t('web.discard') }));
+  expect(screen.queryByText('operator draft')).toBeNull();
+  expect(api.calls.some((c) => c.method === 'POST')).toBe(false);
 });

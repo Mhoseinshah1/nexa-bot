@@ -114,6 +114,7 @@ export function rememberedHref(path: string): string {
 /** Drops every remembered list query: a session boundary (sign-in, sign-out). */
 export function forgetRememberedQueries(): void {
   lastQueries.clear();
+  positions.clear();
 }
 
 /*
@@ -286,6 +287,26 @@ function indexOf(state: unknown): number | null {
   return null;
 }
 
+// History only carries a sequence number. Positions (including cursors and
+// row identities) never leave this document and expire at the session boundary.
+interface ListPosition {
+  signature: string;
+  cursors: readonly string[];
+  row: string;
+  index: number;
+  offset: number;
+}
+const positions = new Map<number, ListPosition>();
+export function rememberPosition(value: ListPosition) {
+  if (currentIndex === null) return;
+  positions.set(currentIndex, value);
+  if (positions.size > 12) positions.delete(Math.min(...positions.keys()));
+}
+export function returningPosition(signature: string) {
+  const saved = currentIndex === null ? undefined : positions.get(currentIndex);
+  return saved?.signature === signature ? saved : undefined;
+}
+
 /** Stamps the entry the page was loaded on, so Back to it has a known distance. */
 function stampInitialEntry(): void {
   const existing = indexOf(window.history.state);
@@ -401,6 +422,9 @@ export function navigate(to: string, options: NavigateOptions = {}): void {
     currentIndex += 1;
     window.history.pushState(entry(currentIndex), '', to);
   }
+  // A new sidebar visit or a replacement is not a traversal. Discard
+  // entries of the abandoned forward branch before an index can be reused.
+  for (const index of positions.keys()) if (index >= currentIndex) positions.delete(index);
   currentGuarded = guarded;
   refresh();
 }

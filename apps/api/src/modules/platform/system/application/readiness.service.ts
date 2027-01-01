@@ -141,7 +141,7 @@ export class ReadinessService {
       return Promise.resolve(cached.value);
     }
     if (this.inFlight !== null) return this.inFlight;
-    const computation = this.run()
+    const computation = this.probe()
       .then((value) => {
         this.cached = { at: this.deps.clock.now().getTime(), value };
         return value;
@@ -153,7 +153,18 @@ export class ReadinessService {
     return computation;
   }
 
-  async run(): Promise<ReadinessVerdict> {
+  // Each controller authenticates before reaching here. The probes describe this
+  // process only. Share overlapping admin reads, never a completed answer.
+  private adminRead: Promise<ReadinessVerdict> | null = null;
+
+  run(): Promise<ReadinessVerdict> {
+    this.adminRead ??= this.probe().finally(() => {
+      this.adminRead = null;
+    });
+    return this.adminRead;
+  }
+
+  private async probe(): Promise<ReadinessVerdict> {
     const dependencies = await Promise.all([
       this.checkDatabase(),
       this.checkCache(),

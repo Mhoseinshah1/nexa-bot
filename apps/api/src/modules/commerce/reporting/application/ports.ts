@@ -1,4 +1,4 @@
-import type { ProfitFacts } from './profit-statement.js';
+import type { ProfitFacts, ProfitProjection } from './profit-statement.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type {
   Expense,
@@ -309,7 +309,11 @@ export interface ReportingRepository {
 
   salesTotals(scope: TenantContext, window: Window): Promise<SalesTotals>;
   newCustomers(scope: TenantContext, window: Window): Promise<number>;
-  newBuyers(scope: TenantContext, window: Window): Promise<number>;
+  newBuyerCounts(
+    scope: TenantContext,
+    current: Window,
+    previous: Window,
+  ): Promise<{ current: number; previous: number }>;
   newServices(scope: TenantContext, window: Window): Promise<{ paid: number; trial: number }>;
   topups(scope: TenantContext, window: Window): Promise<readonly CountedAmount[]>;
   activeServices(scope: TenantContext): Promise<number>;
@@ -692,7 +696,12 @@ export interface ReportExportWriter {
 
 /** The facts of a profit and loss, for the buckets between these thresholds. */
 export interface ProfitReader {
-  facts(scope: TenantContext, boundaries: readonly Date[]): Promise<ProfitFacts>;
+  facts(
+    scope: TenantContext,
+    boundaries: readonly Date[],
+    projection?: ProfitProjection,
+    signal?: AbortSignal,
+  ): Promise<ProfitFacts>;
   /** Newest first. */
   ordersWithoutCost(
     scope: TenantContext,
@@ -724,6 +733,10 @@ export interface CustomerPurchaseFacts {
   readonly top: CustomerPurchasesReport['top'];
 }
 export interface CustomerPurchaseReader {
+  digitalSales(
+    scope: TenantContext,
+    boundaries: readonly Date[],
+  ): Promise<CustomerPurchaseFacts['digitalSales']>;
   period(
     scope: TenantContext,
     boundaries: readonly Date[],

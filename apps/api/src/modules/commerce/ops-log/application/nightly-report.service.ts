@@ -41,7 +41,7 @@ export interface NightlyReportServiceDeps {
   readonly uow: UnitOfWork<TransactionScope>;
   readonly scopeActivity: ScopeActivityReader;
   readonly reader: NightlyReportReader;
-  readonly lane: OpsLogLane;
+  readonly lane: OpsLogLane<{ readonly created: boolean }>;
   readonly words: OpsLogWords;
   readonly settings: { valueOf<T>(scope: ScopeContext, key: SettingKey, tx?: unknown): Promise<T> };
   readonly features: {
@@ -133,11 +133,9 @@ export class NightlyReportService {
     tx: TransactionScope,
   ): Promise<number> {
     const keyOf = (id: OpsLogTypeId): string => `report:${id}:${day.start.toISOString()}`;
-    let pending = 0;
-    for (const id of enabled) {
-      if (!(await this.deps.reader.alreadyPosted(scope, keyOf(id), tx))) pending += 1;
-    }
-    if (pending === 0) return 0;
+    const keys = enabled.map(keyOf);
+    const posted = await this.deps.reader.postedKeys(scope, keys, tx);
+    if (keys.every((key) => posted.has(key))) return 0;
 
     // The previous day is the same length immediately before it: Tehran observes no summer
     // time, so a day is twenty-four hours and this is exact.
@@ -154,12 +152,17 @@ export class NightlyReportService {
       },
       tx,
     );
+    // Recheck after the read, still in this unit of work. The queue retains
+    // the same per-report dedupe key if a concurrent run wins after the check.
+    const queuedKeys = new Set(await this.deps.reader.postedKeys(scope, keys, tx));
     let queued = 0;
     for (const built of nightlyReports({ ...data, day: day.start }, this.deps.words)) {
       if (!enabled.includes(built.logType)) continue;
-      if (await this.deps.reader.alreadyPosted(scope, keyOf(built.logType), tx)) continue;
-      await publish(this.deps.lane, scope, tx, built, { dedupeKey: keyOf(built.logType) });
-      queued += 1;
+      const dedupeKey = keyOf(built.logType);
+      if (queuedKeys.has(dedupeKey)) continue;
+      const { created } = await publish(this.deps.lane, scope, tx, built, { dedupeKey });
+      queuedKeys.add(dedupeKey);
+      if (created) queued += 1;
     }
     return queued;
   }

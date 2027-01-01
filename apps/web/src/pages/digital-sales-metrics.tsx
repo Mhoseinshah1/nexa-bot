@@ -1,21 +1,24 @@
 import { useQuery } from '@tanstack/react-query';
-import { fetchCustomerPurchasesReport, type ReportRangeSelection } from '../api/client';
+import { fetchDigitalSales, type ReportRangeSelection } from '../api/client';
+import { DASHBOARD_SUMMARY_REFRESH_MS } from '@nexa/contracts';
+import { pollUnlessFinal } from '../polling';
+import { staleAfterError } from '../view-state';
 import { currencyLabel } from '../format';
 import { t } from '../i18n/web.fa';
-import { rangeIsComplete } from '../report-view';
+import { formatInstantIn, rangeIsComplete } from '../report-view';
 import { Card, DataTable, Money, Num, StateSwitch } from '../ui/kit';
 
-/**
- * Digital sales already have an authorized, settled-purchases report. Reuse its
- * digital section totals by native currency so currencies never mix.
- * The host pages render this only inside their existing reports.view gate.
- */
-export function useDigitalSalesMetrics(selection: ReportRangeSelection, permitted = true) {
+// Keep the full purchase report (including its named customers) off both sales cards.
+export function useDigitalSalesMetrics(
+  selection: ReportRangeSelection,
+  permitted = true,
+  live = false,
+) {
   return useQuery({
-    queryKey: ['reports', 'customer-purchases', selection, '', ''],
-    queryFn: () =>
-      fetchCustomerPurchasesReport(selection, { granularity: undefined, currency: undefined }),
+    queryKey: ['reports', 'digital-sales', selection],
+    queryFn: ({ signal }) => fetchDigitalSales(selection, signal),
     enabled: permitted && rangeIsComplete(selection),
+    refetchInterval: live ? pollUnlessFinal(DASHBOARD_SUMMARY_REFRESH_MS) : false,
   });
 }
 
@@ -26,9 +29,22 @@ export function DigitalSalesMetrics({ selection }: { selection: ReportRangeSelec
 
 export function DigitalSalesCard({ query }: { query: ReturnType<typeof useDigitalSalesMetrics> }) {
   const digitalSales = query.data?.digitalSales;
+  const period = query.data?.period;
   return (
-    <Card title={t('web.digital_sales_metrics')}>
+    <Card
+      title={t('web.digital_sales_metrics')}
+      hint={
+        period && (query.isSuccess || staleAfterError(query))
+          ? t('web.dashboard_updated_at') +
+            ' ' +
+            formatInstantIn(period.generatedAt, period.timezone, period.calendar)
+          : undefined
+      }
+    >
       <p className="muted small">{t('web.digital_sales_vpn_note')}</p>
+      {query.error instanceof Error && query.error.name === 'ZodError' && (
+        <p className="muted small">{t('web.digital_sales_unavailable')}</p>
+      )}
       <StateSwitch
         query={query}
         isEmpty={digitalSales?.totals.length === 0}

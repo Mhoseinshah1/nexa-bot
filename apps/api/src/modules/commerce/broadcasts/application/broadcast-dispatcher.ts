@@ -156,6 +156,7 @@ export class BroadcastDispatcher {
       pinsReaped: 0,
     };
     // A stopped tenant is a healthy pass that did nothing, as for the notification lane.
+    if ((await this.deps.repository.hasBroadcasts?.(scope)) === false) return tally;
     if (!(await this.deps.scopeIsActive(scope))) return tally;
     const actor = this.actor();
     const now = this.deps.clock.now();

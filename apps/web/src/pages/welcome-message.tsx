@@ -11,7 +11,7 @@ import {
 import {
   clearTenantMedia,
   fetchFeatureFlags,
-  fetchTemplates,
+  templatesQuery,
   fetchWelcomeMessage,
   testWelcomeMessage,
   uploadTenantMedia,
@@ -72,8 +72,7 @@ export function WelcomeMessagePage({
   const state = useQuery({ queryKey: KEY, queryFn: fetchWelcomeMessage, enabled: !denied });
   const flags = useQuery({ queryKey: ['features'], queryFn: fetchFeatureFlags, enabled: !denied });
   const templates = useQuery({
-    queryKey: ['templates'],
-    queryFn: fetchTemplates,
+    ...templatesQuery({ keys: [...WELCOME_MESSAGE_KEYS] }),
     enabled: !denied && mayViewTemplates,
     // A saved text is a new preview.
     select: (data) =>

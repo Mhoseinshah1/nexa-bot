@@ -79,14 +79,17 @@ export function UnifiedOrdersPage({ route }: { route: Route }) {
   const query = useQuery(
     keepPageWhileTurning({
       queryKey: ['unified-orders', signature, cursor ?? null],
-      queryFn: () =>
-        fetchUnifiedOrders({
-          limit: LIST_PAGE_SIZE,
-          chronology: oldest ? 'oldest' : 'newest',
-          ...(state === undefined ? {} : { state: state as OrderState }),
-          ...(search === '' ? {} : { q: search }),
-          ...(cursor === undefined ? {} : { cursor }),
-        }),
+      queryFn: ({ signal }) =>
+        fetchUnifiedOrders(
+          {
+            limit: LIST_PAGE_SIZE,
+            chronology: oldest ? 'oldest' : 'newest',
+            ...(state === undefined ? {} : { state: state as OrderState }),
+            ...(search === '' ? {} : { q: search }),
+            ...(cursor === undefined ? {} : { cursor }),
+          },
+          signal,
+        ),
     }),
   );
   const rows = query.data?.orders ?? [];

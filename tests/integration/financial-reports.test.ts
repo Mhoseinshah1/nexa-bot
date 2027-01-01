@@ -10,6 +10,7 @@ import {
   type ReportFinancialResponse,
   COST_ROUTES,
   CUSTOMER_PURCHASE_ROUTES,
+  digitalSalesResponseSchema,
   customerPurchasesPageSchema,
   customerPurchasesReportSchema,
   PROFIT_ROUTES,
@@ -952,6 +953,15 @@ describe('Phase E2: the financial statement', () => {
         profit.buckets.map((bucket) => bucket.lines?.netRevenue ?? '0'),
       );
       expect(report.top.reduce((sum, row) => sum + BigInt(row.netMinor), 0n)).toBe(890_000n);
+      const path = CUSTOMER_PURCHASE_ROUTES.digitalSales + '?' + RANGE;
+      const compact = digitalSalesResponseSchema.parse((await get(path)).json());
+      expect(compact.digitalSales).toEqual(report.digitalSales);
+      expect(compact.period.current).toEqual(report.period.current);
+      expect((await get(path, observerCookie)).statusCode).toBe(403);
+      expect(
+        digitalSalesResponseSchema.parse((await get(path, foreignCookie)).json()).digitalSales
+          .totals,
+      ).toEqual([]);
       for (const cookie of [observerCookie]) {
         const refused = await get(`${CUSTOMER_PURCHASE_ROUTES.report}?${RANGE}`, cookie);
         expect(refused.statusCode).toBe(403);
@@ -1233,6 +1243,37 @@ describe('Phase E2: the financial statement', () => {
         { section: 'VPN', lines: report.totals },
         expect.objectContaining({ section: 'DIGITAL' }),
       ]);
+    });
+
+    it('counts exact local midnights once across a long series, including its partial last window', async () => {
+      const last = await profit(`${RANGE}&granularity=DAY`);
+      await order({ customerId: ids.c2, subtotal: 11_000, settledAt: at(-64) });
+      await order({ customerId: ids.c2, subtotal: 12_000, settledAt: at(-32) });
+      await stated(11_000, [1_000]);
+      const series = await profit('range=CUSTOM&from=1405-04-08&to=1405-06-12&granularity=DAY');
+      expect(series.buckets).toHaveLength(67);
+      expect(series.buckets[0]?.lines).toMatchObject({
+        orders: 1,
+        listed: '11000',
+        directCost: '1000',
+      });
+      expect(series.buckets[32]?.lines).toMatchObject({
+        orders: 1,
+        listed: '12000',
+        revenueWithoutCost: '12000',
+      });
+      expect(series.buckets.slice(64).map((bucket) => bucket.lines)).toEqual(
+        last.buckets.map((bucket) => bucket.lines),
+      );
+      expect(series.totals).toMatchObject({
+        orders: 9,
+        listed: '1313000',
+        directCost: '191000',
+        refunds: '350000',
+        operatingProfit: '392250',
+      });
+      expect(series.quality).toMatchObject({ actual: 1, estimated: 3, missing: 5 });
+      expect(series.currencies).toEqual(last.currencies);
     });
 
     it('takes a refund out of the revenue whose cost is not known when it was such an order', async () => {

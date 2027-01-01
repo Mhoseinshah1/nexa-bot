@@ -1,3 +1,4 @@
+import { renderMenu } from '../../menu-reads.js';
 import {
   BOT_MENU_BUILDER_AUDIT_ACTIONS,
   BOT_MENU_BUILDER_AUDIT_ENTITY,
@@ -156,6 +157,10 @@ export class BotMenuBuilderService {
 
   async view(scope: TenantContext, actor: ActorContext): Promise<BotMenuBuilderResponse> {
     await this.deps.guard.check(scope, actor, BOT_MENU_BUILDER_VIEW_PERMISSION);
+    return renderMenu(scope, () => this.readView(scope));
+  }
+
+  private async readView(scope: TenantContext): Promise<BotMenuBuilderResponse> {
     /*
      * ONE statement for the builder row and the setting (`readMenuState`), and the
      * runtime's own source selection over it (`fromState`): read separately, a publish

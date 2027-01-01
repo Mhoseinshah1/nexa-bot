@@ -1,3 +1,4 @@
+import { pollRestores } from '../operation-polling';
 import { useId, useState, type ReactNode } from 'react';
 import { FilePicker } from '../ui/file-picker';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -77,15 +78,7 @@ export function HostedRestoreSection() {
     queryKey: RESTORES_KEY,
     queryFn: fetchTenantRestores,
     // While one is in progress, its row moves on its own (the recovery role).
-    refetchInterval: (query) =>
-      query.state.data?.restores.some(
-        (row) =>
-          row.state === 'VERIFYING' ||
-          row.state === 'APPLYING' ||
-          (row.state === 'VERIFIED' && row.confirmRequestedAt !== null),
-      ) === true
-        ? 5_000
-        : false,
+    refetchInterval: pollRestores,
   });
   const upload = useMutation({
     retry: false,

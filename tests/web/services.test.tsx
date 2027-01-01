@@ -911,11 +911,10 @@ describe('the promotion of /services', () => {
     return renderPage(resolved.element as ReactElement);
   };
 
-  it('resolves the real page, not the planned placeholder', () => {
+  it('resolves the real page, not the planned placeholder', async () => {
     const { container } = renderList();
+    await waitFor(() => expect(container.querySelectorAll('button').length).toBeGreaterThan(0));
     expect(screen.queryByText('چرا هنوز فعال نیست')).toBeNull();
-    // The placeholder draws nothing pressable; the real page draws its filter form.
-    expect(container.querySelectorAll('button').length).toBeGreaterThan(0);
   });
 
   it('is gone from PLANNED_SURFACES, so the placeholder cannot shadow it', () => {

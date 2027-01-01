@@ -610,6 +610,11 @@
   .ws-top.btn {
     bottom: calc(88px + env(safe-area-inset-bottom));
   }
+  /* A pager at the end of a long mobile table must clear the floating button. */
+  .glass-ui .content:has(.pager) {
+    padding-block-end: calc(140px + env(safe-area-inset-bottom));
+    scroll-padding-block-end: calc(140px + env(safe-area-inset-bottom));
+  }
   .glass-ui .dash-kgrid .dash-mini {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

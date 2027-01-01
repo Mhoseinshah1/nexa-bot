@@ -12,7 +12,11 @@ import type {
   ReportRange,
 } from '@nexa/contracts';
 import { fetchGatewayHealth, fetchPaymentGateways } from '../api/client';
-import { PROVIDER_STATUS_LABELS, TONPAYS_V2_REFUND_LABELS } from '../payment-labels';
+import {
+  PAYMENT_GATEWAY_LABELS as PROVIDER_LABELS,
+  PROVIDER_STATUS_LABELS,
+  TONPAYS_V2_REFUND_LABELS,
+} from '../payment-labels';
 import { formatTimestamp, formatNumber } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import {
@@ -54,18 +58,7 @@ import { ErrorCodeLabel } from '../ui/technical-details';
 
 type GatewaysTab = 'config' | 'health';
 
-export const PROVIDER_LABELS: Readonly<Record<PaymentGatewayProvider, WebKey>> = {
-  MANUAL_TRANSFER: 'web.payment_gateway_provider_manual_transfer',
-  TONPAYS: 'web.payment_gateway_provider_tonpays',
-  TONPAYS_TELEGRAM: 'web.payment_gateway_provider_tonpays_telegram',
-  TONPAYS_V2: 'web.payment_gateway_provider_tonpays_v2',
-  TELEGRAM_STARS: 'web.payment_gateway_provider_telegram_stars',
-  NOWPAYMENTS: 'web.payment_gateway_provider_nowpayments',
-  CENTRALPAY: 'web.payment_gateway_provider_centralpay',
-  TETRAPAY: 'web.payment_gateway_provider_tetrapay',
-  RIALIT: 'web.payment_gateway_provider_rialit',
-  CUSTOM: 'web.payment_gateway_provider_custom',
-};
+export { PROVIDER_LABELS };
 
 const STATE_LABELS: Readonly<Record<GatewayHealthState, WebKey>> = {
   DISABLED: 'web.gateway_health_state_disabled',

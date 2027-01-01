@@ -498,6 +498,18 @@ export const reportSummaryResponseSchema = z.object({
 });
 export type ReportSummaryResponse = z.infer<typeof reportSummaryResponseSchema>;
 
+/** Slow dashboard figures only. The sales comparisons already come from the dashboard. */
+export const dashboardExtrasSchema = reportSummaryResponseSchema.pick({
+  period: true,
+  newBuyers: true,
+  newServices: true,
+  newTrialServices: true,
+  walletTopupCount: true,
+  walletTopup: true,
+  activeCustomers: true,
+});
+export type DashboardExtras = z.infer<typeof dashboardExtrasSchema>;
+
 export const reportBucketSchema = z.object({
   index: count,
   start: iso,
@@ -942,6 +954,7 @@ export type ReportFinancialResponse = z.infer<typeof reportFinancialResponseSche
 export const REPORT_ROUTES = {
   financial: '/reports/financial',
   summary: '/reports/summary',
+  dashboardExtras: '/reports/summary/dashboard',
   trend: '/reports/trend',
   products: '/reports/products',
   services: '/reports/services',

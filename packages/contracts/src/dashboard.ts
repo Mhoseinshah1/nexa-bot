@@ -146,6 +146,9 @@ export const dashboardSummaryResponseSchema = z.object({
     /** `sales.revenue` and `sales.count` over the selected period. */
     revenue: moneyComparisonSchema,
     sales: countComparisonSchema,
+    /** Available from the same sales read. Optional for older servers. */
+    successfulOrders: countComparisonSchema.optional(),
+    discount: moneyComparisonSchema.optional(),
     /** `sales.renewals`. */
     renewals: countComparisonSchema,
     /** `customers.new`. */

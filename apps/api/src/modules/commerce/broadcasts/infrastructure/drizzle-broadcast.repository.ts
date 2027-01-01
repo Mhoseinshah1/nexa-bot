@@ -325,6 +325,19 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
     return result.rows as T[];
   }
 
+  // Even a terminal or draft broadcast can own retained media, stranded
+  // sends or pins. Only an empty tenant can skip the entire pass.
+  async hasBroadcasts(scope: TenantContext): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    return (
+      (
+        await this.rows<{ id: string }>(
+          sql`SELECT id FROM broadcasts WHERE tenant_id=${tenantId}::uuid LIMIT 1`,
+        )
+      ).length > 0
+    );
+  }
+
   private selectBroadcast(where: SQL, suffix: SQL = sql``): SQL {
     return sql`SELECT b.id, b.title, b.state, b.pause_reason, b.content_kind, b.body, b.buttons,
                       b.purpose, b.source_chat_id, b.source_message_id::text AS source_message_id,

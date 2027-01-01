@@ -1,6 +1,6 @@
 import { CATALOGUE_FA } from '@nexa/i18n';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DEFAULT_MINIAPP_DESIGN, MINIAPP_ROUTES } from '@nexa/contracts';
 import { MINIAPP_FA } from '../../apps/miniapp/src/i18n/miniapp.fa';
 import { ApiError } from '../../apps/miniapp/src/api';
@@ -86,7 +86,11 @@ function serve(routes: Record<string, Handler>, me: unknown = baseMe()) {
           },
         );
       }
-      const reply = handler(url, init) as { status?: number; body?: unknown; __reply?: true };
+      const reply = (await handler(url, init)) as {
+        status?: number;
+        body?: unknown;
+        __reply?: true;
+      };
       const status = reply?.__reply === true ? (reply.status ?? 200) : 200;
       const body = reply?.__reply === true ? reply.body : reply;
       return new Response(JSON.stringify(body), { status });
@@ -773,12 +777,40 @@ describe('appearance', () => {
 });
 
 describe('home', () => {
+  it('keeps the latest balance when two foreground refreshes resolve in reverse order', async () => {
+    let finish!: (value: ReturnType<typeof baseMe>) => void;
+    const pending = new Promise<ReturnType<typeof baseMe>>((resolve) => {
+      finish = resolve;
+    });
+    let reads = 0;
+    serve({
+      'GET /me': () => {
+        reads += 1;
+        if (reads === 1) return baseMe();
+        if (reads === 2) return pending;
+        return baseMe({ wallet: { balance: IRT(1_450_000) } });
+      },
+    });
+    await mount();
+    await screen.findByText(money(IRT(1_250_000)));
+    fireEvent(document, new Event('visibilitychange'));
+    fireEvent(document, new Event('visibilitychange'));
+    await screen.findByText(money(IRT(1_450_000)));
+    expect(reads).toBe(3);
+    await act(async () => {
+      finish(baseMe({ wallet: { balance: IRT(1_350_000) } }));
+      await pending;
+    });
+    expect(screen.getByText(money(IRT(1_450_000)))).toBeTruthy();
+    expect(screen.queryByText(money(IRT(1_350_000)))).toBeNull();
+  });
+
   it('uses the bot appearance to order sections, hide a section and open the banner action', async () => {
     const home = [...DEFAULT_MINIAPP_DESIGN.home].reverse().map((section) => ({
       ...section,
       enabled: section.id !== 'services',
     }));
-    serve(
+    const calls = serve(
       { 'GET /wallet': () => wallet(), 'GET /wallet/entries': () => entries },
       baseMe({
         appearance: {
@@ -801,6 +833,8 @@ describe('home', () => {
       }),
     );
     await mount();
+    expect(calls.filter((c) => c.route === '/me')).toHaveLength(1);
+    expect(calls.some((c) => c.route === '/services')).toBe(false);
     const banner = screen.getByRole('heading', { name: 'پیشنهاد ویژه' });
     const vpn = screen.getByRole('heading', { name: text('miniapp.home_vpn_title') });
     expect(vpn.compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

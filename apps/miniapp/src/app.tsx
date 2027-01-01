@@ -5,6 +5,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -176,7 +177,8 @@ async function signIn(api: MiniAppApi, initData: string): Promise<MiniAppMeRespo
 
 export function App() {
   const [boot, setBoot] = useState<Boot>({ state: 'loading' });
-  const [stack, setStack] = useState(openedAt);
+  const [initialStack] = useState(openedAt);
+  const [stack, setStack] = useState(initialStack);
 
   useEffect(() => {
     const app = webApp();
@@ -235,10 +237,18 @@ export function App() {
   // Stable for the session (it depends on the client, not on `me`), so a screen can refresh
   // on mount without the refreshed `me` re-running its effect.
   const api = boot.state === 'ready' ? boot.api : null;
+  const profileRequest = useRef(0);
   const refreshMe = useCallback(async () => {
     if (api === null) return;
+    // Going home and returning to the foreground can overlap. An older
+    // answer must never replace a more recent balance or eligibility.
+    const request = ++profileRequest.current;
     const me = await api.get(MINIAPP_ROUTES.me, {}, miniAppMeResponseSchema);
-    setBoot((current) => (current.state === 'ready' ? { ...current, me } : current));
+    setBoot((current) =>
+      current.state === 'ready' && current.api === api && profileRequest.current === request
+        ? { ...current, me }
+        : current,
+    );
   }, [api]);
 
   const context = useMemo<AppContextValue | null>(
@@ -295,7 +305,7 @@ export function App() {
                   </div>
                 )}
                 {tab !== null && route.name !== 'home' && <NotificationBell />}
-                {route.name === 'home' && <Home />}
+                {route.name === 'home' && <Home refreshOnMount={stack !== initialStack} />}
                 {route.name === 'store' && <Store />}
                 {route.name === 'services' && <Services />}
                 {route.name === 'checkout' && <Checkout orderId={route.orderId} />}

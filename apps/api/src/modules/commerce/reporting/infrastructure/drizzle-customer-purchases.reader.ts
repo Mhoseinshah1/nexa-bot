@@ -13,6 +13,37 @@ import { requireTenantId } from '../../../../infrastructure/persistence/unit-of-
 import type { CustomerPurchaseFacts, CustomerPurchaseReader } from '../application/ports.js';
 import { ITEM, ITEM_JOINS, SALE } from './drizzle-profit.reader.js';
 
+// A refund belongs to its completion window, even for an order settled earlier.
+// Restrict both arms before materialising the dashboard's smaller working set.
+function movements(tenantId: string, from: Date, to: Date, digitalOnly: boolean) {
+  const section = digitalOnly ? sql`AND o.business_domain = 'DIGITAL'` : sql``;
+  return sql`moved AS MATERIALIZED (
+        SELECT o.customer_id, o.business_domain AS section, o.currency, o.settled_at AS at,
+               o.total_amount AS amount, 1 AS bought
+          FROM orders o
+         WHERE o.tenant_id = ${tenantId} AND ${SALE} ${section}
+           AND o.settled_at >= ${from} AND o.settled_at < ${to}
+        UNION ALL
+        SELECT o.customer_id, o.business_domain, r.currency, r.completed_at, -r.amount, 0
+          FROM refunds r
+          JOIN payments p ON p.tenant_id = r.tenant_id AND p.id = r.payment_id
+          JOIN orders o ON o.tenant_id = r.tenant_id AND o.id = COALESCE(r.order_id, p.order_id)
+         WHERE r.tenant_id = ${tenantId} AND r.state = 'COMPLETED' AND ${SALE} ${section}
+           AND r.completed_at >= ${from} AND r.completed_at < ${to}
+      )`;
+}
+const digitalTotals = sql`json_build_object(
+          'buyers', (SELECT count(DISTINCT customer_id)::int FROM moved
+                     WHERE section = 'DIGITAL' AND bought = 1),
+          'totals', (SELECT COALESCE(json_agg(t ORDER BY t.currency), '[]') FROM (
+            SELECT currency, sum(bought)::int AS orders,
+              COALESCE(sum(amount) FILTER (WHERE bought = 1), 0)::text AS "paidMinor",
+              COALESCE(-sum(amount) FILTER (WHERE bought = 0), 0)::text AS "refundedMinor",
+              sum(amount)::text AS "netMinor"
+            FROM moved WHERE section = 'DIGITAL' GROUP BY currency
+          ) t)
+        )`;
+
 /** The purchases of one customer, `p` of sections `sections`, with what was returned of each. */
 const bought = (tenantId: string, customerId: string, sections: readonly BusinessDomain[]) => sql`
   mine AS MATERIALIZED (
@@ -119,6 +150,31 @@ export class DrizzleCustomerPurchasesReader implements CustomerPurchaseReader {
     }));
   }
 
+  async digitalSales(
+    scope: TenantContext,
+    boundaries: readonly Date[],
+  ): Promise<CustomerPurchaseFacts['digitalSales']> {
+    const tenantId = requireTenantId(scope);
+    const from = boundaries[0];
+    const to = boundaries.at(-1);
+    if (!from || !to || boundaries.length < 2) return { buyers: 0, totals: [] };
+    const [row] = await this.rows<Pick<CustomerPurchaseFacts, 'digitalSales'>>(sql`
+      WITH ${movements(tenantId, from, to, true)}
+      SELECT ${digitalTotals} AS "digitalSales"`);
+    if (row === undefined) throw new Error('The digital sales aggregate returned no row.');
+    return row.digitalSales;
+  }
+
+  private async periodRows<T>(query: SQL): Promise<readonly T[]> {
+    return this.db.transaction(
+      async (tx) => {
+        await tx.execute(sql`SET LOCAL jit = off`);
+        return (await tx.execute(query)).rows as unknown as readonly T[];
+      },
+      { accessMode: 'read only' },
+    );
+  }
+
   async period(
     scope: TenantContext,
     boundaries: readonly Date[],
@@ -138,8 +194,9 @@ export class DrizzleCustomerPurchasesReader implements CustomerPurchaseReader {
     }
     const tenantId = requireTenantId(scope);
     const bounds = sql`${sql.param(boundaries.map((at) => at.toISOString()))}::timestamptz[]`;
-    // One statement, so every figure of the answer is of the same moment.
-    const [row] = await this.rows<{
+    // Compilation of the full period query is costlier than its benefit.
+    // The smaller digital-only and single-customer reads retain their plans.
+    const [row] = await this.periodRows<{
       currencies: CurrencyCode[];
       buyers: { vpnOnly: number; digitalOnly: number; both: number };
       orders: number;
@@ -147,20 +204,7 @@ export class DrizzleCustomerPurchasesReader implements CustomerPurchaseReader {
       top: CustomerPurchasesReport['top'];
       digitalSales: NonNullable<CustomerPurchasesReport['digitalSales']>;
     }>(sql`
-      WITH moved AS MATERIALIZED (
-        SELECT o.customer_id, o.business_domain AS section, o.currency, o.settled_at AS at,
-               o.total_amount AS amount, 1 AS bought
-          FROM orders o
-         WHERE o.tenant_id = ${tenantId} AND ${SALE}
-           AND o.settled_at >= ${from} AND o.settled_at < ${to}
-        UNION ALL
-        SELECT o.customer_id, o.business_domain, r.currency, r.completed_at, -r.amount, 0
-          FROM refunds r
-          JOIN payments p ON p.tenant_id = r.tenant_id AND p.id = r.payment_id
-          JOIN orders o ON o.tenant_id = r.tenant_id AND o.id = COALESCE(r.order_id, p.order_id)
-         WHERE r.tenant_id = ${tenantId} AND r.state = 'COMPLETED' AND ${SALE}
-           AND r.completed_at >= ${from} AND r.completed_at < ${to}
-      ), chosen AS (SELECT * FROM moved WHERE currency = ${currency}),
+      WITH ${movements(tenantId, from, to, false)}, chosen AS (SELECT * FROM moved WHERE currency = ${currency}),
       person AS (
         SELECT customer_id, sum(bought)::int AS orders, sum(amount) AS net,
                COALESCE(sum(amount) FILTER (WHERE section = 'VPN'), 0) AS vpn,
@@ -178,17 +222,7 @@ export class DrizzleCustomerPurchasesReader implements CustomerPurchaseReader {
            'digitalOnly', count(*) FILTER (WHERE any_digital AND NOT any_vpn),
            'both', count(*) FILTER (WHERE any_vpn AND any_digital)) FROM person) AS buyers,
         (SELECT COALESCE(sum(orders), 0)::int FROM person) AS orders,
-        json_build_object(
-          'buyers', (SELECT count(DISTINCT customer_id)::int FROM moved
-                     WHERE section = 'DIGITAL' AND bought = 1),
-          'totals', (SELECT COALESCE(json_agg(t ORDER BY t.currency), '[]') FROM (
-            SELECT currency, sum(bought)::int AS orders,
-              COALESCE(sum(amount) FILTER (WHERE bought = 1), 0)::text AS "paidMinor",
-              COALESCE(-sum(amount) FILTER (WHERE bought = 0), 0)::text AS "refundedMinor",
-              sum(amount)::text AS "netMinor"
-            FROM moved WHERE section = 'DIGITAL' GROUP BY currency
-          ) t)
-        ) AS "digitalSales",
+        ${digitalTotals} AS "digitalSales",
         (SELECT COALESCE(json_agg(b), '[]') FROM (
            SELECT (width_bucket(at, ${bounds}) - 1)::int AS bucket, section,
                   sum(amount)::text AS amount

@@ -1,3 +1,4 @@
+import { ProfitReadQueue } from './profit-read-queue.js';
 import type { OwnerExportAlerts } from '../../../platform/owner-alerts/application/ports.js';
 import {
   CONTROL_ERROR_CODES,
@@ -51,6 +52,8 @@ import {
   type ReportResellersResponse,
   type ReportServicesResponse,
   type ReportSummaryResponse,
+  type DigitalSalesResponse,
+  type DashboardExtras,
   type ReportBucket,
   type ReportTrendMetric,
   type ReportTrendResponse,
@@ -71,8 +74,18 @@ import {
   type ProfitReport,
 } from '@nexa/contracts';
 import { creditAllowanceOf, creditFigures } from '../../resellers/domain/reseller-credit.js';
-import { profitStatement, type ProfitFacts } from './profit-statement.js';
-import { financialStatement, linesOnWire, type Statement } from './financial-statement.js';
+import {
+  profitStatement,
+  profitTimelines,
+  type ProfitFacts,
+  type ProfitProjection,
+} from './profit-statement.js';
+import {
+  financialStatement,
+  financialFigures,
+  linesOnWire,
+  type BucketInput,
+} from './financial-statement.js';
 import {
   REPORTS_EXPORT_PERMISSION,
   REPORTS_VIEW_PERMISSION,
@@ -124,7 +137,8 @@ export interface ReportingServiceDeps {
   readonly salesCurrency: SalesCurrencyReader;
   readonly writer: ReportExportWriter;
   readonly profit: ProfitReader;
-  readonly customerPurchases: Pick<CustomerPurchaseReader, 'period'>;
+  readonly profitCapacity?: { readonly poolSize: number; readonly waitMs: number };
+  readonly customerPurchases: Pick<CustomerPurchaseReader, 'period' | 'digitalSales'>;
   readonly expenses: Pick<ExpenseRepository, 'page' | 'totals'>;
   readonly clock: Clock;
 }
@@ -153,7 +167,12 @@ interface Resolved {
  * numbers, not an aggregation the database should have done.
  */
 export class ReportingService {
-  constructor(private readonly deps: ReportingServiceDeps) {}
+  private readonly profitQueue: ProfitReadQueue | undefined;
+
+  constructor(private readonly deps: ReportingServiceDeps) {
+    const capacity = deps.profitCapacity;
+    if (capacity) this.profitQueue = new ProfitReadQueue(capacity.poolSize, capacity.waitMs);
+  }
 
   async summary(
     scope: TenantContext,
@@ -162,10 +181,38 @@ export class ReportingService {
   ): Promise<ReportSummaryResponse> {
     const r = await this.prepare(scope, actor, request, REPORTS_VIEW_PERMISSION);
     const repo = this.deps.repository;
+    const current = await repo.salesTotals(scope, r.current);
+    const previous = await repo.salesTotals(scope, r.previous);
+    return {
+      ...(await this.extraFigures(scope, r)),
+      period: this.comparisonPeriod(r, await this.comparisonHistory(scope, [r])),
+      sales: pair(current.sales, previous.sales),
+      revenue: moneyPair(current.revenue, previous.revenue),
+      grossValue: moneyPair(current.gross, previous.gross),
+      discount: moneyPair(current.discount, previous.discount),
+      successfulOrders: pair(current.successfulOrders, previous.successfulOrders),
+      newUsers: pair(
+        await repo.newCustomers(scope, r.current),
+        await repo.newCustomers(scope, r.previous),
+      ),
+      renewals: pair(current.renewals, previous.renewals),
+      activeServices: await repo.activeServices(scope),
+    };
+  }
+
+  async dashboardExtras(
+    scope: TenantContext,
+    actor: ActorContext,
+    request: ReportRangeRequest,
+  ): Promise<DashboardExtras> {
+    const r = await this.prepare(scope, actor, request, REPORTS_VIEW_PERMISSION);
+    return this.extraFigures(scope, r);
+  }
+
+  private async extraFigures(scope: TenantContext, r: Resolved): Promise<DashboardExtras> {
+    const repo = this.deps.repository;
+    const newBuyers = await repo.newBuyerCounts(scope, r.current, r.previous);
     const side = async (window: Window) => ({
-      sales: await repo.salesTotals(scope, window),
-      newUsers: await repo.newCustomers(scope, window),
-      newBuyers: await repo.newBuyers(scope, window),
       services: await repo.newServices(scope, window),
       topups: await repo.topups(scope, window),
     });
@@ -173,20 +220,12 @@ export class ReportingService {
     const previous = await side(r.previous);
     const now = r.period.now;
     return {
-      period: this.comparisonPeriod(r, await this.comparisonHistory(scope, [r])),
-      sales: pair(current.sales.sales, previous.sales.sales),
-      revenue: moneyPair(current.sales.revenue, previous.sales.revenue),
-      grossValue: moneyPair(current.sales.gross, previous.sales.gross),
-      discount: moneyPair(current.sales.discount, previous.sales.discount),
-      successfulOrders: pair(current.sales.successfulOrders, previous.sales.successfulOrders),
-      newUsers: pair(current.newUsers, previous.newUsers),
-      newBuyers: pair(current.newBuyers, previous.newBuyers),
+      period: r.wire,
+      newBuyers,
       newServices: pair(current.services.paid, previous.services.paid),
       newTrialServices: pair(current.services.trial, previous.services.trial),
-      renewals: pair(current.sales.renewals, previous.sales.renewals),
       walletTopupCount: pair(entriesOf(current.topups), entriesOf(previous.topups)),
       walletTopup: moneyPair(current.topups, previous.topups),
-      activeServices: await repo.activeServices(scope),
       activeCustomers: await repo.activeCustomers(
         scope,
         new Date(now.getTime() - ACTIVE_CUSTOMER_PURCHASE_WINDOW_MS),
@@ -232,7 +271,7 @@ export class ReportingService {
    * repository methods the reports use, over windows the same resolver produces — the
    * selected period, today and this calendar month, each with its like-for-like previous
    * window — and behind the same gate, charged FIRST. The two figures whose cost no window
-   * bounds (new buyers, active customers) are not here; they stay on `summary`.
+   * bounds (new buyers, active customers) are not here; they stay on the separate five-minute read.
    */
   async dashboard(
     scope: TenantContext,
@@ -311,6 +350,8 @@ export class ReportingService {
         revenue: moneyPair(sales.revenue, salesBefore.revenue),
         sales: pair(sales.sales, salesBefore.sales),
         renewals: pair(sales.renewals, salesBefore.renewals),
+        successfulOrders: pair(sales.successfulOrders, salesBefore.successfulOrders),
+        discount: moneyPair(sales.discount, salesBefore.discount),
         newCustomers: pair(
           await repo.newCustomers(scope, r.current),
           await repo.newCustomers(scope, r.previous),
@@ -783,8 +824,11 @@ export class ReportingService {
       granularity,
     );
     const repo = this.deps.repository;
-    const statement = await this.statementOf(scope, r);
     const side = r.period.current;
+    const statement = financialStatement({
+      ...(await this.statementInput(scope, r)),
+      opening: await repo.walletBalancesBefore(scope, side.start),
+    });
     const byProduct = await repo.financialByProduct(scope, r.current, REPORT_ENTITY_ROWS_MAX);
     return {
       period: r.wire,
@@ -850,6 +894,7 @@ export class ReportingService {
     actor: ActorContext,
     request: ReportRangeRequest,
     query: ProfitQuery,
+    signal?: AbortSignal,
   ): Promise<ProfitReport> {
     const r = await this.prepareFinancial(
       scope,
@@ -860,7 +905,12 @@ export class ReportingService {
     );
     const side = r.period.current;
     const currency = query.currency ?? (await this.deps.salesCurrency.salesCurrency(scope));
-    const statement = profitStatement(await this.profitFacts(scope, r), currency, query.section);
+    const statement = profitStatement(
+      await this.profitFacts(scope, r, { currency, section: query.section }, signal),
+      currency,
+      query.section,
+      REPORT_ENTITY_ROWS_MAX,
+    );
     return {
       period: r.wire,
       granularity: r.period.granularity as FinancialGranularity,
@@ -879,26 +929,62 @@ export class ReportingService {
         lines: begun(bucket, side) ? statement.lines(bucket.index) : null,
       })),
       sections: [...statement.sections],
-      products: statement.products.slice(0, REPORT_ENTITY_ROWS_MAX),
-      audiences: statement.audiences
-        .slice(0, REPORT_ENTITY_ROWS_MAX)
-        .map(({ key, section, title, lines, missing, incompleteNet }) => ({
+      products: [...statement.products],
+      audiences: statement.audiences.map(
+        ({ key, section, title, lines, missing, incompleteNet }) => ({
           key,
           section,
           title,
           lines,
           missing,
           incompleteNet,
-        })),
-      categories: statement.categories
-        .slice(0, REPORT_ENTITY_ROWS_MAX)
-        .map((row) => ({ ...row, title: row.title === '' ? null : row.title })),
+        }),
+      ),
+      categories: statement.categories.map((row) => ({
+        ...row,
+        title: row.title === '' ? null : row.title,
+      })),
     };
   }
 
-  private profitFacts(scope: TenantContext, r: Resolved): Promise<ProfitFacts> {
+  private profitFacts(
+    scope: TenantContext,
+    r: Resolved,
+    projection: ProfitProjection,
+    signal?: AbortSignal,
+  ): Promise<ProfitFacts> {
     const side = r.period.current;
-    return this.deps.profit.facts(scope, boundariesOf(side.buckets, side.effectiveEnd));
+    const read = () =>
+      this.deps.profit.facts(
+        scope,
+        boundariesOf(side.buckets, side.effectiveEnd),
+        projection,
+        // Once admitted, finish the export and its required alert.
+        projection === 'timeline' ? undefined : signal,
+      );
+    return this.profitQueue?.run(scope.tenantId, signal, read) ?? read();
+  }
+
+  async digitalSales(
+    scope: TenantContext,
+    actor: ActorContext,
+    request: ReportRangeRequest,
+  ): Promise<DigitalSalesResponse> {
+    const r = await this.prepareFinancial(
+      scope,
+      actor,
+      request,
+      REPORTS_VIEW_PERMISSION,
+      undefined,
+    );
+    const side = r.period.current;
+    return {
+      period: r.wire,
+      digitalSales: await this.deps.customerPurchases.digitalSales(
+        scope,
+        boundariesOf(side.buckets, side.effectiveEnd),
+      ),
+    };
   }
 
   /** Who bought in the period, from which section and how much (`customer-purchases.ts`). */
@@ -1029,6 +1115,7 @@ export class ReportingService {
     format: ReportExportFormat,
     granularity?: FinancialGranularity,
     kind?: ResellerKind,
+    signal?: AbortSignal,
   ): Promise<ReportExportFile> {
     // The financial file is bucketed as the page is, by the same resolution.
     const r =
@@ -1036,7 +1123,7 @@ export class ReportingService {
         ? await this.prepareFinancial(scope, actor, request, REPORTS_EXPORT_PERMISSION, granularity)
         : await this.prepare(scope, actor, request, REPORTS_EXPORT_PERMISSION);
     const presentation = { timezone: r.period.timezone, calendar: r.period.calendar };
-    const table = await this.exportTable(scope, r, report, presentation, kind);
+    const table = await this.exportTable(scope, r, report, presentation, kind, signal);
     if (table.rows.length > REPORT_EXPORT_ROW_MAX) {
       throw errors.validation(
         CONTROL_ERROR_CODES.INVALID_VALUE,
@@ -1066,6 +1153,7 @@ export class ReportingService {
     report: ReportExportKind,
     presentation: { timezone: string; calendar: ResolvedPeriod['calendar'] },
     kind?: ResellerKind,
+    signal?: AbortSignal,
   ): Promise<ExportTable> {
     const repo = this.deps.repository;
     const cap = REPORT_EXPORT_ROW_MAX + 1;
@@ -1341,7 +1429,9 @@ export class ReportingService {
          * total row inside the data would be summed into it. The integration suite holds
          * the column sums to the displayed totals.
          */
-        const statement = await this.statementOf(scope, r);
+        // An export only consumes per-bucket cells. It needs no opening
+        // ledger scan, liability reconstruction or channel breakdown.
+        const statement = financialFigures(await this.statementInput(scope, r));
         const side = r.period.current;
         const out: Record<string, ExportCell>[] = [];
         for (const bucket of side.buckets) {
@@ -1411,14 +1501,15 @@ export class ReportingService {
       case 'PROFIT': {
         // As FINANCIAL: a row per begun bucket and currency and no total row, so a column's sum
         // is the figure the page shows.
-        const facts = await this.profitFacts(scope, r);
+        const facts = await this.profitFacts(scope, r, 'timeline', signal);
         const side = r.period.current;
         const out: Record<string, ExportCell>[] = [];
-        for (const currency of profitStatement(facts, 'IRT', 'ALL').currencies) {
+        const timelines = profitTimelines(facts);
+        const started = side.buckets.filter((one) => begun(one, side));
+        for (const currency of timelines.currencies) {
           for (const section of ['VPN', 'DIGITAL', 'ALL'] as const) {
-            const statement = profitStatement(facts, currency, section);
-            for (const bucket of side.buckets.filter((one) => begun(one, side))) {
-              const { orders, ...lines } = statement.lines(bucket.index);
+            for (const bucket of started) {
+              const { orders, ...lines } = timelines.lines(currency, section, bucket.index);
               out.push({
                 bucket: bucket.label,
                 bucketStartUtc: bucket.start.toISOString(),
@@ -1527,21 +1618,19 @@ export class ReportingService {
 
   /**
    * The statement over the current period's begun buckets (`docs/financial-reports.md`).
-   * Four bucketed statements, one per kind of fact, and the opening balance; the filing is
-   * `financialStatement`, pure.
+   * Four bucketed statements, one per kind of fact, shared by the page and exports.
    */
-  private async statementOf(scope: TenantContext, r: Resolved): Promise<Statement> {
+  private async statementInput(scope: TenantContext, r: Resolved): Promise<BucketInput> {
     const repo = this.deps.repository;
     const side = r.period.current;
     const bounds = boundariesOf(side.buckets, side.effectiveEnd);
-    return financialStatement({
+    return {
       begunBuckets: side.buckets.filter((b) => begun(b, side)).map((b) => b.index),
       sales: await repo.financialSales(scope, bounds),
       refunds: await repo.financialRefunds(scope, bounds),
       cash: await repo.financialCash(scope, bounds),
       ledger: await repo.financialLedger(scope, bounds),
-      opening: await repo.walletBalancesBefore(scope, side.start),
-    });
+    };
   }
 
   private async prepare(

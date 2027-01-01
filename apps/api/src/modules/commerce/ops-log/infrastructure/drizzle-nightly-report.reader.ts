@@ -42,17 +42,18 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
     return (await this.exec(tx).execute(query)).rows as Row[];
   }
 
-  async alreadyPosted(
+  async postedKeys(
     scope: TenantContext,
-    dedupeKey: string,
+    dedupeKeys: readonly string[],
     tx: TransactionScope,
-  ): Promise<boolean> {
+  ): Promise<ReadonlySet<string>> {
     const tenantId = requireTenantId(scope);
     const found = await this.rows(
       tx,
-      sql`SELECT 1 FROM notifications WHERE tenant_id = ${tenantId} AND dedupe_key = ${dedupeKey} LIMIT 1`,
+      sql`SELECT DISTINCT dedupe_key FROM notifications WHERE tenant_id = ${tenantId}
+            AND dedupe_key = ANY(${sql.param([...dedupeKeys])}::text[])`,
     );
-    return found.length > 0;
+    return new Set(found.map((row) => String(row['dedupe_key'])));
   }
 
   async read(

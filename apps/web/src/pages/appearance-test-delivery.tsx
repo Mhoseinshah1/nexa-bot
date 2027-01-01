@@ -1,3 +1,4 @@
+import { useSessionSnapshot } from '../session-snapshot';
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
@@ -5,7 +6,7 @@ import {
   type AppearanceDeliveryPreview,
   type AppearanceTestOutcome,
 } from '@nexa/contracts';
-import { deliverAppearancePreview, fetchAppearance, fetchSession } from '../api/client';
+import { deliverAppearancePreview, fetchAppearance } from '../api/client';
 import { queryState } from '../view-state';
 import { t, type WebKey } from '../i18n/web.fa';
 import { Banner, Button, Disclosure, ErrorRef } from '../ui/kit';
@@ -24,18 +25,18 @@ interface DeliveryProps {
 }
 
 export function AppearanceTestDelivery(props: DeliveryProps) {
-  const session = useQuery({ queryKey: ['session'], queryFn: fetchSession, enabled: false });
+  const session = useSessionSnapshot();
   if (
-    !session.data?.permissions.includes('settings.view') ||
-    !session.data.permissions.includes('settings.edit') ||
-    !session.data.appearanceReviewSession
+    !session?.permissions.includes('settings.view') ||
+    !session.permissions.includes('settings.edit') ||
+    !session.appearanceReviewSession
   )
     return null;
   return (
     <Deliver
-      key={session.data.appearanceReviewSession}
+      key={session.appearanceReviewSession}
       {...props}
-      session={session.data.appearanceReviewSession}
+      session={session.appearanceReviewSession}
     />
   );
 }

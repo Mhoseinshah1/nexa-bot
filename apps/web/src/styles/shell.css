@@ -1020,3 +1020,9 @@
     backdrop-filter: none;
   }
 }
+
+.route-loading {
+  min-block-size: 45vh;
+  display: grid;
+  place-items: center;
+}

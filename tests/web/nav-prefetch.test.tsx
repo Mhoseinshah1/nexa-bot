@@ -1,3 +1,4 @@
+import * as customerPages from '../../apps/web/src/pages/users';
 import { act } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -322,4 +323,22 @@ describe('the sidebar prefetch', () => {
       "a prefetch landed the previous operator's customers after sign-out",
     ).toBeUndefined();
   });
+});
+
+it('does not render a settled customer table again when toggling the shell', async () => {
+  const page = vi.spyOn(customerPages, 'UsersPage');
+  try {
+    stubApi(ROUTES);
+    navigate('/users');
+    renderShell();
+    await screen.findByText('5551234567');
+    const button = document.querySelector('button.menu-toggle')!;
+    const before = button.getAttribute('aria-expanded');
+    page.mockClear();
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-expanded')).not.toBe(before);
+    expect(page).not.toHaveBeenCalled();
+  } finally {
+    page.mockRestore();
+  }
 });

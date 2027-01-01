@@ -1,3 +1,4 @@
+import { renderMenu } from '../../../control/menu-reads.js';
 import {
   BOT_ERROR_CODES,
   errors,
@@ -92,6 +93,10 @@ export class BotMenuService {
 
   async config(scope: TenantContext, actor: ActorContext): Promise<BotMenuConfigResponse> {
     await this.deps.guard.check(scope, actor, BOT_MENU_VIEW_PERMISSION);
+    return renderMenu(scope, () => this.readConfig(scope));
+  }
+
+  private async readConfig(scope: TenantContext): Promise<BotMenuConfigResponse> {
     const setting = await this.deps.settings.resolve(scope, 'bot.main_menu');
     // Gates read for switched-off items too: the page previews what switching one on does.
     const described = await this.deps.mainMenu.describeFor(scope, { gatesForHidden: true });

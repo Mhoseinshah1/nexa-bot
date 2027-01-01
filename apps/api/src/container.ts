@@ -3129,7 +3129,7 @@ export function createContainer(
    * sweep) runs, never during construction.
    */
   const opsLogFacts = new DrizzleOpsLogFacts(database.db);
-  const opsLogLane: OpsLogLane = {
+  const opsLogLane: OpsLogLane<{ readonly created: boolean }> = {
     queue: (scope, input, tx) => notifications.queue(scope, input, tx),
   };
 
@@ -5506,6 +5506,15 @@ export function createContainer(
      * type comes from `PURCHASED_AS`, the table the cashback earner and the provisioner
      * already share, so "the purchase operation" means one thing everywhere.
      */
+    guide: {
+      purposes: (scope, ids) => orderRepository.purposesForGuide(scope, ids),
+      pending: (scope, orders) =>
+        operationRepository.pendingPurchases(
+          scope,
+          new Map([...orders].map(([id, purpose]) => [id, PURCHASED_AS[purpose]])),
+        ),
+      refunds: (scope, ids) => refundRepository.refundsForGuide(scope, ids),
+    },
     deliveries: {
       purchaseInProgress: (scope, order, tx) =>
         operationRepository.hasUnresolvedForOrder(scope, order.id, PURCHASED_AS[order.purpose], tx),
@@ -7467,6 +7476,10 @@ export function createContainer(
     },
     writer: new DefaultReportExportWriter(),
     profit: new DrizzleProfitReader(database.db),
+    profitCapacity: {
+      poolSize: config.DATABASE_POOL_MAX,
+      waitMs: Math.min(POOL_CONNECTION_TIMEOUT_MS * 2, config.DATABASE_STATEMENT_TIMEOUT_MS),
+    },
     customerPurchases: customerPurchasesReader,
     expenses: expenseRepository,
     clock,
@@ -8781,6 +8794,10 @@ export function createContainer(
     }),
     {
       scope: tenantFanOut.pass('customer-notifications', {
+        // Overlap two different tenants. A single tenant still owns one
+        // serial delivery loop, including reminder quotas and retry leases.
+        rotateInstallation: true,
+        parallelism: 2,
         budgetMs: CUSTOMER_NOTIFICATION_INTERVAL_MS,
       }),
       intervalMs: CUSTOMER_NOTIFICATION_INTERVAL_MS,

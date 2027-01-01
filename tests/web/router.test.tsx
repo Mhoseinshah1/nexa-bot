@@ -362,3 +362,22 @@ describe('the breadcrumb back to a list', () => {
     expect(rememberedHref('/orders')).toBe('/orders');
   });
 });
+
+it('restores a position only for its history entry and drops it across sessions', async () => {
+  const { rememberPosition, returningPosition } = await import('../../apps/web/src/router');
+  const value = { signature: 'filtered', cursors: ['a', 'b'], row: 'row', index: 2, offset: 130 };
+  navigate('/users?status=ACTIVE');
+  rememberPosition(value);
+  expect(returningPosition('other')).toBeUndefined();
+  expect(window.history.state).not.toHaveProperty('row');
+  navigate('/users/one');
+  expect(returningPosition(value.signature)).toBeUndefined();
+  const back = new Promise<void>((resolve) =>
+    window.addEventListener('popstate', () => resolve(), { once: true }),
+  );
+  window.history.back();
+  await back;
+  expect(returningPosition(value.signature)).toEqual(value);
+  forgetRememberedQueries();
+  expect(returningPosition(value.signature)).toBeUndefined();
+});

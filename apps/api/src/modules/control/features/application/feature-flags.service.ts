@@ -1,3 +1,4 @@
+import { MenuProjection } from '../../menu-reads.js';
 import { z } from 'zod';
 import {
   CONTROL_ERROR_CODES,
@@ -474,6 +475,7 @@ export interface ResolvedFlagState {
 }
 
 export class FeatureFlagResolver {
+  private readonly menuFlags = new MenuProjection<ReadonlyMap<FeatureFlagKey, boolean>>();
   constructor(private readonly flags: FeatureFlagRepository) {}
 
   async resolveAll(scope: ScopeContext, tx?: unknown): Promise<ResolvedFlagState[]> {
@@ -494,7 +496,12 @@ export class FeatureFlagResolver {
 
   /** Whether a feature is on. The question most callers actually have. */
   async isEnabled(scope: ScopeContext, key: FeatureFlagKey, tx?: unknown): Promise<boolean> {
-    return (await this.resolve(scope, key, tx)).enabled;
+    const menu = this.menuFlags.read(
+      scope,
+      tx,
+      async () => new Map((await this.resolveAll(scope)).map((row) => [row.key, row.enabled])),
+    );
+    return (menu && (await menu).get(key)) ?? (await this.resolve(scope, key, tx)).enabled;
   }
 }
 

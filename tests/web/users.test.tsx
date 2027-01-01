@@ -95,6 +95,34 @@ const list = (customers: unknown[], nextCursor: string | null = null) => [
 ];
 
 describe('the customer list', () => {
+  it('drops the previous rows immediately when only the minimum purchase count changes', async () => {
+    const filter = (minCount: number) =>
+      JSON.stringify({
+        from: null,
+        before: null,
+        minCount,
+        maxCount: null,
+        currency: null,
+        minMinor: null,
+        maxMinor: null,
+      });
+    const page = (min: number) => (
+      <UsersPage
+        route={{ path: '/users', query: new URLSearchParams({ purchaseFilter: filter(min) }) }}
+        maySearch
+        mayFilterPurchases
+        denied={false}
+      />
+    );
+    stubApi(list([customer()]));
+    const view = renderPage(page(1));
+    await screen.findByText('5551234567');
+    stubApi(list([customer({ telegramUserId: '5551234568' })]));
+    view.rerender(page(9));
+    expect(screen.queryByText('5551234567')).toBeNull();
+    await screen.findByText('5551234568');
+  });
+
   /**
    * Navigating away from a search must not leave its criteria in the box.
    *
@@ -1472,6 +1500,52 @@ describe('the Mirza wallet history (one-time import)', () => {
     note: null,
     occurredAt: '2025-06-01T10:00:00.000Z',
   };
+
+  it.each(['cursor', 'importedCursor'])(
+    'walks back one page at a time for %s and clears on sort',
+    async (key) => {
+      const at = (number: number) => ({
+        entries: [walletEntry({ note: 'row-' + number })],
+        importedEntries: [imported],
+        nextCursor: key === 'cursor' && number < 3 ? 'p' + (number + 1) : null,
+        importedNextCursor: key === 'importedCursor' && number < 3 ? 'p' + (number + 1) : null,
+      });
+      const path = '/users/' + ROW_ID + '/wallet/entries';
+      const api = stubApi([
+        { url: '/users/' + ROW_ID, body: { customer: customer() } },
+        ...[2, 3].map((i) => ({
+          url: path + '?chronology=newest&limit=10&' + key + '=p' + i,
+          body: at(i),
+        })),
+        { url: path, body: at(1) },
+        ...walletRoutes(),
+      ]);
+      renderPage(
+        <UserDetailPage
+          mayEditTrial={false}
+          id={ROW_ID}
+          mayBlock
+          {...ALL_WALLET}
+          {...NO_COMMERCE}
+          denied={false}
+        />,
+      );
+      await openC360Tab('financial');
+      await screen.findByText('row-1');
+      for (const i of [2, 3, 2, 1, 2]) {
+        const current = Number(screen.getByText(/^row-/u).textContent?.slice(4));
+        const buttons = screen.getAllByText(t(i > current ? 'web.page_next' : 'web.page_previous'));
+        fireEvent.click(buttons[key === 'cursor' ? 0 : buttons.length - 1]!);
+        await screen.findByText('row-' + i);
+      }
+      fireEvent.change(screen.getByLabelText(t('web.chronology')), { target: { value: 'oldest' } });
+      expect(screen.queryByText('row-2')).toBeNull();
+      await screen.findByText('row-1');
+      const changed = api.calls.find((call) => call.url.includes('chronology=oldest'));
+      expect(changed?.url).toBeDefined();
+      expect(changed?.url).not.toContain('ursor=');
+    },
+  );
 
   it('shows Mirza rows apart from the ledger, marked, and pages them by their own cursor', async () => {
     const api = stubApi([

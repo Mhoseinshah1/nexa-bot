@@ -1,5 +1,6 @@
+import { staleAfterError } from '../view-state';
 import { titleText } from '../digits';
-import { useId, useState } from 'react';
+import { memo, useMemo, useId, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   DIGITAL_SUBSCRIPTION_STATES,
@@ -187,25 +188,123 @@ export function SubscriptionList({
   const [chosen, setChosen] = useState<string | null>(null);
   const page = useInfiniteQuery({
     queryKey: ['digital-subscriptions', filters, state],
-    queryFn: ({ pageParam }) =>
-      fetchDigitalSubscriptions({
-        ...filters,
-        ...(state === 'ALL' ? {} : { state }),
-        ...(pageParam === null ? {} : { cursor: pageParam }),
-      }),
+    queryFn: ({ pageParam, signal }) =>
+      fetchDigitalSubscriptions(
+        {
+          ...filters,
+          ...(state === 'ALL' ? {} : { state }),
+          ...(pageParam === null ? {} : { cursor: pageParam }),
+        },
+        signal,
+      ),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
-    placeholderData: (previous) => previous,
   });
-  const totals = page.data?.pages[0]?.totals;
-  const items = page.data?.pages.flatMap((one) => one.items) ?? [];
+  const totals = page.isSuccess ? page.data.pages[0]?.totals : undefined;
+  const pages = page.isSuccess || staleAfterError(page) ? page.data?.pages : undefined;
+  const items = useMemo(() => pages?.flatMap((one) => one.items) ?? [], [pages]);
+  // A different list must never reopen an action for the previous filter.
+  const scope = JSON.stringify([filters.customerId, filters.search, state]);
+  const [previousScope, setScope] = useState(scope);
+  if (previousScope !== scope) {
+    setScope(scope);
+    setChosen(null);
+  }
   const count = (key: DigitalSubscriptionState) => totals?.[key] ?? 0;
+  return (
+    <div className="stack">
+      {tools}
+      <div className="row">
+        {page.isSuccess && !page.isFetching ? (
+          <a
+            className="btn"
+            href={digitalSubscriptionExportUrl({
+              ...filters,
+              ...(state === 'ALL' ? {} : { state }),
+            })}
+            download
+          >
+            {t('web.dsub_export')}
+          </a>
+        ) : (
+          <Button disabled>{t('web.dsub_export')}</Button>
+        )}
+        {page.isFetching && <span role="status">{t('web.list_updating')}</span>}
+      </div>
+      <QuickFilters
+        label={t('web.dsub_state')}
+        value={state}
+        onChange={setState}
+        items={[
+          {
+            key: 'ALL' as const,
+            label: t('web.all'),
+            ...(totals === undefined
+              ? {}
+              : { count: DIGITAL_SUBSCRIPTION_STATES.reduce((sum, key) => sum + count(key), 0) }),
+          },
+          ...DIGITAL_SUBSCRIPTION_STATES.map((key) => ({
+            key,
+            label: t(`web.dsub_state_${key}`),
+            ...(totals === undefined ? {} : { count: count(key) }),
+          })),
+        ]}
+      />
+      <StateSwitch
+        query={page}
+        isEmpty={items.length === 0}
+        empty={<Empty title={t('web.dsub_empty')} hint={t('web.dsub_empty_hint')} />}
+      >
+        <SubscriptionTable
+          disabled={!page.isSuccess}
+          items={items}
+          setChosen={setChosen}
+          customerColumn={customerColumn}
+        />
+      </StateSwitch>
+      {page.isSuccess && page.hasNextPage && (
+        <div className="row">
+          <Button disabled={page.isFetchingNextPage} onClick={() => void page.fetchNextPage()}>
+            {t('web.load_more')}
+          </Button>
+        </div>
+      )}
+      {chosen !== null && page.isSuccess && (
+        <SubscriptionDrawer
+          key={chosen}
+          orderId={chosen}
+          mayManage={mayManage}
+          onClose={() => setChosen(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+// Opening a drawer or updating its local controls should not rebuild
+// hundreds of settled rows. A new server page still replaces the rows.
+const SubscriptionTable = memo(function SubscriptionTable({
+  items,
+  setChosen,
+  disabled,
+  customerColumn,
+}: {
+  items: DigitalSubscription[];
+  setChosen: (id: string) => void;
+  disabled: boolean;
+  customerColumn: boolean;
+}) {
   const columns: readonly Column<DigitalSubscription>[] = [
     {
       key: 'product',
       header: t('web.dsub_product'),
       render: (one) => (
-        <button type="button" className="link strong" onClick={() => setChosen(one.orderId)}>
+        <button
+          type="button"
+          disabled={disabled}
+          className="link strong"
+          onClick={() => setChosen(one.orderId)}
+        >
           {titleText(one.productTitle)}
         </button>
       ),
@@ -239,69 +338,19 @@ export function SubscriptionList({
     },
   ];
   return (
-    <div className="stack">
-      {tools}
-      <div className="row">
-        <a
-          className="btn"
-          href={digitalSubscriptionExportUrl({ ...filters, ...(state === 'ALL' ? {} : { state }) })}
-          download
-        >
-          {t('web.dsub_export')}
-        </a>
-      </div>
-      <QuickFilters
-        label={t('web.dsub_state')}
-        value={state}
-        onChange={setState}
-        items={[
-          {
-            key: 'ALL' as const,
-            label: t('web.all'),
-            ...(totals === undefined
-              ? {}
-              : { count: DIGITAL_SUBSCRIPTION_STATES.reduce((sum, key) => sum + count(key), 0) }),
-          },
-          ...DIGITAL_SUBSCRIPTION_STATES.map((key) => ({
-            key,
-            label: t(`web.dsub_state_${key}`),
-            ...(totals === undefined ? {} : { count: count(key) }),
-          })),
-        ]}
+    <Card className="dg-card" tight>
+      <DataTable
+        caption={t('web.dsub_title')}
+        rows={items}
+        rowKey={(one) => one.orderId}
+        {...(disabled
+          ? {}
+          : { onRowActivate: (one: DigitalSubscription) => setChosen(one.orderId) })}
+        columns={columns}
       />
-      <StateSwitch
-        query={page}
-        isEmpty={items.length === 0}
-        empty={<Empty title={t('web.dsub_empty')} hint={t('web.dsub_empty_hint')} />}
-      >
-        <Card className="dg-card" tight>
-          <DataTable
-            caption={t('web.dsub_title')}
-            rows={items}
-            rowKey={(one) => one.orderId}
-            onRowActivate={(one) => setChosen(one.orderId)}
-            columns={columns}
-          />
-        </Card>
-      </StateSwitch>
-      {page.hasNextPage && (
-        <div className="row">
-          <Button disabled={page.isFetchingNextPage} onClick={() => void page.fetchNextPage()}>
-            {t('web.load_more')}
-          </Button>
-        </div>
-      )}
-      {chosen !== null && (
-        <SubscriptionDrawer
-          key={chosen}
-          orderId={chosen}
-          mayManage={mayManage}
-          onClose={() => setChosen(null)}
-        />
-      )}
-    </div>
+    </Card>
   );
-}
+});
 
 function SubscriptionDrawer({
   orderId,

@@ -916,6 +916,7 @@ function ReinquireButton({ paymentId }: { paymentId: string }) {
   const queries = useQueryClient();
   const asking = useSubmissionKey();
   const reinquire = useMutation({
+    meta: { queue: 'payments' },
     mutationFn: () =>
       reinquirePayment({ paymentId, idempotencyKey: asking.current({ id: paymentId }) }),
     onSuccess: (response) => {
@@ -1001,6 +1002,7 @@ function CaseReviewBadge({
 }
 
 function OperationDialog({
+  previewChanged = false,
   rows,
   operation,
   close,
@@ -1010,6 +1012,7 @@ function OperationDialog({
   operation: PaymentOperation;
   close: () => void;
   clear?: () => void;
+  previewChanged?: boolean;
 }) {
   const [note, setNote] = useState('');
   const [orderId, setOrderId] = useState('');
@@ -1023,6 +1026,7 @@ function OperationDialog({
   const needsNote = operation === 'NOTE' || isReview;
   const eligible = rows.filter((row) => availableOperations(row).includes(operation));
   const submit = useMutation({
+    meta: { queue: 'payments' },
     retry: false,
     mutationFn: async () => {
       const batch = key.current({
@@ -1101,6 +1105,7 @@ function OperationDialog({
               variant="primary"
               disabled={
                 submit.isPending ||
+                previewChanged ||
                 !eligible.length ||
                 (needsNote && !note.trim()) ||
                 (operation === 'CONFIRM_ABSENCE' && (rows.length !== 1 || !absence))
@@ -1145,6 +1150,9 @@ function OperationDialog({
             label={t('web.payment_absence_confirm')}
           />
         </fieldset>
+      )}
+      {previewChanged && !submit.data && !submit.isPending && (
+        <Banner tone="warn">{t('web.payment_preview_changed')}</Banner>
       )}
       {isReview && <p>{t('web.payment_case_hint')}</p>}
       {needsNote && (
@@ -1287,21 +1295,24 @@ export function PaymentsPage({
           range,
           oldest,
         ],
-        queryFn: () =>
-          fetchPayments({
-            workspace: workspace ?? 'active',
-            // W1.8: ten rows a page; the keyset cursor is unchanged.
-            limit: LIST_PAGE_SIZE,
-            ...(oldest ? { chronology: 'oldest' } : {}),
-            ...(cursor === null ? {} : { cursor }),
-            ...(state === null ? {} : { state: state as PaymentState }),
-            ...(method === null ? {} : { method: method as PaymentMethod }),
-            ...(disposition === null ? {} : { disposition: disposition as ReceiptDisposition }),
-            ...(appliedSearch === '' ? {} : { q: appliedSearch }),
-            ...(queue === null ? {} : { queue }),
-            ...(gateway === null ? {} : { gateway }),
-            ...(range === null ? {} : { range }),
-          }),
+        queryFn: ({ signal }) =>
+          fetchPayments(
+            {
+              workspace: workspace ?? 'active',
+              // W1.8: ten rows a page; the keyset cursor is unchanged.
+              limit: LIST_PAGE_SIZE,
+              ...(oldest ? { chronology: 'oldest' } : {}),
+              ...(cursor === null ? {} : { cursor }),
+              ...(state === null ? {} : { state: state as PaymentState }),
+              ...(method === null ? {} : { method: method as PaymentMethod }),
+              ...(disposition === null ? {} : { disposition: disposition as ReceiptDisposition }),
+              ...(appliedSearch === '' ? {} : { q: appliedSearch }),
+              ...(queue === null ? {} : { queue }),
+              ...(gateway === null ? {} : { gateway }),
+              ...(range === null ? {} : { range }),
+            },
+            signal,
+          ),
         enabled: !denied,
       },
       [1],
@@ -1318,6 +1329,16 @@ export function PaymentsPage({
   const paymentRows = payments.data?.payments ?? [];
   const paymentKey = useCallback((row: PaymentSummaryResponse) => row.id, []);
   const selection = useRowSelection(paymentRows, paymentKey);
+  const currentPage = !denied && payments.isSuccess && !payments.isPlaceholderData;
+  const mayBatch = currentPage && mayReconcile;
+  // A preview authorizes no action on a replacement page or changed row.
+  // Structural sharing preserves identity for unchanged server records.
+  const canReadBatch =
+    !denied &&
+    mayReconcile &&
+    !payments.isPlaceholderData &&
+    (payments.isSuccess || staleAfterError(payments));
+  if (batch && !canReadBatch) setBatch(null);
   const exportColumns: readonly ExportColumn<PaymentSummaryResponse>[] = [
     { header: t('web.payment_reference'), value: (row) => paymentTrackingCode(row) },
     { header: t('web.payment_state'), value: (row) => t(STATE_LABELS[row.state]) },
@@ -1713,7 +1734,7 @@ export function PaymentsPage({
         <p className="muted small ca-list-note" hidden={toolbarHidden}>
           {t('web.payment_ops_no_force_paid')}
         </p>
-        {!denied && mayReconcile && selection.chosen.length > 0 && (
+        {mayBatch && selection.chosen.length > 0 && (
           <div className="form-actions" role="group" aria-label={t('web.payment_selected_actions')}>
             {bulkOperations
               .filter((operation) =>
@@ -1730,8 +1751,13 @@ export function PaymentsPage({
               ))}
           </div>
         )}
-        {batch && !denied && mayReconcile && (
-          <OperationDialog {...batch} close={() => setBatch(null)} clear={selection.clear} />
+        {batch && canReadBatch && (
+          <OperationDialog
+            previewChanged={!mayBatch || batch.rows.some((row) => !paymentRows.includes(row))}
+            {...batch}
+            close={() => setBatch(null)}
+            clear={selection.clear}
+          />
         )}
         <StateSwitch query={payments} denied={denied}>
           {payments.data === undefined ? null : payments.data.payments.length === 0 ? (
@@ -1776,7 +1802,7 @@ export function PaymentsPage({
                     columns={exportColumns}
                     filename="payments"
                     excel
-                    allowed={!denied}
+                    allowed={currentPage}
                   />
                 }
                 detail={{ label: t('web.payment_row_detail'), render: rowDetail }}
@@ -2642,6 +2668,7 @@ export function PaymentDetailPage({
       (row.situation.situation === 'RECEIPT_UNDER_REVIEW' &&
         row.situation.actions.includes('REVIEW_RECEIPT_IN_TELEGRAM')));
   const hasReview = mayReviewReceipts && reviewOpen;
+  const [reviewDraft, setReviewDraft] = useState<string | null>(null);
   const [casePreview, setCasePreview] = useState<PaymentSummaryResponse | null>(null);
   const hasLateDecision = mayReconcile && (row?.situation?.actions ?? []).includes('LATE_DELIVER');
   const jumpTo = (anchor: string) =>
@@ -2678,11 +2705,16 @@ export function PaymentDetailPage({
             {mayReconcile && row.caseReview && (
               <div className="form-actions">
                 <CaseReviewBadge review={row.caseReview} />
-                <Button size="sm" onClick={() => setCasePreview(row)}>
+                <Button size="sm" disabled={!payment.isSuccess} onClick={() => setCasePreview(row)}>
                   {t(operationLabels[row.caseReview.action])}
                 </Button>
                 {casePreview?.id === row.id && casePreview.caseReview && (
                   <OperationDialog
+                    previewChanged={
+                      !payment.isSuccess ||
+                      casePreview.caseReview.revision !== row.caseReview.revision ||
+                      casePreview.caseReview.action !== row.caseReview.action
+                    }
                     rows={[casePreview]}
                     operation={casePreview.caseReview.action}
                     close={() => setCasePreview(null)}
@@ -2815,9 +2847,15 @@ export function PaymentDetailPage({
             */
                 [
                   'review',
-                  reviewOpen && (
+                  (reviewOpen ||
+                    (mayReviewReceipts &&
+                      row.method === 'MANUAL_TRANSFER' &&
+                      reviewDraft === row.id)) && (
                     <div id="pay-card-review" className="pay-anchor">
                       <ReceiptReviewCard
+                        key={row.id}
+                        resolved={!reviewOpen}
+                        onDraft={setReviewDraft}
                         paymentId={row.id}
                         amountMinor={row.amount}
                         payableMinor={row.customerFee?.payable ?? null}
@@ -3668,6 +3706,7 @@ function ReconcileCard({
   };
 
   const reconcile = useMutation({
+    meta: { queue: 'payments' },
     mutationFn: (to: 'CONFIRMED' | 'FAILED') =>
       reconcilePayment({
         paymentId: payment.id,
@@ -3861,6 +3900,7 @@ function LateDecisionCard({ payment, mayDecide }: { payment: PaymentDetail; mayD
     return asked === 'deliver' ? 'DELIVER' : asked === 'wallet' ? 'WALLET' : null;
   });
   const decide = useMutation({
+    meta: { queue: 'payments' },
     mutationFn: (choice: 'DELIVER' | 'WALLET') =>
       decideLatePayment({
         paymentId: payment.id,

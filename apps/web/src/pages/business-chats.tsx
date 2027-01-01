@@ -942,6 +942,7 @@ function useConversationControls(
   });
 
   const takeover = useMutation({
+    meta: { queue: 'chats' },
     mutationFn: () =>
       takeOverBusinessChat({
         conversationId: conversation.id,
@@ -959,6 +960,7 @@ function useConversationControls(
     },
   });
   const resume = useMutation({
+    meta: { queue: 'chats' },
     mutationFn: () =>
       resumeBusinessChat({
         conversationId: conversation.id,
@@ -1136,12 +1138,16 @@ function TranscriptCard({
   const askServer = term !== '' && filter !== 'events';
   const hits = useInfiniteQuery({
     queryKey: ['business-chat-history', conversationId, 'search', term, sender],
-    queryFn: ({ pageParam }) =>
-      fetchBusinessChatHistory(conversationId, {
-        q: term,
-        ...(sender === null ? {} : { sender }),
-        ...(pageParam === '' ? {} : { before: pageParam }),
-      }),
+    queryFn: ({ pageParam, signal }) =>
+      fetchBusinessChatHistory(
+        conversationId,
+        {
+          q: term,
+          ...(sender === null ? {} : { sender }),
+          ...(pageParam === '' ? {} : { before: pageParam }),
+        },
+        signal,
+      ),
     initialPageParam: '',
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     enabled: askServer,
@@ -1574,6 +1580,7 @@ function ComposerCard({ detail }: { detail: BusinessChatDetailResponse }) {
   const connected = conversation.connectionStatus === 'ACTIVE';
   const held = conversation.state === 'HUMAN_ACTIVE';
   const send = useMutation({
+    meta: { queue: 'chats' },
     // The text travels as the VARIABLE, so a retry sends what the key was minted for.
     mutationFn: (body: string) =>
       sendBusinessChatMessage({
@@ -1654,6 +1661,7 @@ function ResumeAllButton() {
   const [includeHard, setIncludeHard] = useState(false);
   const submission = useSubmissionKey();
   const run = useMutation({
+    meta: { queue: 'chats' },
     mutationFn: (hard: boolean) =>
       resumeAllBusinessChats({
         idempotencyKey: submission.current({ action: 'resume-all', includeHard: hard }),

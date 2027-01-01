@@ -71,6 +71,20 @@ export class ReportsController {
     return this.container.reports.summary(scope, actor, rangeOf(raw));
   }
 
+  @Get(REPORT_ROUTES.dashboardExtras)
+  @Header('Cache-Control', 'no-store')
+  async dashboardExtras(@Req() request: FastifyRequest, @Query() raw: Record<string, unknown>) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.reports.dashboardExtras(scope, actor, rangeOf(raw));
+  }
+
+  @Get(CUSTOMER_PURCHASE_ROUTES.digitalSales)
+  @Header('Cache-Control', 'no-store')
+  async digitalSales(@Req() request: FastifyRequest, @Query() raw: Record<string, unknown>) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.reports.digitalSales(scope, actor, rangeOf(raw));
+  }
+
   @Get(REPORT_ROUTES.trend)
   async trend(
     @Req() request: FastifyRequest,
@@ -95,10 +109,16 @@ export class ReportsController {
   /** Profit and loss (`packages/contracts/src/profit.ts`). */
   @Get(PROFIT_ROUTES.report)
   @Header('Cache-Control', 'no-store')
-  async profit(@Req() request: FastifyRequest, @Query() raw: Record<string, unknown>) {
+  async profit(
+    @Req() request: FastifyRequest,
+    @Query() raw: Record<string, unknown>,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const query = profitQuerySchema.parse(pick(raw, ['section', 'granularity', 'currency']));
-    return this.container.reports.profit(scope, actor, rangeOf(raw), query);
+    return withDisconnectSignal(reply, (signal) =>
+      this.container.reports.profit(scope, actor, rangeOf(raw), query, signal),
+    );
   }
 
   /** Who bought, from which section and how much (`customer-purchases.ts`). */
@@ -301,14 +321,17 @@ export class ReportsController {
     const query = reportExportQuerySchema.parse(
       pick(raw, ['report', 'format', 'granularity', 'kind']),
     );
-    const file = await this.container.reports.export(
-      scope,
-      actor,
-      rangeOf(raw),
-      query.report,
-      query.format,
-      query.granularity,
-      query.kind,
+    const file = await withDisconnectSignal(reply, (signal) =>
+      this.container.reports.export(
+        scope,
+        actor,
+        rangeOf(raw),
+        query.report,
+        query.format,
+        query.granularity,
+        query.kind,
+        signal,
+      ),
     );
     await reply
       .header('content-type', file.contentType)
@@ -317,6 +340,23 @@ export class ReportsController {
       .header('content-length', String(file.bytes.byteLength))
       .header('cache-control', 'no-store')
       .send(Buffer.from(file.bytes));
+  }
+}
+
+// Stop queued reads and avoid starting another window for an abandoned report.
+// An admitted export and its notification always run to completion.
+async function withDisconnectSignal<T>(
+  reply: FastifyReply,
+  run: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const pending = new AbortController();
+  const disconnect = () => pending.abort();
+  reply.raw.once('close', disconnect);
+  if (reply.raw.destroyed) disconnect();
+  try {
+    return await run(pending.signal);
+  } finally {
+    reply.raw.off('close', disconnect);
   }
 }
 

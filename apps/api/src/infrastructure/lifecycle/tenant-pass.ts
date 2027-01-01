@@ -154,7 +154,7 @@ export class TenantFanOut {
       /** Rotate every active tenant, including the installation, within the same budget. */
       readonly rotateInstallation?: boolean;
       readonly prioritizeDue?: (active: readonly TenantId[]) => Promise<readonly TenantId[]>;
-      /** Bounded independent tenant work, currently used only by the assistant. */
+      /** Bounded independent tenant work, for the assistant and notifications. */
       readonly parallelism?: number;
     },
   ): TenantPass {

@@ -95,14 +95,14 @@
   background-repeat: no-repeat;
   transition: opacity 0.55s;
 }
-.si-day {
+[data-theme='light'] .si-day {
   background-image: url('../appearance/art/signin-day.webp');
 }
 .si-night {
-  background-image: url('../appearance/art/signin-night.webp');
   opacity: 0;
 }
 [data-theme='dark'] .si-night {
+  background-image: url('../appearance/art/signin-night.webp');
   opacity: 1;
 }
 .si-well {

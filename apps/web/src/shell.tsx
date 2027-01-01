@@ -728,7 +728,7 @@ export function CommandSearch({
   const searchable = settled.length >= GLOBAL_SEARCH_MIN_CHARS;
   const records = useQuery({
     queryKey: ['global-search', settled],
-    queryFn: () => fetchGlobalSearch(settled),
+    queryFn: ({ signal }) => fetchGlobalSearch(settled, signal),
     enabled: searchable,
     staleTime: 15_000,
     retry: false,

@@ -9,7 +9,7 @@ export const AUTO_DELETE_PREVIEW_QUERY_KEY = ['settings', 'auto-delete-preview']
 export function useAutoDeletePreview(enabled: boolean) {
   return useQuery({
     queryKey: AUTO_DELETE_PREVIEW_QUERY_KEY,
-    queryFn: fetchAutoDeletePreview,
+    queryFn: ({ signal }) => fetchAutoDeletePreview(signal),
     enabled,
   });
 }

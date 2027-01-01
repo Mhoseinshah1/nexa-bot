@@ -189,7 +189,12 @@ import {
   fxSourceSchema,
   starsPricingModeSchema,
 } from './fx.js';
-import { PLACEHOLDER_TYPES, TEMPLATE_FORMATS, TEMPLATE_REVISION_ACTIONS } from './templates.js';
+import {
+  isTemplateKey,
+  PLACEHOLDER_TYPES,
+  TEMPLATE_FORMATS,
+  TEMPLATE_REVISION_ACTIONS,
+} from './templates.js';
 import {
   PANEL_BALANCING_GROUP_MAX_LENGTH,
   PANEL_BALANCING_GROUP_PATTERN,
@@ -1103,11 +1108,23 @@ export const templateViewSchema = z.object({
 });
 export type TemplateViewResponse = z.infer<typeof templateViewSchema>;
 
-/**
- * `total` (R11 A1): how many texts the server holds for the tenant — the figure the counted pager
- * prints («1–10 of 732»). The catalogue is returned whole, so a client could count it, but the
- * Web Admin states only totals the server sent. Optional so an older server's answer still parses.
- */
+/** No projection means the complete editable catalogue. Selected keys retain
+ * catalogue order, irrespective of the order the caller supplied. */
+export const templateListQuerySchema = z
+  .strictObject({
+    group: z.enum(['BUTTONS', 'APPEARANCE', 'MARKERS']).optional(),
+    keys: z
+      .string()
+      .min(1)
+      .max(2048)
+      .transform((value) => value.split(','))
+      .pipe(z.array(z.string().refine(isTemplateKey)).min(1).max(48))
+      .optional(),
+  })
+  .refine((value) => value.group === undefined || value.keys === undefined);
+export type TemplateListQuery = z.infer<typeof templateListQuerySchema>;
+
+/** The number of texts in this selection. Optional for older servers. */
 export const templateListResponseSchema = z.object({
   templates: z.array(templateViewSchema),
   total: z.number().int().nonnegative().optional(),

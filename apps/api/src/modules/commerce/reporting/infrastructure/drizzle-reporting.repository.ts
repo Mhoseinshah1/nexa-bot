@@ -169,20 +169,26 @@ export class DrizzleReportingRepository implements ReportingRepository {
     return row?.n ?? 0;
   }
 
-  async newBuyers(scope: TenantContext, window: Window): Promise<number> {
-    // The EARLIEST sale of each customer, over all time, and then only those that fall
-    // in the window: a returning buyer is never a new one.
-    const [row] = await this.rows<{ n: number }>(sql`
-      SELECT count(*)::int AS n FROM (
-        SELECT o.customer_id, min(o.settled_at) AS first_sale
-          FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
-         WHERE o.tenant_id = ${tenant(scope)}
-           AND o.state = 'PAID'
-           AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
-         GROUP BY o.customer_id
-      ) f
-      WHERE ${within(sql`f.first_sale`, window)}`);
-    return row?.n ?? 0;
+  async newBuyerCounts(
+    scope: TenantContext,
+    current: Window,
+    previous: Window,
+  ): Promise<{ current: number; previous: number }> {
+    // The earliest eligible sale, not the earliest *in* the two windows. Later
+    // sales cannot affect either count. Keep both windows half-open and separate.
+    const end = current.to > previous.to ? current.to : previous.to;
+    const [row] = await this.rows<{ current: number; previous: number }>(sql`
+      SELECT count(*) FILTER (WHERE ${within(sql`f.first_sale`, current)})::int AS current,
+             count(*) FILTER (WHERE ${within(sql`f.first_sale`, previous)})::int AS previous
+        FROM (
+          SELECT o.customer_id, min(o.settled_at) AS first_sale
+            FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
+           WHERE o.tenant_id = ${tenant(scope)}
+             AND o.state = 'PAID' AND o.settled_at < ${end}
+             AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
+           GROUP BY o.customer_id
+        ) f`);
+    return row ?? { current: 0, previous: 0 };
   }
 
   async newServices(

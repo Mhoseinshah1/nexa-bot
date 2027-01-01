@@ -1,3 +1,4 @@
+import { beginRead } from '../performance';
 import {
   SERVICE_LIFECYCLE_ROUTES,
   serviceLifecyclePageSchema,
@@ -197,6 +198,8 @@ import {
   reportResellersResponseSchema,
   reportServicesResponseSchema,
   reportSummaryResponseSchema,
+  digitalSalesResponseSchema,
+  dashboardExtrasSchema,
   reportTrendResponseSchema,
   reportWalletResponseSchema,
   reportFinancialResponseSchema,
@@ -437,6 +440,7 @@ import {
   previewTemplateResponseSchema,
   settingListResponseSchema,
   templateListResponseSchema,
+  type TemplateListQuery,
   templateRevisionListResponseSchema,
   templateWriteResponseSchema,
   type FeatureFlagListResponse,
@@ -977,8 +981,8 @@ export function fetchMonitorProfile(): Promise<MonitorProfileResponse> {
 }
 
 /** Readiness with dependency detail. Requires a session. */
-export function fetchReadiness(): Promise<SystemReadinessResponse> {
-  return authedGet(CONTROL_ROUTES.systemReadiness, systemReadinessResponseSchema);
+export function fetchReadiness(signal?: AbortSignal): Promise<SystemReadinessResponse> {
+  return authedGet(CONTROL_ROUTES.systemReadiness, systemReadinessResponseSchema, { signal });
 }
 
 /** WP16: outbox backlog and stuck provisioning operations. `opslog.view`. */
@@ -1436,16 +1440,33 @@ export function setAdminTelegramBinding(input: {
 async function authedGet<T>(
   path: string,
   schema: { parse: (v: unknown) => T },
-  options: { absolute?: boolean; cache?: RequestCache; headers?: Record<string, string> } = {},
+  options: {
+    signal?: AbortSignal | undefined;
+    absolute?: boolean;
+    cache?: RequestCache;
+    headers?: Record<string, string>;
+  } = {},
 ): Promise<T> {
-  const response = await fetch(options.absolute === true ? path : `${API_PREFIX}${path}`, {
-    ...(options.cache === undefined ? {} : { cache: options.cache }),
-    credentials: 'same-origin',
-    headers: { accept: 'application/json', ...options.headers },
-  });
-  const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw toApiError(response.status, payload);
-  return schema.parse(payload);
+  const finish = beginRead(path);
+  let response: Response | undefined;
+  let success = false;
+  try {
+    response = await fetch(options.absolute === true ? path : `${API_PREFIX}${path}`, {
+      ...(options.cache === undefined ? {} : { cache: options.cache }),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      credentials: 'same-origin',
+      headers: { accept: 'application/json', ...options.headers },
+    });
+    const payload: unknown = await response.json().catch(() => null);
+    options.signal?.throwIfAborted();
+    if (!response.ok) throw toApiError(response.status, payload);
+    const value = schema.parse(payload);
+    success = true;
+    return value;
+  } finally {
+    const aborted = options.signal?.aborted === true;
+    finish?.(response, !success && !aborted, aborted);
+  }
 }
 
 /**
@@ -1504,8 +1525,12 @@ export function saveSetting(
  * NEXA-OWNER-BATCH-1 PR-3: how many services the automatic deletion would remove in the next
  * day, per cause, with the stored settings. A server count; the page never derives it.
  */
-export function fetchAutoDeletePreview(): Promise<ServiceAutoDeletePreviewResponse> {
-  return authedGet(SERVICE_AUTO_DELETE_PREVIEW_ROUTE, serviceAutoDeletePreviewResponseSchema);
+export function fetchAutoDeletePreview(
+  signal?: AbortSignal,
+): Promise<ServiceAutoDeletePreviewResponse> {
+  return authedGet(SERVICE_AUTO_DELETE_PREVIEW_ROUTE, serviceAutoDeletePreviewResponseSchema, {
+    signal,
+  });
 }
 
 export function fetchServiceLifecycle(input: ServiceLifecycleQuery) {
@@ -1539,8 +1564,16 @@ export function saveFeatureFlag(input: {
   return post(CONTROL_ROUTES.feature(key), body, featureFlagWriteResponseSchema);
 }
 
-export function fetchTemplates(): Promise<TemplateListResponse> {
-  return authedGet(CONTROL_ROUTES.templates, templateListResponseSchema);
+export function templatesQuery(selection: TemplateListQuery = {}) {
+  const params = new URLSearchParams();
+  if (selection.keys) params.set('keys', selection.keys.join(','));
+  if (selection.group) params.set('group', selection.group);
+  const suffix = params.size === 0 ? '' : '?' + params.toString();
+  return {
+    queryKey: suffix ? (['templates', selection] as const) : (['templates'] as const),
+    queryFn: ({ signal }: { signal: AbortSignal }): Promise<TemplateListResponse> =>
+      authedGet(CONTROL_ROUTES.templates + suffix, templateListResponseSchema, { signal }),
+  };
 }
 
 export function fetchTemplateRevisions(key: string): Promise<TemplateRevisionListResponse> {
@@ -1591,40 +1624,43 @@ export function previewTemplate(
   return post(CONTROL_ROUTES.templatePreview(key), { body, values }, previewTemplateResponseSchema);
 }
 
-export function fetchOpsLog(query: {
-  severity?: string;
-  open?: boolean;
-  /**
-   * The `firstSeenAt` of the oldest row already shown; returns older ones.
-   *
-   * NOT `lastSeenAt`: every repeat occurrence rewrites that, so a row below
-   * the cursor that recurs would jump above it and appear on no later page.
-   */
-  before?: string;
-  /** Its id, which breaks ties when several rows share that timestamp. */
-  beforeId?: string;
-  /**
-   * `MANAGEMENT` narrows to the codes that want a person's attention.
-   *
-   * Sent to the server rather than applied to the answer: filtering a page of
-   * fifty rows down to two here would leave the cursor having already walked
-   * past the other forty-eight, so paging would drop rows silently.
-   */
-  scope?: OperationalScope;
-  /**
-   * Sent EXPLICITLY, even when it matches the server default.
-   *
-   * `GET /ops-log` now answers with a `nextCursor`, which is what actually
-   * decides whether an "older" page exists — the pager reads that, not the row
-   * count. This is still sent explicitly because the server's default and the
-   * page size the caller renders must be the SAME number: two spellings of
-   * "50" would make the pager offer a page that is not there, or hide one that
-   * is. The comment that used to sit here described the pre-cursor server and
-   * told the next reader to compare lengths, which is the bug the cursor
-   * replaced.
-   */
-  limit?: number;
-}): Promise<OperationalEventListResponse> {
+export function fetchOpsLog(
+  query: {
+    severity?: string;
+    open?: boolean;
+    /**
+     * The `firstSeenAt` of the oldest row already shown; returns older ones.
+     *
+     * NOT `lastSeenAt`: every repeat occurrence rewrites that, so a row below
+     * the cursor that recurs would jump above it and appear on no later page.
+     */
+    before?: string;
+    /** Its id, which breaks ties when several rows share that timestamp. */
+    beforeId?: string;
+    /**
+     * `MANAGEMENT` narrows to the codes that want a person's attention.
+     *
+     * Sent to the server rather than applied to the answer: filtering a page of
+     * fifty rows down to two here would leave the cursor having already walked
+     * past the other forty-eight, so paging would drop rows silently.
+     */
+    scope?: OperationalScope;
+    /**
+     * Sent EXPLICITLY, even when it matches the server default.
+     *
+     * `GET /ops-log` now answers with a `nextCursor`, which is what actually
+     * decides whether an "older" page exists — the pager reads that, not the row
+     * count. This is still sent explicitly because the server's default and the
+     * page size the caller renders must be the SAME number: two spellings of
+     * "50" would make the pager offer a page that is not there, or hide one that
+     * is. The comment that used to sit here described the pre-cursor server and
+     * told the next reader to compare lengths, which is the bug the cursor
+     * replaced.
+     */
+    limit?: number;
+  },
+  signal?: AbortSignal,
+): Promise<OperationalEventListResponse> {
   const params = new URLSearchParams();
   if (query.limit !== undefined) params.set('limit', String(query.limit));
   if (query.severity) params.set('severity', query.severity);
@@ -1636,6 +1672,7 @@ export function fetchOpsLog(query: {
   return authedGet(
     suffix ? `${CONTROL_ROUTES.opsLog}?${suffix}` : CONTROL_ROUTES.opsLog,
     operationalEventListResponseSchema,
+    { signal },
   );
 }
 
@@ -1741,6 +1778,7 @@ export function fetchCustomers(
     /** Only rows from this source (the source filter). */
     source?: RecordSource;
   } = {},
+  signal?: AbortSignal,
 ): Promise<CustomerListResponse> {
   const params = new URLSearchParams();
   if (query.purchaseFilter !== undefined)
@@ -1761,6 +1799,7 @@ export function fetchCustomers(
   return authedGet(
     suffix ? `${CUSTOMER_ROUTES.list}?${suffix}` : CUSTOMER_ROUTES.list,
     customerListResponseSchema,
+    { signal },
   );
 }
 
@@ -1769,10 +1808,11 @@ export function fetchCustomers(
  * returns only the kinds the signed-in operator may read; a kind that is absent is simply not
  * drawn. Read-only, so no idempotency key.
  */
-export function fetchGlobalSearch(q: string): Promise<GlobalSearchResponse> {
+export function fetchGlobalSearch(q: string, signal?: AbortSignal): Promise<GlobalSearchResponse> {
   return authedGet(
     `${GLOBAL_SEARCH_ROUTES.search}?${new URLSearchParams({ q }).toString()}`,
     globalSearchResponseSchema,
+    { signal },
   );
 }
 
@@ -1825,6 +1865,7 @@ export function fetchProducts(
     /** Only what could be sold today: for a selector that configures future sales. */
     sellable?: true;
   } = {},
+  signal?: AbortSignal,
 ): Promise<ProductListResponse> {
   const params = new URLSearchParams();
   if (query.limit !== undefined) params.set('limit', String(query.limit));
@@ -1849,6 +1890,7 @@ export function fetchProducts(
   return authedGet(
     suffix ? `${PRODUCT_ROUTES.list}?${suffix}` : PRODUCT_ROUTES.list,
     productListResponseSchema,
+    { signal },
   );
 }
 
@@ -2059,6 +2101,7 @@ export function fetchOrders(
     /** Only rows from this source (the source filter). */
     source?: RecordSource;
   } = {},
+  signal?: AbortSignal,
 ): Promise<OrderListResponse> {
   const params = new URLSearchParams();
   if (query.chronology !== undefined) params.set('chronology', query.chronology);
@@ -2078,16 +2121,20 @@ export function fetchOrders(
   return authedGet(
     suffix ? `${ORDER_ROUTES.list}?${suffix}` : ORDER_ROUTES.list,
     orderListResponseSchema,
+    { signal },
   );
 }
 
-export function fetchUnifiedOrders(query: {
-  chronology?: 'newest' | 'oldest';
-  limit?: number;
-  cursor?: string;
-  state?: OrderState;
-  q?: string;
-}): Promise<UnifiedOrderListResponse> {
+export function fetchUnifiedOrders(
+  query: {
+    chronology?: 'newest' | 'oldest';
+    limit?: number;
+    cursor?: string;
+    state?: OrderState;
+    q?: string;
+  },
+  signal?: AbortSignal,
+): Promise<UnifiedOrderListResponse> {
   const params = new URLSearchParams();
   if (query.chronology !== undefined) params.set('chronology', query.chronology);
   if (query.limit !== undefined) params.set('limit', String(query.limit));
@@ -2098,6 +2145,7 @@ export function fetchUnifiedOrders(query: {
   return authedGet(
     suffix === '' ? ORDER_ROUTES.unified : `${ORDER_ROUTES.unified}?${suffix}`,
     unifiedOrderListResponseSchema,
+    { signal },
   );
 }
 
@@ -2201,6 +2249,7 @@ export function fetchPayments(
     /** Only rows from this source (the source filter). */
     source?: RecordSource;
   } = {},
+  signal?: AbortSignal,
 ): Promise<PaymentListResponse> {
   const params = new URLSearchParams();
   if (query.workspace !== undefined) params.set('workspace', query.workspace);
@@ -2227,6 +2276,7 @@ export function fetchPayments(
   return authedGet(
     suffix ? `${PAYMENT_ROUTES.list}?${suffix}` : PAYMENT_ROUTES.list,
     paymentListResponseSchema,
+    { signal },
   );
 }
 
@@ -2259,6 +2309,7 @@ export function fetchServices(
     /** Track 3 §3: the lifecycle tab. Absent is ALL, the server's default. */
     lifecycle?: ServiceListLifecycle;
   } = {},
+  signal?: AbortSignal,
 ): Promise<ServiceListResponse> {
   const params = new URLSearchParams();
   if (query.chronology !== undefined) params.set('chronology', query.chronology);
@@ -2303,6 +2354,7 @@ export function fetchServices(
   return authedGet(
     suffix ? `${SERVICE_ROUTES.list}?${suffix}` : SERVICE_ROUTES.list,
     serviceListResponseSchema,
+    { signal },
   );
 }
 
@@ -4594,100 +4646,147 @@ function reportGet<T>(
   path: string,
   schema: { parse: (v: unknown) => T },
   params: URLSearchParams,
+  signal?: AbortSignal,
 ): Promise<T> {
-  return authedGet(`${path}?${params.toString()}`, schema);
+  return authedGet(`${path}?${params.toString()}`, schema, { signal });
 }
 
-export function fetchReportSummary(s: ReportRangeSelection): Promise<ReportSummaryResponse> {
-  return reportGet(REPORT_ROUTES.summary, reportSummaryResponseSchema, reportParams(s));
+export function fetchDashboardExtras(s: ReportRangeSelection, signal?: AbortSignal) {
+  return reportGet(REPORT_ROUTES.dashboardExtras, dashboardExtrasSchema, reportParams(s), signal);
+}
+
+export function fetchDigitalSales(s: ReportRangeSelection, signal?: AbortSignal) {
+  return reportGet(
+    CUSTOMER_PURCHASE_ROUTES.digitalSales,
+    digitalSalesResponseSchema,
+    reportParams(s),
+    signal,
+  );
+}
+
+export function fetchReportSummary(
+  s: ReportRangeSelection,
+  signal?: AbortSignal,
+): Promise<ReportSummaryResponse> {
+  return reportGet(REPORT_ROUTES.summary, reportSummaryResponseSchema, reportParams(s), signal);
 }
 
 export function fetchReportTrend(
   s: ReportRangeSelection,
   metric: ReportTrendMetric,
+  signal?: AbortSignal,
 ): Promise<ReportTrendResponse> {
-  return reportGet(REPORT_ROUTES.trend, reportTrendResponseSchema, reportParams(s, { metric }));
+  return reportGet(
+    REPORT_ROUTES.trend,
+    reportTrendResponseSchema,
+    reportParams(s, { metric }),
+    signal,
+  );
 }
 
 export function fetchReportProducts(
   s: ReportRangeSelection,
   query: { by: ReportProductRanking; limit?: number; page?: number },
+  signal?: AbortSignal,
 ): Promise<ReportProductsResponse> {
   return reportGet(
     REPORT_ROUTES.products,
     reportProductsResponseSchema,
     reportParams(s, { by: query.by, limit: query.limit, page: query.page }),
+    signal,
   );
 }
 
-export function fetchReportServices(s: ReportRangeSelection): Promise<ReportServicesResponse> {
-  return reportGet(REPORT_ROUTES.services, reportServicesResponseSchema, reportParams(s));
+export function fetchReportServices(
+  s: ReportRangeSelection,
+  signal?: AbortSignal,
+): Promise<ReportServicesResponse> {
+  return reportGet(REPORT_ROUTES.services, reportServicesResponseSchema, reportParams(s), signal);
 }
 
 export function fetchReportInfrastructure(
   s: ReportRangeSelection,
+  signal?: AbortSignal,
 ): Promise<ReportInfrastructureResponse> {
   return reportGet(
     REPORT_ROUTES.infrastructure,
     reportInfrastructureResponseSchema,
     reportParams(s),
+    signal,
   );
 }
 
-export function fetchReportPayments(s: ReportRangeSelection): Promise<ReportPaymentsResponse> {
-  return reportGet(REPORT_ROUTES.payments, reportPaymentsResponseSchema, reportParams(s));
+export function fetchReportPayments(
+  s: ReportRangeSelection,
+  signal?: AbortSignal,
+): Promise<ReportPaymentsResponse> {
+  return reportGet(REPORT_ROUTES.payments, reportPaymentsResponseSchema, reportParams(s), signal);
 }
 
-export function fetchReportWallet(s: ReportRangeSelection): Promise<ReportWalletResponse> {
-  return reportGet(REPORT_ROUTES.wallet, reportWalletResponseSchema, reportParams(s));
+export function fetchReportWallet(
+  s: ReportRangeSelection,
+  signal?: AbortSignal,
+): Promise<ReportWalletResponse> {
+  return reportGet(REPORT_ROUTES.wallet, reportWalletResponseSchema, reportParams(s), signal);
 }
 
 /** Phase E2: the financial statement, bucketed by the granularity the page shows. */
 export function fetchReportFinancial(
   s: ReportRangeSelection,
   granularity: FinancialGranularity | undefined,
+  signal?: AbortSignal,
 ): Promise<ReportFinancialResponse> {
   return reportGet(
     REPORT_ROUTES.financial,
     reportFinancialResponseSchema,
     reportParams(s, { granularity }),
+    signal,
   );
 }
 
 export function fetchReportReferrals(
   s: ReportRangeSelection,
   query: { by: ReportReferrerRanking; limit?: number; page?: number },
+  signal?: AbortSignal,
 ): Promise<ReportReferralsResponse> {
   return reportGet(
     REPORT_ROUTES.referrals,
     reportReferralsResponseSchema,
     reportParams(s, { by: query.by, limit: query.limit, page: query.page }),
+    signal,
   );
 }
 
 export function fetchReportResellers(
   s: ReportRangeSelection,
   kind?: ResellerKind,
+  signal?: AbortSignal,
 ): Promise<ReportResellersResponse> {
   return reportGet(
     REPORT_ROUTES.resellers,
     reportResellersResponseSchema,
     reportParams(s, { kind }),
+    signal,
   );
 }
 
-export function fetchReportFailures(s: ReportRangeSelection): Promise<ReportFailuresResponse> {
-  return reportGet(REPORT_ROUTES.failures, reportFailuresResponseSchema, reportParams(s));
+export function fetchReportFailures(
+  s: ReportRangeSelection,
+  signal?: AbortSignal,
+): Promise<ReportFailuresResponse> {
+  return reportGet(REPORT_ROUTES.failures, reportFailuresResponseSchema, reportParams(s), signal);
 }
 
 export function fetchReportOrders(
   s: ReportRangeSelection,
   query: { purpose?: ReportOrderPurpose; productId?: string; cursor?: string },
+  signal?: AbortSignal,
 ): Promise<ReportOrdersResponse> {
   return reportGet(
     REPORT_ROUTES.orders,
     reportOrdersResponseSchema,
     reportParams(s, { purpose: query.purpose, productId: query.productId, cursor: query.cursor }),
+    signal,
   );
 }
 
@@ -4714,13 +4813,23 @@ export function reportExportUrl(
  * The owner's business summary for one period (`docs/web-redesign/dashboard.md`). The
  * reports' own range parameters, so a CUSTOM range is two tenant-calendar dates.
  */
-export function fetchDashboardSummary(s: ReportRangeSelection): Promise<DashboardSummaryResponse> {
-  return reportGet(DASHBOARD_ROUTES.summary, dashboardSummaryResponseSchema, reportParams(s));
+export function fetchDashboardSummary(
+  s: ReportRangeSelection,
+  signal?: AbortSignal,
+): Promise<DashboardSummaryResponse> {
+  return reportGet(
+    DASHBOARD_ROUTES.summary,
+    dashboardSummaryResponseSchema,
+    reportParams(s),
+    signal,
+  );
 }
 
 /** Fleet, provisioning lane and expiring services, NOW. A withheld section is `null`. */
-export function fetchDashboardOperations(): Promise<DashboardOperationsResponse> {
-  return authedGet(DASHBOARD_ROUTES.operations, dashboardOperationsResponseSchema);
+export function fetchDashboardOperations(
+  signal?: AbortSignal,
+): Promise<DashboardOperationsResponse> {
+  return authedGet(DASHBOARD_ROUTES.operations, dashboardOperationsResponseSchema, { signal });
 }
 
 /** The sidebar's counts, one request for all of them. A withheld counter is `null`. */
@@ -5092,7 +5201,10 @@ export interface TicketFilters {
   readonly limit?: number;
 }
 
-export function fetchTickets(filters: TicketFilters = {}): Promise<TicketListResponse> {
+export function fetchTickets(
+  filters: TicketFilters = {},
+  signal?: AbortSignal,
+): Promise<TicketListResponse> {
   const params = new URLSearchParams();
   if (filters.status !== undefined) params.set('status', filters.status);
   if (filters.feedback !== undefined) params.set('feedback', filters.feedback);
@@ -5112,6 +5224,7 @@ export function fetchTickets(filters: TicketFilters = {}): Promise<TicketListRes
   return authedGet(
     suffix ? `${TICKET_ROUTES.list}?${suffix}` : TICKET_ROUTES.list,
     ticketListResponseSchema,
+    { signal },
   );
 }
 
@@ -5271,6 +5384,7 @@ export function fetchBusinessChatHistory(
     readonly q?: string;
     readonly sender?: BusinessMessageSender;
   } = {},
+  signal?: AbortSignal,
 ): Promise<BusinessChatHistoryResponse> {
   return authedGet(
     paged(BUSINESS_CHAT_ROUTES.history(id), {
@@ -5279,6 +5393,7 @@ export function fetchBusinessChatHistory(
       sender: query.sender,
     }),
     businessChatHistoryResponseSchema,
+    { signal },
   );
 }
 
@@ -7482,8 +7597,11 @@ import {
 } from '@nexa/contracts';
 
 /** W09, W10, W11: the growth tab of the reports page. */
-export function fetchGrowthReport(s: ReportRangeSelection): Promise<GrowthReport> {
-  return reportGet(GROWTH_ROUTES.report, growthReportSchema, reportParams(s));
+export function fetchGrowthReport(
+  s: ReportRangeSelection,
+  signal?: AbortSignal,
+): Promise<GrowthReport> {
+  return reportGet(GROWTH_ROUTES.report, growthReportSchema, reportParams(s), signal);
 }
 export function fetchGrowthSettings(): Promise<GrowthSettings> {
   return authedGet(GROWTH_ROUTES.settings, growthSettingsSchema);
@@ -7508,13 +7626,13 @@ export function setCampaignLink(
   return post(GROWTH_ROUTES.link.replace(':linkId', id), input, campaignLinkSchema);
 }
 
-export function fetchCostRules(cursor?: string) {
+export function fetchCostRules(cursor?: string, signal?: AbortSignal) {
   const query = cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`;
-  return authedGet(`${COST_ROUTES.rules}${query}`, costRulesPageSchema);
+  return authedGet(`${COST_ROUTES.rules}${query}`, costRulesPageSchema, { signal });
 }
 
-export function fetchHistoricalCostHistory() {
-  return authedGet(COST_ROUTES.estimateHistory, historicalCostHistorySchema);
+export function fetchHistoricalCostHistory(signal?: AbortSignal) {
+  return authedGet(COST_ROUTES.estimateHistory, historicalCostHistorySchema, { signal });
 }
 
 export function previewHistoricalCosts(input: HistoricalCostInput) {
@@ -7543,13 +7661,17 @@ import {
   type DigitalSubscriptionListQuery,
 } from '@nexa/contracts';
 
-export function fetchDigitalSubscriptions(query: Partial<DigitalSubscriptionListQuery>) {
+export function fetchDigitalSubscriptions(
+  query: Partial<DigitalSubscriptionListQuery>,
+  signal?: AbortSignal,
+) {
   const params = new URLSearchParams(
     Object.entries(query).map(([key, value]) => [key, String(value)]),
   );
   return authedGet(
     `${DIGITAL_SUBSCRIPTION_ROUTES.list}?${params.toString()}`,
     digitalSubscriptionListSchema,
+    { signal },
   );
 }
 
@@ -7611,15 +7733,27 @@ export function fetchProfit(
     granularity: FinancialGranularity | undefined;
     currency: CurrencyCode | undefined;
   },
+  signal?: AbortSignal,
 ) {
-  return reportGet(PROFIT_ROUTES.report, profitReportSchema, reportParams(selection, query));
+  return reportGet(
+    PROFIT_ROUTES.report,
+    profitReportSchema,
+    reportParams(selection, query),
+    signal,
+  );
 }
 
 export function fetchOrdersWithoutCost(
   selection: ReportRangeSelection,
   query: { section: ProfitSection; currency: CurrencyCode; cursor: string | undefined },
+  signal?: AbortSignal,
 ) {
-  return reportGet(PROFIT_ROUTES.missing, profitMissingPageSchema, reportParams(selection, query));
+  return reportGet(
+    PROFIT_ROUTES.missing,
+    profitMissingPageSchema,
+    reportParams(selection, query),
+    signal,
+  );
 }
 
 export function fetchExpenses(
@@ -7629,8 +7763,14 @@ export function fetchExpenses(
     search: string | undefined;
     cursor: string | undefined;
   },
+  signal?: AbortSignal,
 ) {
-  return reportGet(PROFIT_ROUTES.expenses, expensePageSchema, reportParams(selection, query));
+  return reportGet(
+    PROFIT_ROUTES.expenses,
+    expensePageSchema,
+    reportParams(selection, query),
+    signal,
+  );
 }
 
 export function recordExpense(input: {
@@ -7671,12 +7811,17 @@ import {
   type CustomerPurchasesQuery,
 } from '@nexa/contracts';
 
-export function fetchCustomerPurchases(customerId: string, query: CustomerPurchasesQuery) {
+export function fetchCustomerPurchases(
+  customerId: string,
+  query: CustomerPurchasesQuery,
+  signal?: AbortSignal,
+) {
   const params = new URLSearchParams({ section: query.section });
   if (query.cursor !== undefined) params.set('cursor', query.cursor);
   return authedGet(
     `${CUSTOMER_PURCHASE_ROUTES.customer(customerId)}?${params.toString()}`,
     customerPurchasesPageSchema,
+    { signal },
   );
 }
 
@@ -7686,11 +7831,13 @@ export function fetchCustomerPurchasesReport(
     granularity: FinancialGranularity | undefined;
     currency: CurrencyCode | undefined;
   },
+  signal?: AbortSignal,
 ) {
   return reportGet(
     CUSTOMER_PURCHASE_ROUTES.report,
     customerPurchasesReportSchema,
     reportParams(selection, query),
+    signal,
   );
 }
 

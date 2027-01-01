@@ -8,7 +8,7 @@ import {
 
 /**
  * How often the nightly report pass runs. A minute: a pass that finds nothing due costs the
- * settings reads and, once a report's time has come, one indexed lookup per enabled type, and
+ * settings reads and, once a report's time has come, one lookup for all enabled types, and
  * the report time is given to the minute (`ops.log.nightly_report_time`).
  */
 export const NIGHTLY_REPORT_INTERVAL_MS = 60_000;

@@ -1,5 +1,7 @@
+import { staleAfterError } from '../view-state';
 import { persianDigits, titleText } from '../digits';
-import { useId, useState, type ReactNode } from 'react';
+import { useScrollHold } from '../ui/scroll-hold';
+import { useDeferredValue, useId, useState, type ReactNode } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CURRENCY_CODES,
@@ -47,7 +49,7 @@ import {
 import { axisLabel } from '../dashboard-view';
 import { t, type WebKey } from '../i18n/web.fa';
 import { setQueries, useLinkHandler, type Route } from '../router';
-import { rangeIsComplete } from '../report-view';
+import { formatInstantIn, rangeIsComplete } from '../report-view';
 import { useSubmissionKey } from '../submission-key';
 import {
   Badge,
@@ -116,17 +118,28 @@ export function ProfitTab({
   const section = oneOf(PROFIT_SECTIONS, route.query.get('section')) ?? 'ALL';
   const granularity = oneOf(FINANCIAL_GRANULARITIES, route.query.get('granularity'));
   const currency = oneOf(CURRENCY_CODES, route.query.get('currency'));
+  const scope = JSON.stringify([selection, section, currency]);
+  const view = JSON.stringify([scope, granularity]);
+  const position = useScrollHold('main', granularity, scope);
   const [history, setHistory] = useState(false);
   const [estimate, setEstimate] = useState<ProfitReport['period']['current'] | null>(null);
   const [missing, setMissing] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<CurrencyCode | null>(null);
+  const [previousView, setPreviousView] = useState(view);
+  if (previousView !== view) {
+    setPreviousView(view);
+    setMissing(false);
+    setEstimate(null);
+  }
   const query = useQuery({
     queryKey: [KEY, 'profit', selection, section, granularity ?? 'AUTO', currency ?? 'SALES'],
-    queryFn: () => fetchProfit(selection, { section, granularity, currency }),
+    queryFn: ({ signal }) => fetchProfit(selection, { section, granularity, currency }, signal),
     enabled: rangeIsComplete(selection),
-    placeholderData: (previous) => previous,
   });
-  const data = query.data;
+  const data =
+    rangeIsComplete(selection) && (query.isSuccess || staleAfterError(query))
+      ? query.data
+      : undefined;
   const quiet =
     data !== undefined &&
     data.totals.orders === 0 &&
@@ -141,7 +154,10 @@ export function ProfitTab({
         <QuickFilters
           label={t('web.profit_section')}
           value={section}
-          onChange={(next) => setQueries(route, [['section', next === 'ALL' ? null : next]])}
+          onChange={(next) => {
+            position.release();
+            setQueries(route, [['section', next === 'ALL' ? null : next]]);
+          }}
           items={PROFIT_SECTIONS.map((key) => ({ key, label: t(`web.profit_section_${key}`) }))}
         />
         {data !== undefined && data.currencies.some((one) => one !== data.currency) && (
@@ -162,7 +178,8 @@ export function ProfitTab({
           {mayEdit &&
             data &&
             (section === 'VPN' || section === 'ALL') &&
-            !query.isPlaceholderData &&
+            query.isSuccess &&
+            !query.isFetching &&
             rangeIsComplete(selection) && (
               <Button size="sm" onClick={() => setEstimate(data.period.current)}>
                 {t('web.estimate_title')}
@@ -175,16 +192,37 @@ export function ProfitTab({
           )}
           {mayEdit && history && <EstimateHistory close={() => setHistory(false)} />}
           {mayEdit && estimate && (
-            <EstimateCosts period={estimate} close={() => setEstimate(null)} />
+            <EstimateCosts
+              period={estimate}
+              close={() => setEstimate(null)}
+              current={
+                query.isSuccess &&
+                !query.isFetching &&
+                data?.period.current.start === estimate.start &&
+                data.period.current.end === estimate.end
+              }
+            />
           )}
-          {exports(data?.granularity ?? granularity)}
-          {mayEdit && (
-            <Button size="sm" variant="primary" icon="plus" onClick={() => setAdding(true)}>
+          {query.isFetching && <span role="status">{t('web.list_updating')}</span>}
+          {data && query.isSuccess && !query.isFetching && exports(data.granularity)}
+          {mayEdit && data && query.isSuccess && !query.isFetching && (
+            <Button
+              size="sm"
+              variant="primary"
+              icon="plus"
+              onClick={() => setAdding(data.currency)}
+            >
               {t('web.expense_add')}
             </Button>
           )}
         </span>
       </div>
+      {data && (
+        <p className="muted small">
+          {t('web.dashboard_updated_at')}{' '}
+          {formatInstantIn(data.period.generatedAt, data.period.timezone, data.period.calendar)}
+        </p>
+      )}
       <StateSwitch
         query={query}
         isEmpty={quiet}
@@ -195,23 +233,25 @@ export function ProfitTab({
         {data === undefined ? null : (
           <Report
             data={data}
-            onMissing={() => setMissing(true)}
-            onGranularity={(next) => setQueries(route, [['granularity', next]])}
+            onMissing={query.isSuccess && !query.isFetching ? () => setMissing(true) : undefined}
+            onGranularity={(next) => {
+              position.hold();
+              setQueries(route, [['granularity', next]]);
+            }}
           />
         )}
       </StateSwitch>
+      {position.spacer}
       {missing && data !== undefined && (
         <MissingCosts
           selection={selection}
           section={section}
           currency={data.currency}
-          mayEdit={mayEdit}
+          mayEdit={mayEdit && query.isSuccess}
           onClose={() => setMissing(false)}
         />
       )}
-      {adding && (
-        <ExpenseForm currency={data?.currency ?? 'IRT'} onClose={() => setAdding(false)} />
-      )}
+      {adding !== null && <ExpenseForm currency={adding} onClose={() => setAdding(null)} />}
     </div>
   );
 }
@@ -222,7 +262,7 @@ function Report({
   onGranularity,
 }: {
   data: ProfitReport;
-  onMissing: () => void;
+  onMissing: (() => void) | undefined;
   onGranularity: (next: FinancialGranularity) => void;
 }) {
   const { totals, quality, currency } = data;
@@ -248,7 +288,7 @@ function Report({
           ]}
         >
           <span className="small">{t('web.profit_missing_note')}</span>
-          <Button size="sm" onClick={onMissing}>
+          <Button size="sm" disabled={!onMissing} onClick={onMissing}>
             {t('web.profit_missing_list')}
           </Button>
         </AttentionStrip>
@@ -500,7 +540,11 @@ type Group = ProfitReport['products'][number] | ProfitReport['categories'][numbe
 
 function Products({ data, money }: { data: ProfitReport; money: MoneyOf }) {
   const [by, setBy] = useState<'products' | 'categories' | 'audiences'>('products');
+  // Let React commit the statement before constructing a large breakdown.
+  // Defer readiness only, never a previous filter's financial data.
+  const ready = useDeferredValue(true, false);
   const rows: readonly Group[] = data[by] ?? [];
+  if (!ready && rows.length > 40) return <p role="status">{t('web.list_updating')}</p>;
   const labels = {
     products: 'web.profit_by_product',
     categories: 'web.profit_by_category',
@@ -634,8 +678,12 @@ function MissingCosts({
   const [chosen, setChosen] = useState<MissingOrder | null>(null);
   const page = useInfiniteQuery({
     queryKey: [KEY, 'profit-missing', selection, section, currency],
-    queryFn: ({ pageParam }) =>
-      fetchOrdersWithoutCost(selection, { section, currency, cursor: pageParam ?? undefined }),
+    queryFn: ({ pageParam, signal }) =>
+      fetchOrdersWithoutCost(
+        selection,
+        { section, currency, cursor: pageParam ?? undefined },
+        signal,
+      ),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
   });
@@ -687,7 +735,11 @@ function MissingCosts({
             key: 'actions',
             header: t('web.rule_actions'),
             render: (row: MissingOrder) => (
-              <Button size="sm" onClick={() => setChosen(row)}>
+              <Button
+                disabled={!page.isSuccess || page.isFetching}
+                size="sm"
+                onClick={() => setChosen(row)}
+              >
                 {t('web.profit_state_cost')}
               </Button>
             ),
@@ -718,7 +770,9 @@ function MissingCosts({
           </Button>
         )}
       </div>
-      {chosen !== null && <StateCost order={chosen} onClose={() => setChosen(null)} />}
+      {mayEdit && chosen !== null && page.isSuccess && (
+        <StateCost order={chosen} onClose={() => setChosen(null)} />
+      )}
     </Drawer>
   );
 }
@@ -732,7 +786,10 @@ const estimateLabels: Record<HistoricalCostKind, WebKey> = {
 
 const historyKey = ['costs', 'estimate-history'] as const;
 function EstimateHistory({ close }: { close: () => void }) {
-  const page = useQuery({ queryKey: historyKey, queryFn: fetchHistoricalCostHistory });
+  const page = useQuery({
+    queryKey: historyKey,
+    queryFn: ({ signal }) => fetchHistoricalCostHistory(signal),
+  });
   const rows = page.data?.items ?? [];
   const columns: Column<HistoricalCostHistory['items'][number]>[] = [
     {
@@ -806,8 +863,10 @@ function EstimateHistory({ close }: { close: () => void }) {
 
 function EstimateCosts({
   period,
+  current,
   close,
 }: {
+  current: boolean;
   period: ProfitReport['period']['current'];
   close: () => void;
 }) {
@@ -842,7 +901,7 @@ function EstimateCosts({
   });
   const result = preview.data;
   const apply = () => {
-    if (!result || !preview.variables) return;
+    if (!current || !result || !preview.variables) return;
     const command = {
       ...preview.variables,
       confirmed: true as const,
@@ -860,12 +919,12 @@ function EstimateCosts({
       }}
       foot={
         result && result.count > 0 ? (
-          <Button variant="primary" disabled={busy} onClick={apply}>
+          <Button variant="primary" disabled={!current || busy} onClick={apply}>
             {t('web.estimate_apply')}
           </Button>
         ) : (
           <Button
-            disabled={busy || !historicalCostInputSchema.safeParse(input).success}
+            disabled={!current || busy || !historicalCostInputSchema.safeParse(input).success}
             onClick={() => {
               save.reset();
               preview.mutate(input);
@@ -1083,19 +1142,22 @@ export function ExpensesTab({
   const [voiding, setVoiding] = useState<Expense | null>(null);
   const page = useInfiniteQuery({
     queryKey: [KEY, 'expenses', selection, category, search.trim()],
-    queryFn: ({ pageParam }) =>
-      fetchExpenses(selection, {
-        category: category === 'ALL' ? undefined : category,
-        search: search.trim() === '' ? undefined : search.trim(),
-        cursor: pageParam ?? undefined,
-      }),
+    queryFn: ({ pageParam, signal }) =>
+      fetchExpenses(
+        selection,
+        {
+          category: category === 'ALL' ? undefined : category,
+          search: search.trim() === '' ? undefined : search.trim(),
+          cursor: pageParam ?? undefined,
+        },
+        signal,
+      ),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled: rangeIsComplete(selection),
-    placeholderData: (previous) => previous,
   });
   const rows = page.data?.pages.flatMap((one) => one.items) ?? [];
-  const totals = page.data?.pages[0]?.totals ?? [];
+  const totals = page.isSuccess ? (page.data.pages[0]?.totals ?? []) : [];
   const columns: readonly Column<Expense>[] = [
     {
       key: 'title',
@@ -1134,7 +1196,12 @@ export function ExpensesTab({
             {fill(t('web.expense_voided'), { reason: row.voided.reason })}
           </Badge>
         ) : mayEdit ? (
-          <Button size="sm" variant="ghost" onClick={() => setVoiding(row)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!page.isSuccess || page.isFetching}
+            onClick={() => setVoiding(row)}
+          >
             {t('web.expense_void')}
           </Button>
         ) : (
@@ -1150,8 +1217,8 @@ export function ExpensesTab({
         hint={t('web.expense_hint')}
         actions={
           <>
-            {exports}
-            {mayEdit && (
+            {page.isSuccess && !page.isFetching && rangeIsComplete(selection) && exports}
+            {mayEdit && page.isSuccess && !page.isFetching && rangeIsComplete(selection) && (
               <Button size="sm" variant="primary" icon="plus" onClick={() => setAdding(true)}>
                 {t('web.expense_add')}
               </Button>

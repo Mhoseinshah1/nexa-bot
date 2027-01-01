@@ -451,3 +451,70 @@
 :root[data-palette] .bottom-nav {
   background: color-mix(in srgb, var(--bg-1) 90%, transparent);
 }
+
+/* Device-local rendering options. The normal material and the explicit full
+   choice share a single cascade. Never opt back into motion or transparency. */
+:root[data-performance]:is([data-performance='light'], [data-performance='max']) {
+  --glass-blur: none;
+  --glass-blur-ctl: none;
+  --panel: var(--bg-1);
+  --glass: color-mix(in srgb, var(--bg-1) 92%, transparent);
+  --glass-2: var(--bg-2);
+  --glass-hi: var(--bg-3);
+  --sheet-bg: var(--bg-1);
+}
+:root[data-performance]:is([data-performance='light'], [data-performance='max']) * {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+:root[data-performance='light'] :is(.sidebar, .si-card) {
+  -webkit-backdrop-filter: blur(6px) !important;
+  backdrop-filter: blur(6px) !important;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-performance='light']:not(.glass-quiet) :is(.ws-inner, .tn-flyout, .ws-digital) {
+    animation-duration: 80ms;
+  }
+  :root[data-performance='light']:not(.glass-quiet)
+    :is(.btn, .nav a, .tn-navitem, .sidebar, .ap-switch) {
+    transition-duration: 70ms;
+  }
+}
+:root[data-performance='max'] {
+  --mesh: var(--bg-0) !important;
+  --glass: var(--bg-1) !important;
+  --gshadow: none;
+  --pill-drop: none;
+}
+:root[data-performance='max'] .sidebar .brand::before,
+:root[data-performance='max'] .si-sky {
+  display: none;
+}
+:root[data-performance='max'] :is(.si-card, .si-modes, .tn-flyout, .card, .sidebar) {
+  background: var(--bg-1);
+  box-shadow: none;
+  border-color: var(--line);
+}
+:root[data-performance='max'] *,
+:root[data-performance='max'] *::before,
+:root[data-performance='max'] *::after {
+  transition-duration: 0s !important;
+  animation-duration: 0s !important;
+  scroll-behavior: auto !important;
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-performance] {
+    --panel: var(--bg-1) !important;
+    --glass: var(--bg-1) !important;
+    --glass-2: var(--bg-2) !important;
+    --glass-hi: var(--bg-3) !important;
+    --sheet-bg: var(--bg-1) !important;
+  }
+  :root[data-performance][data-theme] * {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  :root[data-performance][data-theme] :is(.si-card, .si-modes, .tn-flyout, .sidebar, .card) {
+    background: var(--bg-1);
+  }
+}

@@ -8,23 +8,6 @@ import { Card, Empty, PageHead, PermissionDeniedState, StateSwitch } from '../ui
 import { Icon } from '../ui/icons';
 import { DIGITAL_INVENTORY_QUERY_KEY } from './digital-inventory';
 
-export function DigitalSectionCards({ links }: { readonly links: readonly NavEntry[] }) {
-  const followLink = useLinkHandler();
-  if (links.length === 0) return null;
-  return (
-    <nav className="grid-2" aria-label={t('web.navgroup_virtual_services')}>
-      {links.map((link) => (
-        <Card key={link.id}>
-          <a className="row" href={link.path} onClick={followLink}>
-            <Icon name={link.icon} />
-            {t(link.label)}
-          </a>
-        </Card>
-      ))}
-    </nav>
-  );
-}
-
 export function DigitalOverviewPage({
   links,
   mayViewInventory,

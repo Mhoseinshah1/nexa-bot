@@ -1,7 +1,9 @@
+import { formatInstantIn } from '../report-view';
 import { ReportRefresh, ReportTools } from './report-tools';
 import { createContext, useContext, useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
+import { useScrollHold } from '../ui/scroll-hold';
 import {
   FINANCIAL_GRANULARITIES,
   REPORT_PRODUCT_RANKINGS,
@@ -184,13 +186,13 @@ const Compare = createContext(true);
  */
 function useReport<T>(
   key: readonly unknown[],
-  fetcher: () => Promise<T>,
+  fetcher: (signal: AbortSignal) => Promise<T>,
   enabled = true,
   pageAt?: readonly number[],
 ) {
   const options = {
     queryKey: [REPORTS_KEY, ...key],
-    queryFn: fetcher,
+    queryFn: ({ signal }: { signal: AbortSignal }) => fetcher(signal),
     enabled,
     refetchInterval: pollUnlessFinal(BUSINESS_REFRESH_MS),
   };
@@ -360,32 +362,7 @@ function PeriodNote({
   );
 }
 
-/** The ICU locale that writes a date in each tenant calendar, with Latin digits. */
-const CALENDAR_LOCALE: Readonly<Record<Calendar, string>> = {
-  jalali: 'fa-IR-u-ca-persian-nu-latn',
-  gregorian: 'en-GB-u-ca-gregory-nu-latn',
-};
-
-/**
- * An instant in the TENANT's zone and calendar: `۱۴۰۵/۰۷/۰۳ ۱۴:۰۵` for a
- * Jalali tenant, `۲۰۲۶/۰۹/۲۵ ۱۴:۰۵` for a Gregorian one — the calendar the period and the
- * exports use, never the browser's.
- */
-export function formatInstantIn(iso: string, timezone: string, calendar: Calendar): string {
-  const parts = new Intl.DateTimeFormat(CALENDAR_LOCALE[calendar], {
-    timeZone: timezone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(new Date(iso));
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
-  return persianDigits(
-    `${get('year')}/${get('month')}/${get('day')} ${get('hour')}:${get('minute')}`,
-  );
-}
+export { formatInstantIn } from '../report-view';
 
 function RefreshButton() {
   const client = useQueryClient();
@@ -393,7 +370,9 @@ function RefreshButton() {
     <button
       type="button"
       className="btn sm"
-      onClick={() => void client.invalidateQueries({ queryKey: [REPORTS_KEY] })}
+      onClick={() =>
+        void client.invalidateQueries({ queryKey: [REPORTS_KEY] }, { cancelRefetch: false })
+      }
     >
       <Icon name="refresh" />
       {t('web.report_refresh')}
@@ -528,7 +507,7 @@ function SummaryCards({ selection }: { selection: ReportRangeSelection }) {
   const compare = useContext(Compare);
   const summary = useReport(
     ['summary', selection],
-    () => fetchReportSummary(selection),
+    (signal) => fetchReportSummary(selection, signal),
     rangeIsComplete(selection),
   );
   const data = summary.data;
@@ -613,7 +592,7 @@ function TrendCard({ selection }: { selection: ReportRangeSelection }) {
   const [metric, setMetric] = useState<ReportTrendMetric>('REVENUE');
   const trend = useReport(
     ['trend', selection, metric],
-    () => fetchReportTrend(selection, metric),
+    (signal) => fetchReportTrend(selection, metric, signal),
     rangeIsComplete(selection),
   );
   const data = trend.data;
@@ -758,7 +737,7 @@ function TopProducts({ selection }: { selection: ReportRangeSelection }) {
   const limit = LIST_PAGE_SIZE;
   const products = useReport(
     ['products', selection, by, page, limit],
-    () => fetchReportProducts(selection, { by, limit, page }),
+    (signal) => fetchReportProducts(selection, { by, limit, page }, signal),
     rangeIsComplete(selection),
     [-2],
   );
@@ -862,7 +841,7 @@ function TopProducts({ selection }: { selection: ReportRangeSelection }) {
 function FailureSummary({ selection }: { selection: ReportRangeSelection }) {
   const failures = useReport(
     ['failures', selection],
-    () => fetchReportFailures(selection),
+    (signal) => fetchReportFailures(selection, signal),
     rangeIsComplete(selection),
   );
   const data = failures.data;
@@ -1003,7 +982,11 @@ export function ReportsPage({
                 ))}
               </select>
             </label>
-            <ReportRefresh tab={tab} />
+            <ReportRefresh
+              key={route.query.toString()}
+              tab={tab}
+              disabled={tab !== 'costs' && !rangeIsComplete(selection)}
+            />
           </>
         }
       />
@@ -1073,15 +1056,22 @@ export function ReportsPage({
 
 function OrdersDrilldown({ selection }: { selection: ReportRangeSelection }) {
   const [purpose, setPurpose] = useState<OrderPurpose | 'ALL'>('ALL');
+  // At the bottom of a phone screen the skeleton is shorter than the stacked
+  // orders. Reserve only the height needed to keep the pressed chip in place.
+  const position = useScrollHold('main', purpose, JSON.stringify(selection));
   const [cursors, setCursors] = usePerRange<readonly string[]>(selection, []);
   const cursor = cursors.at(-1);
   const orders = useReport(
     ['orders', selection, purpose, cursor ?? null],
-    () =>
-      fetchReportOrders(selection, {
-        ...(purpose === 'ALL' ? {} : { purpose }),
-        ...(cursor === undefined ? {} : { cursor }),
-      }),
+    (signal) =>
+      fetchReportOrders(
+        selection,
+        {
+          ...(purpose === 'ALL' ? {} : { purpose }),
+          ...(cursor === undefined ? {} : { cursor }),
+        },
+        signal,
+      ),
     rangeIsComplete(selection),
     [-1],
   );
@@ -1151,6 +1141,7 @@ function OrdersDrilldown({ selection }: { selection: ReportRangeSelection }) {
   ];
   return (
     <Card
+      className="report-orders"
       title={t('web.report_orders_title')}
       hint={t('web.report_orders_hint')}
       actions={<ExportButtons selection={selection} report="SALES" />}
@@ -1169,6 +1160,7 @@ function OrdersDrilldown({ selection }: { selection: ReportRangeSelection }) {
             key={item.id}
             pressed={purpose === item.id}
             onClick={() => {
+              if (purpose !== item.id) position.hold();
               setPurpose(item.id);
               setCursors([]);
             }}
@@ -1203,6 +1195,7 @@ function OrdersDrilldown({ selection }: { selection: ReportRangeSelection }) {
           </>
         )}
       </StateSwitch>
+      {position.spacer}
     </Card>
   );
 }
@@ -1224,7 +1217,7 @@ function ServicesReport({ selection }: { selection: ReportRangeSelection }) {
   const compare = useContext(Compare);
   const services = useReport(
     ['services', selection],
-    () => fetchReportServices(selection),
+    (signal) => fetchReportServices(selection, signal),
     rangeIsComplete(selection),
   );
   const data = services.data;
@@ -1359,7 +1352,7 @@ function paymentMethodSlices(
 function PaymentsReport({ selection }: { selection: ReportRangeSelection }) {
   const payments = useReport(
     ['payments', selection],
-    () => fetchReportPayments(selection),
+    (signal) => fetchReportPayments(selection, signal),
     rangeIsComplete(selection),
   );
   const data = payments.data;
@@ -1458,7 +1451,7 @@ function PaymentsReport({ selection }: { selection: ReportRangeSelection }) {
 function WalletReport({ selection }: { selection: ReportRangeSelection }) {
   const wallet = useReport(
     ['wallet', selection],
-    () => fetchReportWallet(selection),
+    (signal) => fetchReportWallet(selection, signal),
     rangeIsComplete(selection),
   );
   const data = wallet.data;
@@ -1543,7 +1536,7 @@ function WalletReport({ selection }: { selection: ReportRangeSelection }) {
 function InfrastructureReport({ selection }: { selection: ReportRangeSelection }) {
   const infra = useReport(
     ['infrastructure', selection],
-    () => fetchReportInfrastructure(selection),
+    (signal) => fetchReportInfrastructure(selection, signal),
     rangeIsComplete(selection),
   );
   const data = infra.data;
@@ -1643,7 +1636,7 @@ function ResellersReport({ selection }: { selection: ReportRangeSelection }) {
   const [kind, setKind] = useState<ResellerKind | undefined>();
   const resellers = useReport(
     ['resellers', selection, kind],
-    () => fetchReportResellers(selection, kind),
+    (signal) => fetchReportResellers(selection, kind, signal),
     rangeIsComplete(selection),
   );
   const data = resellers.data;
@@ -1758,7 +1751,7 @@ export function ReferralAnalytics({
   const limit = LIST_PAGE_SIZE;
   const referrals = useReport(
     ['referrals', selection, by, page],
-    () => fetchReportReferrals(selection, { by, limit, page }),
+    (signal) => fetchReportReferrals(selection, { by, limit, page }, signal),
     rangeIsComplete(selection),
     [-1],
   );
@@ -1986,7 +1979,7 @@ function FinancialReport({ selection, route }: { selection: ReportRangeSelection
   const granularity = financialGranularityOf(route);
   const report = useReport(
     ['financial', selection, granularity ?? 'AUTO'],
-    () => fetchReportFinancial(selection, granularity),
+    (signal) => fetchReportFinancial(selection, granularity, signal),
     rangeIsComplete(selection),
   );
   const data: ReportFinancialResponse | undefined = report.data;
@@ -2000,7 +1993,13 @@ function FinancialReport({ selection, route }: { selection: ReportRangeSelection
       <Card
         title={t('web.finance_title')}
         hint={t('web.finance_hint')}
-        actions={<ExportButtons selection={selection} report="FINANCIAL" granularity={resolved} />}
+        actions={
+          report.isSuccess &&
+          !report.isFetching &&
+          rangeIsComplete(selection) && (
+            <ExportButtons selection={selection} report="FINANCIAL" granularity={resolved} />
+          )
+        }
       >
         <div className="finance-controls">
           <Pills

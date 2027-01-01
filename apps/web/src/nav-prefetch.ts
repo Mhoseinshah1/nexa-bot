@@ -1,3 +1,4 @@
+import { prepareRead } from './performance';
 import type { QueryClient } from '@tanstack/react-query';
 import type { PermissionKey } from '@nexa/contracts';
 
@@ -53,7 +54,7 @@ export const NAV_PREFETCH_FRESH_MS = 5_000;
 /** What `prefetchQuery` needs, and what the page's `useQuery` is spread from. */
 export interface PageQuery<TData = unknown> {
   readonly queryKey: readonly unknown[];
-  readonly queryFn: () => Promise<TData>;
+  readonly queryFn: (context?: { readonly signal: AbortSignal }) => Promise<TData>;
   readonly staleTime: number;
 }
 
@@ -64,6 +65,17 @@ export interface NavPrefetch {
   readonly queries: () => readonly PageQuery[];
 }
 
+export function allowPrefetch(): boolean {
+  const { connection } = navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string };
+  };
+  return (
+    !connection?.saveData &&
+    !['2g', 'slow-2g'].includes(connection?.effectiveType ?? '') &&
+    navigator.onLine !== false
+  );
+}
+
 /** Starts the page's first-screen queries, if it has any and the actor may ask them. */
 export function prefetchNav(
   client: QueryClient,
@@ -72,14 +84,14 @@ export function prefetchNav(
   permissions: readonly PermissionKey[],
 ): void {
   const entry = Object.prototype.hasOwnProperty.call(registry, path) ? registry[path] : undefined;
-  if (entry === undefined || !permissions.includes(entry.permission)) return;
+  if (!allowPrefetch() || entry === undefined || !permissions.includes(entry.permission)) return;
   for (const query of entry.queries()) {
     // `prefetchQuery` does nothing while the entry is fresh and joins a fetch already in
     // flight, so pointing at a link twice is one request. Its promise never rejects; a
     // failure is left in the cache for the page to show and retry as it always has.
     void client.prefetchQuery({
       queryKey: [...query.queryKey],
-      queryFn: query.queryFn,
+      queryFn: (context) => prepareRead(client, query.queryKey, () => query.queryFn(context)),
       staleTime: query.staleTime,
     });
   }

@@ -66,7 +66,7 @@ const open = async (one: DigitalSubscriptionDetail, mayManage = true) => {
 };
 
 describe('the digital subscriptions page', () => {
-  it('exports the active filters without a page cursor', () => {
+  it('exports the active filters without a page cursor', async () => {
     const path = DIGITAL_SUBSCRIPTION_ROUTES.list;
     stubApi([
       {
@@ -98,7 +98,8 @@ describe('the digital subscriptions page', () => {
       t('web.dsub_search_order_code'),
     );
     fireEvent.click(screen.getByRole('button', { name: /رو به پایان/u }));
-    const link = screen.getByRole('link', { name: t('web.dsub_export') });
+    expect(screen.queryByRole('link', { name: t('web.dsub_export') })).toBeNull();
+    const link = await screen.findByRole('link', { name: t('web.dsub_export') });
     expect(link.getAttribute('href')).toContain(
       `${DIGITAL_SUBSCRIPTION_ROUTES.export}?state=ENDING`,
     );

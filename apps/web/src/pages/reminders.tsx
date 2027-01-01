@@ -31,7 +31,7 @@ import {
   ApiError,
   fetchFeatureFlags,
   fetchSettings,
-  fetchTemplates,
+  templatesQuery,
   saveFeatureFlag,
   saveSetting,
 } from '../api/client';
@@ -121,8 +121,15 @@ export function RemindersPage({
   const settings = useQuery({ queryKey: ['settings'], queryFn: fetchSettings, enabled: !denied });
   const flags = useQuery({ queryKey: ['features'], queryFn: fetchFeatureFlags, enabled: !denied });
   const templates = useQuery({
-    queryKey: ['templates'],
-    queryFn: fetchTemplates,
+    ...templatesQuery({
+      keys: [
+        ...EXPIRY_TEMPLATES,
+        ...USAGE_TEMPLATES,
+        ...DIGITAL_TEMPLATES,
+        ...PENDING_TEMPLATES,
+        ...WALLET_TEMPLATES,
+      ],
+    }),
     enabled: !denied && mayViewTemplates,
   });
 

@@ -705,6 +705,14 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
       "WHERE (state = 'PAID'::text AND business_domain = 'VPN'::text)",
   },
   {
+    // Profit includes refunded orders and delivered trials. The PAID-only
+    // covering indexes above cannot bound this range. Keep the keys narrow
+    // because settlement also maintains the two dashboard indexes.
+    name: 'orders_tenant_profit_settled_idx',
+    definition:
+      'ON "orders" USING btree ("tenant_id","settled_at") ' + "WHERE state IN ('PAID', 'REFUNDED')",
+  },
+  {
     /*
      * Failed payments by the instant they were resolved: `paymentFailures`, twice per
      * `GET /dashboard/summary` and once per `GET /reports/failures` (Issue 16).

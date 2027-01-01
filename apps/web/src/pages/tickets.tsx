@@ -404,12 +404,15 @@ export function TicketsPage({
   const tickets = useQuery(
     keepPageWhileTurning({
       queryKey: ['tickets', searchSignature, cursor ?? null],
-      queryFn: () =>
-        fetchTickets({
-          ...filters,
-          limit: LIST_PAGE_SIZE,
-          ...(cursor === undefined ? {} : { cursor }),
-        }),
+      queryFn: ({ signal }) =>
+        fetchTickets(
+          {
+            ...filters,
+            limit: LIST_PAGE_SIZE,
+            ...(cursor === undefined ? {} : { cursor }),
+          },
+          signal,
+        ),
       enabled: !denied,
     }),
   );
@@ -1532,6 +1535,7 @@ function TicketLinksForm({ ticket, onClose }: { ticket: TicketSummary; onClose: 
   const [payment, setPayment] = useState(ticket.paymentId ?? '');
   const orNull = (value: string) => (value.trim() === '' ? null : value.trim());
   const save = useMutation({
+    meta: { queue: 'tickets' },
     mutationFn: () =>
       setTicketLinks({
         ticketId: ticket.id,
@@ -1638,12 +1642,14 @@ function TicketActionsBar({
     refresh();
   };
   const status = useMutation({
+    meta: { queue: 'tickets' },
     mutationFn: (to: TicketStatus) => setTicketStatus({ ticketId: ticket.id, status: to }),
     onSuccess: done,
     onError: failed,
   });
   const keepOpenSubmission = useSubmissionKey();
   const keepOpen = useMutation({
+    meta: { queue: 'tickets' },
     mutationFn: (selected: boolean) => {
       const input = { ticketId: ticket.id, keepOpen: selected };
       return setTicketKeepOpen({ ...input, idempotencyKey: keepOpenSubmission.current(input) });
@@ -1658,11 +1664,13 @@ function TicketActionsBar({
     },
   });
   const assign = useMutation({
+    meta: { queue: 'tickets' },
     mutationFn: (adminId: string | null) => assignTicket({ ticketId: ticket.id, adminId }),
     onSuccess: done,
     onError: failed,
   });
   const priority = useMutation({
+    meta: { queue: 'tickets' },
     mutationFn: (to: TicketPriority) => setTicketPriority({ ticketId: ticket.id, priority: to }),
     onSuccess: done,
     onError: failed,
@@ -2049,6 +2057,7 @@ function TicketReplyCard({ ticket }: { ticket: TicketSummary }) {
     });
   };
   const reply = useMutation({
+    meta: { queue: 'tickets' },
     // The file travels as the mutation's VARIABLE, for the reason the referral banner states.
     mutationFn: (value: { readonly text: string; readonly file: PickedReplyFile }) =>
       replyToTicket({

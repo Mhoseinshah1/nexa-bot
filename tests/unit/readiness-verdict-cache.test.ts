@@ -58,6 +58,18 @@ describe('the readiness verdict', () => {
     };
   }
 
+  it('shares overlapping admin reads but never reuses a completed verdict', async () => {
+    const s = service(3_000);
+    s.hold();
+    const callers = Array.from({ length: 5 }, () => s.readiness.run());
+    s.release();
+    await Promise.all(callers);
+    expect(s.calls()).toBe(1);
+    s.setDown(true);
+    expect((await s.readiness.run()).degraded).toBe(true);
+    expect(s.calls()).toBe(2);
+  });
+
   it('shares ONE computation among every caller that arrives while it runs', async () => {
     const s = service(3_000);
     s.hold();

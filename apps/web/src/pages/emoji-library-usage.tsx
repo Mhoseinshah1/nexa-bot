@@ -13,7 +13,7 @@ import {
   fetchBotMenuBuilder,
   fetchBroadcastEmojiUsage,
   fetchProductCategories,
-  fetchTemplates,
+  templatesQuery,
 } from '../api/client';
 import { t } from '../i18n/web.fa';
 import { mayRequest, queryState, staleAfterError } from '../view-state';
@@ -46,8 +46,7 @@ export function EmojiLibraryUsage({
   const slots = useQuery({ queryKey: ['appearance'], queryFn: fetchAppearance, enabled });
   const menu = useQuery({ queryKey: ['bot-menu-builder'], queryFn: fetchBotMenuBuilder, enabled });
   const templates = useQuery({
-    queryKey: ['templates'],
-    queryFn: fetchTemplates,
+    ...templatesQuery({ group: 'MARKERS' }),
     enabled: enabled && mayViewTemplates,
   });
   const drafts = useQuery({

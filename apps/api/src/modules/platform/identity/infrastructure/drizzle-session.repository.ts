@@ -135,7 +135,9 @@ export class DrizzleSessionRepository implements SessionRepository {
     await this.db
       .update(adminSessions)
       .set({ lastSeenAt: sql`GREATEST(${adminSessions.lastSeenAt}, ${now})` })
-      .where(eq(adminSessions.id, id));
+      // Preserve every newer instant, even a single millisecond. Equal and
+      // out-of-order concurrent reads need no new tuple or index maintenance.
+      .where(and(eq(adminSessions.id, id), sql`${adminSessions.lastSeenAt} < ${now}`));
   }
 
   async listForAdmin(

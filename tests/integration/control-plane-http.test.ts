@@ -343,6 +343,29 @@ describe('control plane HTTP surface', () => {
   describe('templates', () => {
     const key = 'bot.ping.reply';
 
+    it('projects catalogue keys without losing the full editor, inline labels or validation', async () => {
+      const selected = async (query: string) =>
+        templateListResponseSchema.parse(
+          (await get(CONTROL_ROUTES.templates + query, ownerCookie)).json(),
+        );
+      const full = await selected('');
+      const subset = await selected('?keys=bot.ping.reply,bot.menu.services,bot.ping.reply');
+      expect(subset.total).toBe(2);
+      expect(subset.templates).toEqual(
+        full.templates.filter((row) => [key, 'bot.menu.services'].includes(row.key)),
+      );
+      const buttons = await selected('?group=BUTTONS');
+      expect(buttons.templates.some((row) => row.key === 'bot.menu.services')).toBe(true);
+      expect(buttons.templates.some((row) => row.key === key)).toBe(false);
+      for (const query of [
+        '?keys=unknown',
+        '?keys=bot.ping.reply&group=BUTTONS',
+        '?group=unknown',
+      ]) {
+        expect((await get(CONTROL_ROUTES.templates + query, ownerCookie)).statusCode).toBe(400);
+      }
+    });
+
     it('returns raw bodies, never rendered ones', async () => {
       const body = templateListResponseSchema.parse(
         (await get(CONTROL_ROUTES.templates, ownerCookie)).json(),

@@ -130,6 +130,18 @@ export interface Statement {
 /** Files the grouped rows into the statement. Pure: same rows, same statement. */
 export function financialStatement(input: StatementInput): Statement {
   const begun = new Set(input.begunBuckets);
+  return {
+    ...financialFigures(input, begun),
+    cashByRoute: cashByRoute(input.cash, begun),
+    wallet: walletLiability(input.ledger, input.opening, begun),
+  };
+}
+
+export type BucketInput = Omit<StatementInput, 'opening'>;
+export function financialFigures(
+  input: BucketInput,
+  begun = new Set(input.begunBuckets),
+): Pick<Statement, 'buckets' | 'totals'> {
   const cells = new Map<number, Map<CurrencyCode, MutableLines>>();
   const cell = (bucket: number, currency: CurrencyCode): MutableLines | null => {
     // A row outside a begun bucket cannot occur (the window is the begun buckets' union);
@@ -231,8 +243,6 @@ export function financialStatement(input: StatementInput): Statement {
     totals: [...totals.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([currency, lines]) => finish(currency, lines)),
-    cashByRoute: cashByRoute(input.cash, begun),
-    wallet: walletLiability(input.ledger, input.opening, begun),
   };
 }
 

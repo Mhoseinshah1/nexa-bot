@@ -1,3 +1,4 @@
+import { pollService } from '../operation-polling';
 import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatRelativePast } from '@nexa/i18n';
@@ -385,23 +386,26 @@ export function ServicesPage({
     keepPageWhileTurning(
       {
         queryKey: servicesKey,
-        queryFn: () =>
-          fetchServices({
-            limit: LIST_PAGE_SIZE,
-            ...(oldest ? { chronology: 'oldest' } : {}),
-            ...(cursor === null ? {} : { cursor }),
-            // Sent explicitly, ALL included: the server's default is ALL, the page's is LIVE.
-            lifecycle,
-            ...(state === null ? {} : { state: state as ServiceState }),
-            ...(delivery === null ? {} : { deliveryState: delivery as ServiceDeliveryState }),
-            ...(appliedSearch === '' ? {} : { q: appliedSearch }),
-            ...(filters.panelId === null ? {} : { panelId: filters.panelId }),
-            ...(filters.productId === null ? {} : { productId: filters.productId }),
-            ...(filters.locationKey === null ? {} : { locationKey: filters.locationKey }),
-            ...(filters.expiringWithinHours === null
-              ? {}
-              : { expiringWithinHours: filters.expiringWithinHours }),
-          }),
+        queryFn: ({ signal }) =>
+          fetchServices(
+            {
+              limit: LIST_PAGE_SIZE,
+              ...(oldest ? { chronology: 'oldest' } : {}),
+              ...(cursor === null ? {} : { cursor }),
+              // Sent explicitly, ALL included: the server's default is ALL, the page's is LIVE.
+              lifecycle,
+              ...(state === null ? {} : { state: state as ServiceState }),
+              ...(delivery === null ? {} : { deliveryState: delivery as ServiceDeliveryState }),
+              ...(appliedSearch === '' ? {} : { q: appliedSearch }),
+              ...(filters.panelId === null ? {} : { panelId: filters.panelId }),
+              ...(filters.productId === null ? {} : { productId: filters.productId }),
+              ...(filters.locationKey === null ? {} : { locationKey: filters.locationKey }),
+              ...(filters.expiringWithinHours === null
+                ? {}
+                : { expiringWithinHours: filters.expiringWithinHours }),
+            },
+            signal,
+          ),
         enabled: !denied,
       },
       [1],
@@ -1163,12 +1167,7 @@ export function ServiceDetailPage({
      * appears without a reload. UNKNOWN is an end for this purpose: it waits on a read, not
      * on this page.
      */
-    refetchInterval: (query) =>
-      (query.state.data?.operations ?? []).some(
-        (op) => op.state === 'PLANNED' || op.state === 'IN_FLIGHT',
-      )
-        ? 5_000
-        : false,
+    refetchInterval: pollService,
   });
 
   // Program §13 (Codex review of #157): an operation's end re-reads the service it changed.

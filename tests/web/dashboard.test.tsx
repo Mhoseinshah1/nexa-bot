@@ -236,7 +236,7 @@ const OWNER_ROUTES = [
   READINESS,
   { url: '/dashboard/summary', body: SUMMARY as unknown },
   { url: '/dashboard/operations', body: OPERATIONS as unknown },
-  { url: '/reports/summary', body: REPORT_SUMMARY },
+  { url: '/reports/summary/dashboard', body: REPORT_SUMMARY },
   { url: '/reports/products', body: PRODUCTS },
   { url: '/reports/failures', body: FAILURES },
   { url: '/ops-log', body: { events: [], nextCursor: null } },
@@ -285,12 +285,57 @@ describe('the owner dashboard', () => {
     stubApi([
       ...OWNER_ROUTES.filter((route) => route.url !== '/dashboard/summary'),
       { url: '/dashboard/summary', body: EMPTY_BUSINESS_SUMMARY },
-      { url: CUSTOMER_PURCHASE_ROUTES.report, body: DIGITAL_PURCHASE_REPORT },
+      {
+        url: CUSTOMER_PURCHASE_ROUTES.digitalSales,
+        body: { period: REPORT_PERIOD, digitalSales: DIGITAL_PURCHASE_REPORT.digitalSales },
+      },
     ]);
     ownerPage();
     expect(await screen.findByText(t('web.digital_sales_metrics'))).toBeInTheDocument();
     await waitFor(() => expect(document.body.textContent).toContain('۲۵۰٬۰۰۰'));
     expect(document.querySelector('.dash-empty-period')).toBeNull();
+  });
+
+  it('leaves the empty state at the next tick for a digital-only sale, without fetching people', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const body = {
+      period: REPORT_PERIOD,
+      digitalSales: { buyers: 0, totals: [] } as typeof DIGITAL_PURCHASE_REPORT.digitalSales,
+    };
+    const api = stubApi([
+      ...OWNER_ROUTES.filter((route) => route.url !== '/dashboard/summary'),
+      { url: '/dashboard/summary', body: EMPTY_BUSINESS_SUMMARY },
+      { url: CUSTOMER_PURCHASE_ROUTES.digitalSales, body },
+    ]);
+    ownerPage();
+    await waitFor(() => expect(document.querySelector('.dash-empty-period')).toBeTruthy());
+    body.digitalSales = DIGITAL_PURCHASE_REPORT.digitalSales;
+    await vi.advanceTimersByTimeAsync(DASHBOARD_SUMMARY_REFRESH_MS + 100);
+    await waitFor(() => expect(document.body.textContent).toContain('۲۵۰٬۰۰۰'));
+    expect(document.querySelector('.dash-empty-period')).toBeNull();
+    expect(api.calls.some((c) => c.url.includes(CUSTOMER_PURCHASE_ROUTES.report))).toBe(false);
+    expect(
+      api.calls.filter((c) => c.url.includes(CUSTOMER_PURCHASE_ROUTES.digitalSales)),
+    ).toHaveLength(2);
+  });
+
+  it('never pairs a prior-day extra with today’s summary and asks only once for a replacement', async () => {
+    const earlier = {
+      ...REPORT_SUMMARY,
+      period: {
+        ...REPORT_PERIOD,
+        current: { ...REPORT_PERIOD.current, start: '2026-09-04T20:30:00.000Z' },
+        generatedAt: '2026-09-04T21:30:00.000Z',
+      },
+    };
+    const api = stubApi([
+      ...OWNER_ROUTES.filter((r) => r.url !== '/reports/summary/dashboard'),
+      { url: '/reports/summary/dashboard', body: earlier },
+    ]);
+    ownerPage();
+    await screen.findByText(t('web.dashboard_period_changed'));
+    expect(screen.queryByText(t('web.dashboard_new_buyers'))).toBeNull();
+    expect(api.calls.filter((c) => c.url.includes('/reports/summary/dashboard'))).toHaveLength(2);
   });
 
   it('draws the figures exactly, never abbreviated', async () => {

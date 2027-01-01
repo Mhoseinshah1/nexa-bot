@@ -569,6 +569,7 @@ export const IDENTITY_ERROR_CODES = {
 export const CONTROL_ERROR_CODES = {
   UNKNOWN_KEY: 'control.unknown_key',
   INVALID_VALUE: 'control.invalid_value',
+  REPORT_BUSY: 'control.report_busy',
   VERSION_CONFLICT: 'control.version_conflict',
   APPEARANCE_REVIEW_SESSION_CHANGED: 'control.appearance_review_session_changed',
   /** A template body that would ship a broken message to customers. */
