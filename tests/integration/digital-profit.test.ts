@@ -104,6 +104,36 @@ describe('digital sales in the profit report', () => {
     });
   });
 
+  it('keeps the page and timeline export equal for more than one line on a refunded order', async () => {
+    const token = await world.session(9002);
+    const order = await world.order(token, await world.variant('چند ردیف', { cost: 400 }));
+    await world.pay(token, order);
+    await world.refund(token, order);
+    // Today checkout creates one line, but the schema also admits historical multi-line orders.
+    await world.rows(sql`INSERT INTO dp_order_lines
+      SELECT (jsonb_populate_record(NULL::dp_order_lines,
+        to_jsonb(l) || jsonb_build_object('id', gen_random_uuid(), 'variant_title', 'another'))).*
+        FROM dp_order_lines l WHERE tenant_id = ${tenantA.tenantId} AND order_id = ${order}`);
+    const current = await report({ section: 'DIGITAL', granularity: 'DAY' });
+    const file = await ctx.container.reports.export(
+      tenantA,
+      world.owner,
+      { range: 'TODAY' },
+      'PROFIT',
+      'csv',
+      'DAY',
+    );
+    const [header = '', ...rows] = new TextDecoder().decode(file.bytes).trim().split('\r\n');
+    const columns = header.split(',');
+    const cell = (row: string, title: string) => row.split(',')[columns.indexOf(title)];
+    const digital = rows.find(
+      (row) => cell(row, 'بخش') === 'DIGITAL' && cell(row, 'واحد پول') === 'IRT',
+    );
+    expect(digital).toBeDefined();
+    expect(cell(digital!, 'هزینهٔ مستقیم')).toBe(current.totals.directCost);
+    expect(cell(digital!, 'سود نهایی')).toBe(current.totals.operatingProfit);
+  });
+
   it('uses the buyer tier at checkout even if the product had no tier price and the tier was renamed', async () => {
     const telegramId = '9004';
     const token = await world.session(Number(telegramId));

@@ -63,10 +63,13 @@ export const ITEM = sql`o.business_domain AS section,
        ELSE dl.product_title || ' · ' || dl.variant_title END AS title,
   CASE WHEN o.business_domain = 'DIGITAL' THEN dc.id::text ELSE pc.id::text END AS category_key,
   CASE WHEN o.business_domain = 'DIGITAL' THEN dc.title_fa ELSE pc.name END AS category`;
+// A digital order can have multiple lines. Even a label-free sales projection
+// must preserve their multiplicity. Refunds use DISTINCT on the original labels.
+const DIGITAL_LINES = sql`LEFT JOIN dp_order_lines dl ON dl.tenant_id = o.tenant_id AND dl.order_id = o.id`;
 export const ITEM_JOINS = sql`
   LEFT JOIN products pr ON pr.tenant_id = o.tenant_id AND pr.id = o.product_id
   LEFT JOIN product_categories pc ON pc.tenant_id = o.tenant_id AND pc.id = pr.category_id
-  LEFT JOIN dp_order_lines dl ON dl.tenant_id = o.tenant_id AND dl.order_id = o.id
+  ${DIGITAL_LINES}
   LEFT JOIN dp_variants dv ON dv.tenant_id = o.tenant_id AND dv.id = dl.variant_id
   LEFT JOIN dp_products dp ON dp.tenant_id = o.tenant_id AND dp.id = dv.product_id
   LEFT JOIN dp_categories dc ON dc.tenant_id = o.tenant_id AND dc.id = dp.category_id`;
@@ -208,7 +211,7 @@ export class DrizzleProfitReader implements ProfitReader {
         ''::text AS title, NULL::text AS category_key, NULL::text AS category,
         NULL::text AS tier_id, NULL::text AS tier_name`
       : sql`${ITEM}, ${TIER}`;
-    const joins = timeline ? sql`` : sql`${ITEM_JOINS} ${TIER_JOINS}`;
+    const joins = timeline ? DIGITAL_LINES : sql`${ITEM_JOINS} ${TIER_JOINS}`;
     const names = timeline
       ? sql`''::text AS title, NULL::text AS category, NULL::text AS tier_name`
       : sql`
@@ -362,9 +365,9 @@ export class DrizzleProfitReader implements ProfitReader {
             JOIN payments p ON p.tenant_id = r.tenant_id AND p.id = r.payment_id
            WHERE r.tenant_id = ${tenantId} AND r.state = 'COMPLETED' AND ${during(sql`r.completed_at`)}
         ), sold AS MATERIALIZED (
-          SELECT DISTINCT o.tenant_id, o.id, ${COST_FIELDS}, ${item}
+          SELECT DISTINCT o.tenant_id, o.id, ${COST_FIELDS}, ${ITEM}, ${TIER}
             FROM back b JOIN orders o ON o.tenant_id = b.tenant_id AND o.id = b.order_id
-            ${joins}
+            ${ITEM_JOINS} ${TIER_JOINS}
            WHERE ${PROFIT_SALE} ${include(sql`b.refund_currency`)}
         ), ${PROFIT_COST_CTES}, details AS (
         SELECT b.bucket, b.refund_currency AS currency, s.section, s.item_key, s.title,
