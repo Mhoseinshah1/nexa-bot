@@ -281,7 +281,10 @@ export class DrizzleSupportContextReader implements SupportContextReader {
   ): Promise<readonly SupportIncidentFact[]> {
     const now = new Date();
     const evidence = await this.incidentEvidence(scope, customerId, now);
-    const active = { ...evidence, incidents: evidence.incidents.filter((row) => row.resolved === null) };
+    const active = {
+      ...evidence,
+      incidents: evidence.incidents.filter((row) => row.resolved === null),
+    };
     return relevantIncidents(active, '', now, limit).facts.map((row) => ({
       customerMessage: row.message,
       startedAt: new Date(row.start),

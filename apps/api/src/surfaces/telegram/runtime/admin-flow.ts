@@ -90,7 +90,8 @@ import {
   RECEIPTS_VIEW_PERMISSION,
   SERVICES_VIEW_PERMISSION,
   SETTINGS_VIEW_PERMISSION,
-  hasAnyPanelSection,mayUseIncidentAssistant,
+  hasAnyPanelSection,
+  mayUseIncidentAssistant,
 } from './admin-common.js';
 
 /**
@@ -181,8 +182,7 @@ export async function adminTurn(
     );
   }
   const assistantAllowed =
-    mayUseIncidentAssistant(permissions)&&
-    privateChatIdOf(input.update) === input.telegramUserId;
+    mayUseIncidentAssistant(permissions) && privateChatIdOf(input.update) === input.telegramUserId;
   if (
     !hasAnyPanelSection(permissions) &&
     !mayDecideRefundRequest &&
@@ -248,8 +248,7 @@ export async function adminTurn(
           key: 'bot.admin.panel',
           values: {},
           buttons: [
-            ...(assistantAllowed &&
-            (await rt.deps.incidentAssistant?.enabled(scope))
+            ...(assistantAllowed && (await rt.deps.incidentAssistant?.enabled(scope))
               ? [
                   {
                     label: {

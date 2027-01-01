@@ -179,12 +179,18 @@ describe('the panels section of the Telegram management panel', () => {
       idempotencyKey: 'assistant-enable-test',
     });
     await bindNewAdmin('assistant-viewer', TG.viewer, {
-      permissions: ['business_chats.view','support_ai.assist', 'incidents.view'],
+      permissions: ['business_chats.view', 'support_ai.assist', 'incidents.view'],
     });
-    const viewer=await c.telegramAdmins.resolve(tenantA,TG.viewer,systemActor('bot').correlationId);
+    const viewer = await c.telegramAdmins.resolve(
+      tenantA,
+      TG.viewer,
+      systemActor('bot').correlationId,
+    );
     expect(viewer?.permissions.has('support_ai.assist')).toBe(true);
     expect(await c.incidentAssistant.enabled(tenantA)).toBe(true);
-    expect(await runtime().isAdmin(tenantA,systemActor('bot'),{telegramUserId:TG.viewer})).toBe(true);
+    expect(
+      await runtime().isAdmin(tenantA, systemActor('bot'), { telegramUserId: TG.viewer }),
+    ).toBe(true);
     const send = (text: string, id: string) =>
       runtime().handle(tenantA, systemActor('bot'), adminUpdate(text, id));
     expect((await send('/admin', TG.viewer)).replyKey).toBe('bot.admin.panel');
