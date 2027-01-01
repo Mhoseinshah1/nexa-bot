@@ -9,6 +9,7 @@ import {
   type PermissionKey,
   type SessionResponse,
 } from '@nexa/contracts';
+import { sameAccess, watchQueues } from './queue-refresh';
 import { finalAnswer, pollSession } from './polling';
 import { fetchSession, signOut } from './api/client';
 import { t } from './i18n/web.fa';
@@ -1948,9 +1949,24 @@ export const NAV_PREFETCH: Readonly<Record<string, NavPrefetch>> = {
 const SESSION_REFRESH_MS = 60_000;
 
 export function App() {
+  const client = useQueryClient();
+  const generation = useRef(0);
   const session = useQuery({
     queryKey: ['session'],
-    queryFn: fetchSession,
+    queryFn: async () => {
+      const previous = client.getQueryData<SessionResponse | null>(['session']);
+      const next = await fetchSession();
+      if (
+        previous &&
+        client.getQueryData(['session']) === previous &&
+        (!next || !sameAccess(previous, next))
+      ) {
+        client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' });
+        forgetRememberedQueries();
+        generation.current += 1;
+      }
+      return next;
+    },
     retry: false,
     // The shell keeps up with its own session. See `pollSession`: without an
     // interval the "session unavailable" screen below was terminal for an
@@ -1982,7 +1998,10 @@ export function App() {
     wasIn.current = true;
     endedBy.current = 'expired';
   }
-  const client = useQueryClient();
+  useEffect(() => {
+    if (view === 'signed-in' && session.data) return watchQueues(client, session.data);
+    return undefined;
+  }, [client, view, session.data]);
   useEffect(
     () =>
       onSignOutElsewhere(() => {
@@ -2065,6 +2084,7 @@ export function App() {
     <ToastProvider>
       {view === 'signed-in' && session.data ? (
         <SavedViewsScope.Provider
+          key={generation.current}
           value={savedViewsScopeOf(session.data.admin.id, window.location.host)}
         >
           <StepUpHost />

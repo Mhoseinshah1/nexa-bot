@@ -105,6 +105,7 @@ export function ReceiptReviewCard({
   };
 
   const approve = useMutation({
+    meta: { queue: 'payments' },
     mutationFn: () =>
       approveReceipt({
         paymentId,
@@ -124,6 +125,7 @@ export function ReceiptReviewCard({
     },
   });
   const reject = useMutation({
+    meta: { queue: 'payments' },
     mutationFn: () =>
       rejectReceipt({
         paymentId,
@@ -144,6 +146,7 @@ export function ReceiptReviewCard({
   });
   const parsedAmount = creditAmountOf(amount);
   const creditMutation = useMutation({
+    meta: { queue: 'payments' },
     mutationFn: (minor: string) =>
       creditReceipt({
         paymentId,

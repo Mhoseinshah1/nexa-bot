@@ -942,6 +942,7 @@ function useConversationControls(
   });
 
   const takeover = useMutation({
+    meta: { queue: 'chats' },
     mutationFn: () =>
       takeOverBusinessChat({
         conversationId: conversation.id,
@@ -959,6 +960,7 @@ function useConversationControls(
     },
   });
   const resume = useMutation({
+    meta: { queue: 'chats' },
     mutationFn: () =>
       resumeBusinessChat({
         conversationId: conversation.id,
@@ -1578,6 +1580,7 @@ function ComposerCard({ detail }: { detail: BusinessChatDetailResponse }) {
   const connected = conversation.connectionStatus === 'ACTIVE';
   const held = conversation.state === 'HUMAN_ACTIVE';
   const send = useMutation({
+    meta: { queue: 'chats' },
     // The text travels as the VARIABLE, so a retry sends what the key was minted for.
     mutationFn: (body: string) =>
       sendBusinessChatMessage({
@@ -1658,6 +1661,7 @@ function ResumeAllButton() {
   const [includeHard, setIncludeHard] = useState(false);
   const submission = useSubmissionKey();
   const run = useMutation({
+    meta: { queue: 'chats' },
     mutationFn: (hard: boolean) =>
       resumeAllBusinessChats({
         idempotencyKey: submission.current({ action: 'resume-all', includeHard: hard }),

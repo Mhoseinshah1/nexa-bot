@@ -916,6 +916,7 @@ function ReinquireButton({ paymentId }: { paymentId: string }) {
   const queries = useQueryClient();
   const asking = useSubmissionKey();
   const reinquire = useMutation({
+    meta: { queue: 'payments' },
     mutationFn: () =>
       reinquirePayment({ paymentId, idempotencyKey: asking.current({ id: paymentId }) }),
     onSuccess: (response) => {
@@ -1023,6 +1024,7 @@ function OperationDialog({
   const needsNote = operation === 'NOTE' || isReview;
   const eligible = rows.filter((row) => availableOperations(row).includes(operation));
   const submit = useMutation({
+    meta: { queue: 'payments' },
     retry: false,
     mutationFn: async () => {
       const batch = key.current({
@@ -3671,6 +3673,7 @@ function ReconcileCard({
   };
 
   const reconcile = useMutation({
+    meta: { queue: 'payments' },
     mutationFn: (to: 'CONFIRMED' | 'FAILED') =>
       reconcilePayment({
         paymentId: payment.id,
@@ -3864,6 +3867,7 @@ function LateDecisionCard({ payment, mayDecide }: { payment: PaymentDetail; mayD
     return asked === 'deliver' ? 'DELIVER' : asked === 'wallet' ? 'WALLET' : null;
   });
   const decide = useMutation({
+    meta: { queue: 'payments' },
     mutationFn: (choice: 'DELIVER' | 'WALLET') =>
       decideLatePayment({
         paymentId: payment.id,
