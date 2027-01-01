@@ -272,6 +272,7 @@ export const supportContextIncidentSchema = z
     customerMessage: text(2000),
     startedAt: instant,
     scheduledEndAt: instant.nullable(),
+    resolvedAt: instant.optional(),
   })
   .strict();
 

@@ -585,6 +585,7 @@ export const SUPPORT_AI_HANDOFF_QUALITY_KEY = 'support.ai.handoff_quality_enable
 export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
   FUTURE_COST_RULES_SETTING,
   'support.ai.payment_selection_enabled',
+  'support.ai.admin_chat_enabled',
   SUPPORT_AI_SERVICE_DISPATCH_KEY,
   SUPPORT_AI_TROUBLESHOOTING_DISPATCH_KEY,
   SUPPORT_AI_BUDGET_SETTING_KEYS.required,
@@ -630,6 +631,7 @@ export const SETTING_ENABLE_PERMISSIONS: Readonly<Record<string, string>> = {
   'support.ai.tickets_enabled': 'support_ai.auto_reply',
   'support.ai.followup_invite_enabled': 'support_ai.auto_reply',
   'support.knowledge.cache_enabled': 'support_knowledge.review',
+  'support.ai.admin_chat_enabled': 'incidents.manage',
   'support.ai.ticket_payment_handoff_facts_enabled': 'support_ai.auto_reply',
   'support.ai.payment_selection_enabled': 'support_ai.auto_reply',
   'support.ai.payment_dispatch_checks': 'support_ai.auto_reply',
@@ -1422,6 +1424,18 @@ export const SETTINGS = [
     defaultValue: 30,
     // 0 = the alert is off.
     zeroMeaning: 'DISABLES',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'support.ai.admin_chat_enabled',
+    description:
+      'Enable private incident proposals and confirmations in Web Admin and Telegram. Off by default.',
+    schema: z.boolean(),
+    defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
     configures: null,
