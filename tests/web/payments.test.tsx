@@ -2320,6 +2320,45 @@ it('reopens from the detail preview and gives a safe reason on stale evidence', 
   });
 });
 
+it('disables an open case preview after the server changes its revision', async () => {
+  let queries!: QueryClient;
+  function Detail() {
+    queries = useQueryClient();
+    return (
+      <PaymentDetailPage
+        id={ROW_ID}
+        mayViewReceipts={false}
+        mayViewRefunds={false}
+        mayIssueRefunds={false}
+        mayReconcile
+        denied={false}
+      />
+    );
+  }
+  const current = (letter: string) =>
+    detail({
+      caseReview: {
+        status: 'REVIEWED',
+        action: 'REOPEN_REVIEW',
+        revision: letter.repeat(64),
+        at: '2026-09-10T13:00:00.000Z',
+      },
+    });
+  stubApi(current('a'));
+  renderPage(<Detail />);
+  fireEvent.click(await screen.findByRole('button', { name: t('web.payment_case_reopen') }));
+  fireEvent.change(screen.getByLabelText(t('web.payment_manage_privacy')), {
+    target: { value: 'draft' },
+  });
+  const api = stubApi(current('b'));
+  await act(async () => {
+    await queries.invalidateQueries({ queryKey: ['payment', ROW_ID] });
+  });
+  await screen.findByText(t('web.payment_preview_changed'));
+  expect(inDialog(t('web.payment_manage_confirm'))).toBeDisabled();
+  expect(api.calls.some((c) => c.method === 'POST')).toBe(false);
+});
+
 it('preserves a review draft as read-only when another operator resolves the receipt', async () => {
   let queries!: QueryClient;
   function Detail() {

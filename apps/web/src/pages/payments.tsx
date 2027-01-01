@@ -2705,11 +2705,16 @@ export function PaymentDetailPage({
             {mayReconcile && row.caseReview && (
               <div className="form-actions">
                 <CaseReviewBadge review={row.caseReview} />
-                <Button size="sm" onClick={() => setCasePreview(row)}>
+                <Button size="sm" disabled={!payment.isSuccess} onClick={() => setCasePreview(row)}>
                   {t(operationLabels[row.caseReview.action])}
                 </Button>
                 {casePreview?.id === row.id && casePreview.caseReview && (
                   <OperationDialog
+                    previewChanged={
+                      !payment.isSuccess ||
+                      casePreview.caseReview.revision !== row.caseReview.revision ||
+                      casePreview.caseReview.action !== row.caseReview.action
+                    }
                     rows={[casePreview]}
                     operation={casePreview.caseReview.action}
                     close={() => setCasePreview(null)}

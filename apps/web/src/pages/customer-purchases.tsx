@@ -302,11 +302,11 @@ export function CustomerPurchasesTab({
   const counted = (one: BusinessDomain) =>
     first?.totals.reduce((n, row) => n + (row.section === one ? row.orders : 0), 0) ?? 0;
   const readable = (['VPN', 'DIGITAL'] as const).filter(
-    (one) => !(first?.withheld ?? []).includes(one),
+    (one) => !(pages?.[0]?.withheld ?? []).includes(one),
   );
   return (
     <div className="cp-page">
-      {first?.withheld.map((one) => (
+      {pages?.[0]?.withheld.map((one) => (
         <Banner key={one} tone="info" slim>
           {t(`web.cp_withheld_${one}`)}
         </Banner>
@@ -314,7 +314,7 @@ export function CustomerPurchasesTab({
       {first !== undefined && <Totals totals={first.totals} />}
       {readable.length > 0 && (
         <Card title={t('web.cp_list')} hint={t('web.cp_list_hint')} tight>
-          {readable.length > 1 && (
+          {pages && readable.length > 1 && (
             <div className="cp-filter">
               <QuickFilters
                 label={t('web.profit_section')}
