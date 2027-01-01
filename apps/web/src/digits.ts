@@ -1,4 +1,4 @@
-import { isResellerPath } from './reseller/route';
+import { onResellerPath } from './reseller/path';
 import { t } from './i18n/web.fa';
 
 /**
@@ -15,7 +15,7 @@ const ZERO = 0x06f0;
 /** A quantity a formatter already wrote (`1,250.5%`, `1405/07/14 19:30`) in Persian shapes. */
 export function persianDigits(text: string): string {
   // The reseller panel uses the same component kit, but has its own numeric convention.
-  if (typeof window !== 'undefined' && isResellerPath(window.location.pathname)) return text;
+  if (onResellerPath()) return text;
   return digitShapes(text)
     .replace(/([\u06f0-\u06f9])\.(?=[\u06f0-\u06f9])/gu, '$1\u066b')
     .replace(/([\u06f0-\u06f9]),(?=[\u06f0-\u06f9])/gu, '$1\u066c')

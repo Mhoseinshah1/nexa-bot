@@ -1,5 +1,5 @@
 import { persianDigits } from '../../apps/web/src/digits';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   UNLIMITED_TRAFFIC_BYTES,
   formatTrafficGb,
@@ -27,6 +27,19 @@ const GIB = 1_073_741_824n;
 function render(key: TemplateKey, values: TemplateValues): string {
   return renderTemplateBody(templateDefinition(key), CATALOGUE_FA[key], values);
 }
+
+it('formats without a DOM and preserves Latin figures only under the reseller route', () => {
+  expect(persianDigits('1,250')).toBe('۱٬۲۵۰');
+  try {
+    for (const pathname of ['/r', '/r/wallet', '/resellers', '/reports']) {
+      vi.stubGlobal('location', { pathname });
+      const expected = pathname === '/r' || pathname === '/r/wallet' ? '1,250' : '۱٬۲۵۰';
+      expect(persianDigits('1,250'), pathname).toBe(expected);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 describe('the shared traffic rule: GB, at most two decimals (Package C)', () => {
   it('shows every allowance in GB, with no noisy .00', () => {
