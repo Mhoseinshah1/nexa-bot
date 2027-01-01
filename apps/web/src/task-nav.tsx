@@ -59,7 +59,12 @@ export function TaskNav({
     const node = panel.current;
     if (!isOpen || from === null || node === null) return undefined;
     const zone = from.closest<HTMLElement>('.nav');
+    let frame: number | undefined;
+    const schedule = () => {
+      frame ??= requestAnimationFrame(place);
+    };
     const place = () => {
+      frame = undefined;
       const edge = from.closest('.sidebar')?.getBoundingClientRect();
       if (edge === undefined) return;
       const top = Math.max(
@@ -92,8 +97,8 @@ export function TaskNav({
         zone.scrollTop += from.getBoundingClientRect().top - zone.getBoundingClientRect().top - 6;
     } else {
       place();
-      window.addEventListener('resize', place);
-      zone?.addEventListener('scroll', place, { passive: true });
+      window.addEventListener('resize', schedule);
+      zone?.addEventListener('scroll', schedule, { passive: true });
       if (byKeyboard.current) node.querySelector('a')?.focus({ preventScroll: true });
     }
     document.addEventListener('pointerdown', outside, true);
@@ -103,8 +108,9 @@ export function TaskNav({
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('focusin', outside);
       document.removeEventListener('keydown', key, true);
-      window.removeEventListener('resize', place);
-      zone?.removeEventListener('scroll', place);
+      window.removeEventListener('resize', schedule);
+      zone?.removeEventListener('scroll', schedule);
+      if (frame !== undefined) cancelAnimationFrame(frame);
       clearRuntimeVars('flyout');
     };
   }, [open, isOpen, drawer]);

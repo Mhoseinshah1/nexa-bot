@@ -1,5 +1,5 @@
 import { titleText } from '../digits';
-import { useId, useState } from 'react';
+import { memo, useMemo, useId, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   DIGITAL_SUBSCRIPTION_STATES,
@@ -200,7 +200,8 @@ export function SubscriptionList({
     getNextPageParam: (last) => last.nextCursor,
   });
   const totals = page.isSuccess ? page.data.pages[0]?.totals : undefined;
-  const items = page.isSuccess ? page.data.pages.flatMap((one) => one.items) : [];
+  const pages = page.isSuccess ? page.data.pages : undefined;
+  const items = useMemo(() => pages?.flatMap((one) => one.items) ?? [], [pages]);
   // A different list must never reopen an action for the previous filter.
   const scope = JSON.stringify([filters.customerId, filters.search, state]);
   const [previousScope, setScope] = useState(scope);
@@ -209,44 +210,6 @@ export function SubscriptionList({
     setChosen(null);
   }
   const count = (key: DigitalSubscriptionState) => totals?.[key] ?? 0;
-  const columns: readonly Column<DigitalSubscription>[] = [
-    {
-      key: 'product',
-      header: t('web.dsub_product'),
-      render: (one) => (
-        <button type="button" className="link strong" onClick={() => setChosen(one.orderId)}>
-          {titleText(one.productTitle)}
-        </button>
-      ),
-    },
-    ...(customerColumn
-      ? [
-          {
-            key: 'customer',
-            header: t('web.dsub_customer'),
-            render: (one: DigitalSubscription) => one.customer?.name ?? '—',
-          },
-        ]
-      : []),
-    {
-      key: 'order',
-      header: t('web.dsub_order'),
-      render: (one) => (one.orderCode === null ? '—' : <CodeText code={one.orderCode} />),
-    },
-    { key: 'starts', header: t('web.dsub_starts'), render: (one) => day(one.startsAt) },
-    { key: 'ends', header: t('web.dsub_ends'), render: (one) => day(one.endsAt) },
-    { key: 'left', header: t('web.dsub_left'), align: 'end', render: (one) => daysLeft(one) },
-    {
-      key: 'reminders',
-      header: t('web.dsub_reminders'),
-      render: (one) => t(one.reminders ? 'web.dsub_remind_on' : 'web.dsub_remind_never'),
-    },
-    {
-      key: 'state',
-      header: t('web.dsub_state'),
-      render: (one) => <SubscriptionState value={one.state} />,
-    },
-  ];
   return (
     <div className="stack">
       {tools}
@@ -291,15 +254,7 @@ export function SubscriptionList({
         isEmpty={items.length === 0}
         empty={<Empty title={t('web.dsub_empty')} hint={t('web.dsub_empty_hint')} />}
       >
-        <Card className="dg-card" tight>
-          <DataTable
-            caption={t('web.dsub_title')}
-            rows={items}
-            rowKey={(one) => one.orderId}
-            onRowActivate={(one) => setChosen(one.orderId)}
-            columns={columns}
-          />
-        </Card>
+        <SubscriptionTable items={items} setChosen={setChosen} customerColumn={customerColumn} />
       </StateSwitch>
       {page.isSuccess && page.hasNextPage && (
         <div className="row">
@@ -319,6 +274,68 @@ export function SubscriptionList({
     </div>
   );
 }
+
+// Opening a drawer or updating its local controls should not rebuild
+// hundreds of settled rows. A new server page still replaces the rows.
+const SubscriptionTable = memo(function SubscriptionTable({
+  items,
+  setChosen,
+  customerColumn,
+}: {
+  items: DigitalSubscription[];
+  setChosen: (id: string) => void;
+  customerColumn: boolean;
+}) {
+  const columns: readonly Column<DigitalSubscription>[] = [
+    {
+      key: 'product',
+      header: t('web.dsub_product'),
+      render: (one) => (
+        <button type="button" className="link strong" onClick={() => setChosen(one.orderId)}>
+          {titleText(one.productTitle)}
+        </button>
+      ),
+    },
+    ...(customerColumn
+      ? [
+          {
+            key: 'customer',
+            header: t('web.dsub_customer'),
+            render: (one: DigitalSubscription) => one.customer?.name ?? '—',
+          },
+        ]
+      : []),
+    {
+      key: 'order',
+      header: t('web.dsub_order'),
+      render: (one) => (one.orderCode === null ? '—' : <CodeText code={one.orderCode} />),
+    },
+    { key: 'starts', header: t('web.dsub_starts'), render: (one) => day(one.startsAt) },
+    { key: 'ends', header: t('web.dsub_ends'), render: (one) => day(one.endsAt) },
+    { key: 'left', header: t('web.dsub_left'), align: 'end', render: (one) => daysLeft(one) },
+    {
+      key: 'reminders',
+      header: t('web.dsub_reminders'),
+      render: (one) => t(one.reminders ? 'web.dsub_remind_on' : 'web.dsub_remind_never'),
+    },
+    {
+      key: 'state',
+      header: t('web.dsub_state'),
+      render: (one) => <SubscriptionState value={one.state} />,
+    },
+  ];
+  return (
+    <Card className="dg-card" tight>
+      <DataTable
+        caption={t('web.dsub_title')}
+        rows={items}
+        rowKey={(one) => one.orderId}
+        onRowActivate={(one) => setChosen(one.orderId)}
+        columns={columns}
+      />
+    </Card>
+  );
+});
 
 function SubscriptionDrawer({
   orderId,

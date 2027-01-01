@@ -8,6 +8,7 @@
  * A browser without constructed sheets keeps the static defaults in `styles/palettes.css`.
  */
 const layers = new Map<string, Readonly<Record<string, string>>>();
+let applied: string | undefined;
 let sheet: CSSStyleSheet | null = null;
 
 const NAME = /^--[a-z-]+$/u;
@@ -39,7 +40,12 @@ export function runtimeCss(all: Iterable<Readonly<Record<string, string>>>): str
 export function setRuntimeVars(layer: string, values: Readonly<Record<string, string>>): void {
   layers.set(layer, values);
   try {
-    target()?.replaceSync(runtimeCss(layers.values()));
+    const css = runtimeCss(layers.values());
+    if (css === applied) return;
+    const destination = target();
+    if (destination === null) return;
+    destination.replaceSync(css);
+    applied = css;
   } catch {
     // The static defaults stand: a decoration that cannot be drawn is not a failure.
   }

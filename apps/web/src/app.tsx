@@ -2138,9 +2138,16 @@ export function SignedIn({
   useCommandShortcut(() => setSearching(true));
   const counters = useNavCounters();
 
-  const resolved = resolve(route, permissions, admin.roleKeys, impersonation !== null);
-  // Rebuilt with the page on every render of the shell, which re-creates the page element anyway.
-  const trail = pageTrail(route.path, resolved.crumbs, NAV, look.menu);
+  // Sidebar and badge changes must not recreate a table or its trail.
+  const entered = impersonation !== null;
+  const resolved = useMemo(
+    () => resolve(route, permissions, admin.roleKeys, entered),
+    [route, permissions, admin.roleKeys, entered],
+  );
+  const trail = useMemo(
+    () => pageTrail(route.path, resolved.crumbs, NAV, look.menu),
+    [route.path, resolved.crumbs, look.menu],
+  );
   useDocumentTitle(`${resolved.title} — ${t('web.title')}`);
 
   const leave = useMutation({
@@ -2189,7 +2196,10 @@ export function SignedIn({
     },
   });
 
-  const visible = NAV.filter((entry) => navPermitted(entry, permissions, admin.roleKeys));
+  const visible = useMemo(
+    () => NAV.filter((entry) => navPermitted(entry, permissions, admin.roleKeys)),
+    [permissions, admin.roleKeys],
+  );
 
   return (
     <Workspace path={route.path} entries={visible} scope={`${window.location.host}:${admin.id}`}>

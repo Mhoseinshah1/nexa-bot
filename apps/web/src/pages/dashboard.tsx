@@ -333,6 +333,12 @@ export function DashboardPage({
 
       {!periodEmpty && (
         <>
+          {superAdmin && complete && summary.isPending && (
+            <div className="dash-charts dash-pending-charts" aria-hidden="true">
+              <div className="card" />
+              <div className="card" />
+            </div>
+          )}
           {superAdmin && shownSummary !== undefined && (
             <div className="dash-charts">
               <RevenueChart data={shownSummary} compare={compare} />
@@ -536,7 +542,7 @@ function BusinessKpis({
 }) {
   if (data === undefined) {
     return (
-      <Card title={t('web.dashboard_business')}>
+      <Card title={t('web.dashboard_business')} className={query.isPending ? 'dash-pending' : ''}>
         <StateSwitch query={query}>{null}</StateSwitch>
       </Card>
     );

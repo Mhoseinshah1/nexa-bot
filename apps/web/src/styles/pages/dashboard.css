@@ -917,3 +917,16 @@ li.dash-attn-tile .dash-attn-go {
     min-height: var(--ctl-h);
   }
 }
+
+/* Reserve the initial row and plot area while independent cards resolve. */
+.dash-pending {
+  min-block-size: 15rem;
+}
+.dash-pending-charts .card {
+  min-block-size: 19rem;
+}
+@media (max-width: 700px) {
+  .dash-pending {
+    min-block-size: 23rem;
+  }
+}
