@@ -1,4 +1,5 @@
 import {
+  type InstructionView,
   EMPTY_INSTRUCTION_SCOPE,
   PLATFORM_ERROR_CODES,
   SUPPORT_ADMIN_SESSION_IDLE_MS,
@@ -2560,6 +2561,71 @@ export class OperationsAssistant {
         tx,
       );
     }
+  }
+
+  /** Every instruction of this store with the state it has now, for a person to manage. */
+  async rules(scope: TenantContext, actor: ActorContext): Promise<InstructionView[]> {
+    await this.deps.guard.check(scope, actor, INSTRUCTIONS_VIEW);
+    const store = await this.deps.incidentRepository.assistantStore(scope);
+    const now = this.deps.clock.now();
+    return (await this.deps.repository.instructions(scope, { limit: 200 })).map((rule) => {
+      const ended =
+        rule.state === 'ACTIVE' &&
+        ((rule.expiresAt !== null && rule.expiresAt <= now) ||
+          (rule.incidentId !== null && !rule.incidentActive));
+      return {
+        id: rule.id,
+        kind: rule.kind,
+        hard: SUPPORT_HARD_INSTRUCTION_KINDS.includes(rule.kind),
+        text: rule.body,
+        terms: [...rule.terms],
+        scope: rule.scopeLabel,
+        lifetime: rule.lifetime,
+        lifetimeText:
+          rule.lifetime === 'PERMANENT'
+            ? 'دائمی'
+            : rule.incidentId !== null
+              ? `تا رفع «${rule.incidentTitle ?? 'اختلال'}»`
+              : rule.expiresAt === null
+                ? '—'
+                : `تا ${this.time({ store: store ?? { name: '', zone: 'UTC' } }, rule.expiresAt)}`,
+        state: ended ? 'ENDED' : rule.state,
+        version: rule.version,
+        createdAt: rule.createdAt.toISOString(),
+      };
+    });
+  }
+
+  /** The store's own names for panels, places and plans, and what a new one may point at. */
+  async names(scope: TenantContext, actor: ActorContext) {
+    await this.deps.guard.check(scope, actor, INSTRUCTIONS_VIEW);
+    const [aliases, catalogue] = await Promise.all([
+      this.deps.repository.aliases(scope),
+      this.deps.repository.catalogue(scope),
+    ]);
+    const label = await this.deps.repository.targetLabels(
+      scope,
+      aliases.flatMap((alias) => alias.targets as readonly SupportTarget[]),
+    );
+    return {
+      aliases: aliases.map((alias) => ({
+        id: alias.id,
+        name: alias.name,
+        targets: (alias.targets as readonly SupportTarget[]).map(
+          (target) => label.get(targetKey(target)) ?? 'مورد حذف‌شده',
+        ),
+        version: alias.version,
+      })),
+      // One real object each. A country or a plan of several objects is chosen through them.
+      options: catalogue.flatMap((entry) => {
+        const [only, second] = entry.targets;
+        return only === undefined ||
+          second !== undefined ||
+          targetKey(only) !== `${entry.kind}:${entry.id}`
+          ? []
+          : [{ kind: only.kind, ref: only.ref, label: entryLabel(entry) }];
+      }),
+    };
   }
 
   async withdraw(

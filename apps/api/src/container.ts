@@ -449,6 +449,9 @@ import { TicketAiControl } from './modules/commerce/rickpanel-support/applicatio
 import { EmergencyRechargeService } from './modules/commerce/rickpanel-support/application/emergency-recharge.service.js';
 import { SupportToolPreparer } from './modules/control/support-ai/application/support-tool-preparer.js';
 import { RICKPANEL_MESSAGE_KEY } from './modules/commerce/rickpanel-support/application/rickpanel-ticket-rules.js';
+import { ReplySimulator } from './modules/control/support-ops/application/reply-simulator.js';
+import { SupportOpsInsightsService } from './modules/control/support-ops/application/support-ops-insights.service.js';
+import { DrizzleSupportOpsInsightsRepository } from './modules/control/support-ops/infrastructure/drizzle-support-ops-insights.repository.js';
 import { AdminInterpretationService } from './modules/control/support-ops/application/admin-interpretation.service.js';
 import { IncidentCareService } from './modules/control/support-ops/application/incident-care.service.js';
 import { IncidentFollowupService } from './modules/control/support-ops/application/incident-followup.service.js';
@@ -2274,6 +2277,8 @@ export interface Container {
   readonly rickpanelWords: RickpanelWordsService;
   readonly emergencyRecharge: EmergencyRechargeService;
   readonly rickpanelSupportLoop: SupportOpsLoop;
+  readonly supportOpsInsights: SupportOpsInsightsService;
+  readonly replySimulator: ReplySimulator;
   readonly incidentFollowups: IncidentFollowupService;
   readonly incidentReminders: IncidentReminderService;
   readonly incidents: IncidentService;
@@ -9632,17 +9637,13 @@ export function createContainer(
   const supportContextReader = new DrizzleSupportContextReader(database.db);
   /** Phase 4 PR-2: the bot's own formatters for the support context's figures. */
   const supportFactFormatter = new I18nSupportFactFormatter();
-  const supportContext = new SupportContextBuilder({
+  const supportContextSources = {
     incidentMessages,
-    customers: customerRepository,
-    services: provisioningService,
-    reader: supportContextReader,
     clientApps: clientAppRepository,
     serviceFacts: provisionedServiceFacts,
     faqs: supportFaqRepository,
     knowledge: supportKnowledgeRepository,
     settings: settingsResolver,
-    clock,
     /*
      * Phase 4 PR-2: the live catalogue, priced by `PricingService.quoteListPrices` — the
      * checkout's own boundary (personal discount, promotions, reseller tiers) — read-only.
@@ -9657,6 +9658,13 @@ export function createContainer(
     }),
     presentation: templatePresentation,
     format: supportFactFormatter,
+  };
+  const supportContext = new SupportContextBuilder({
+    ...supportContextSources,
+    customers: customerRepository,
+    services: provisioningService,
+    reader: supportContextReader,
+    clock,
   });
 
   /**
@@ -10663,6 +10671,21 @@ export function createContainer(
       logger,
     },
   );
+  const supportOpsInsights = new SupportOpsInsightsService({
+    repository: new DrizzleSupportOpsInsightsRepository(database.db),
+    ops: supportOpsRepository,
+    guard,
+    clock,
+  });
+  const replySimulator = new ReplySimulator({
+    context: supportContextSources,
+    rules: async (scope, now) => (await supportContextReader.activeRules?.(scope, now)) ?? [],
+    configs: supportAiConfigs,
+    settings: settingsResolver,
+    templates: templateResolver,
+    clock,
+    ids,
+  });
   const rickpanelSupportLoop = new SupportOpsLoop(
     'rickpanel-support',
     async (scope) => {
@@ -13530,6 +13553,8 @@ export function createContainer(
     rickpanelWords,
     emergencyRecharge,
     rickpanelSupportLoop,
+    supportOpsInsights,
+    replySimulator,
     incidentFollowups,
     incidentReminders,
     incidents: incidentService,
