@@ -86,6 +86,7 @@ import type {
   TicketReplyFileRecord,
   TicketAiReplyResult,
   TicketRepository,
+  TicketExternalChannel,
   TicketSupportAiHooks,
 } from './ports.js';
 import { classifyNativeTicketReply, SAME_ISSUE_RETURN_RULE } from './same-issue-return.js';
@@ -170,6 +171,8 @@ export interface TicketServiceDeps {
   readonly replyNotices?: {
     wanted(scope: TenantContext, customerId: UserId, tx: unknown): Promise<boolean>;
   };
+  /** A ticket the customer writes in from outside the bot. Absent: every answer uses the bot. */
+  readonly channel?: TicketExternalChannel;
   readonly outbox: OutboxWriter;
   readonly audit: AuditWriter;
   readonly opsLog: OperationalEventRecorder;
@@ -1262,6 +1265,17 @@ export class TicketService {
         if (ticket === null) throw this.notFound();
         const replay = await this.replayOf(scope, key, requestHash, ticket, tx);
         if (replay !== null) return replay;
+        const channel =
+          (await this.deps.channel?.accepts(
+            scope,
+            { ticketId: ticket.id, sender: 'ADMIN', body, file },
+            tx,
+          )) ?? 'NATIVE';
+        if (channel === 'REFUSED')
+          throw errors.conflict(
+            TICKET_ERROR_CODES.TICKET_CHANNEL_REFUSED,
+            'The place the customer wrote from does not take this answer.',
+          );
         if (file !== null) {
           /*
            * The staging bound, under the tenant's staging lock so two replies cannot each
@@ -1311,7 +1325,22 @@ export class TicketService {
          * the earlier UUIDv7 — is handed to the dispatcher before the file.
          */
         const enqueuedAt = this.deps.clock.now();
-        const told = await this.replyNoticeWanted(scope, ticket.customerId, tx);
+        if (channel === 'EXTERNAL')
+          await this.deps.channel?.enqueue(
+            scope,
+            {
+              ticketId: ticket.id,
+              messageId: posted.message.id,
+              sender: 'ADMIN',
+              adminId,
+              body,
+              file,
+              now: enqueuedAt,
+            },
+            tx,
+          );
+        const told =
+          channel === 'NATIVE' && (await this.replyNoticeWanted(scope, ticket.customerId, tx));
         if (told) {
           await this.deps.notifier.notifyThrough(
             scope,
@@ -1432,6 +1461,13 @@ export class TicketService {
     ) {
       return { outcome: 'REFUSED', reason: 'FULL' };
     }
+    const channel =
+      (await this.deps.channel?.accepts(
+        scope,
+        { ticketId: ticket.id, sender: 'AI', body },
+        scoped,
+      )) ?? 'NATIVE';
+    if (channel === 'REFUSED') return { outcome: 'REFUSED', reason: 'CHANNEL' };
     const policy = this.deps.intentRouting;
     const checkedEvidence =
       input.observeTechnicalOutcome === true &&
@@ -1457,7 +1493,20 @@ export class TicketService {
       audit: 'ticket.ai_reply',
       ...(checkedEvidence === undefined ? {} : { checkedAiEvidence: checkedEvidence }),
     });
-    if (await this.replyNoticeWanted(scope, ticket.customerId, scoped)) {
+    if (channel === 'EXTERNAL')
+      await this.deps.channel?.enqueue(
+        scope,
+        {
+          ticketId: ticket.id,
+          messageId: posted.message.id,
+          sender: 'AI',
+          adminId: null,
+          body,
+          now: input.now,
+        },
+        scoped,
+      );
+    else if (await this.replyNoticeWanted(scope, ticket.customerId, scoped)) {
       await this.deps.notifier.notifyThrough(
         scope,
         ticket.customerId,

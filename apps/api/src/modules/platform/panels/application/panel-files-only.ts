@@ -73,7 +73,15 @@ export interface PanelFilesOnlyGate {
 }
 
 export class PanelFilesOnlyReader implements PanelFilesOnlyGate {
-  constructor(private readonly panels: Pick<PanelRepository, 'find'>) {}
+  constructor(
+    private readonly panels: Pick<PanelRepository, 'find'>,
+    /** Another delivery choice that also withholds the link (RickPanel connection words). */
+    private readonly alsoWithheld?: (
+      scope: TenantContext,
+      panelId: string,
+      tx?: unknown,
+    ) => Promise<boolean>,
+  ) {}
 
   /**
    * A panel that cannot be read is read as files only. This is a RESTRICTION on what a
@@ -87,7 +95,11 @@ export class PanelFilesOnlyReader implements PanelFilesOnlyGate {
     lock = false,
   ): Promise<boolean> {
     const view = await this.panels.find(scope, panelId, tx as TransactionScope | undefined, lock);
-    return view === null ? true : view.panel.filesOnlyDelivery;
+    if (view === null || view.panel.filesOnlyDelivery) return true;
+    return (
+      view.panel.providerType === 'rickpanel' &&
+      (await this.alsoWithheld?.(scope, panelId, tx)) === true
+    );
   }
 }
 

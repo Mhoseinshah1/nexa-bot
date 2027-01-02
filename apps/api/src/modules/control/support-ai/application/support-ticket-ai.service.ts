@@ -1,3 +1,4 @@
+import type { EmergencyRechargeService } from '../../../commerce/rickpanel-support/application/emergency-recharge.service.js';
 import type { SupportCare } from '../../../commerce/support-context/application/support-context.builder.js';
 import type {
   IncidentCareService,
@@ -166,6 +167,8 @@ interface OverdueTicketHandoff {
 export interface SupportTicketAiServiceDeps {
   /** Records who an incident reached and hands an overdue one to staff. */
   readonly care?: IncidentCareService;
+  /** The owner's automatic emergency recharge. Absent, or off for the panel: never asked. */
+  readonly emergency?: Pick<EmergencyRechargeService, 'forComplaint'>;
   readonly reviewedImages?: Pick<
     SupportImageReviewService,
     'loadApproved' | 'sourceStillCurrent' | 'referenceForReuse' | 'retryAtForReview'
@@ -610,6 +613,44 @@ export class SupportTicketAiService {
             [],
           );
       }
+    }
+    if (
+      this.deps.emergency !== undefined &&
+      !isSystemContext(scope) &&
+      context.linked &&
+      !newest.hasAttachment &&
+      triggerText !== null &&
+      !asksPaymentStatus
+    ) {
+      // A person who took the ticket, or a newer message, ends this before anything is spent.
+      const stop = await this.recheckBeforeAttempt(scope, job);
+      if (stop !== null)
+        return stop === 'KNOWLEDGE_CHANGED' || stop === 'IMAGE_UNAVAILABLE' ? 'GONE' : stop;
+      const grant = await this.deps.emergency.forComplaint(scope, {
+        ...thread,
+        text: triggerText,
+      });
+      if (grant?.state === 'UNCERTAIN')
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('account_review', 'ACCOUNT_UNDER_REVIEW'),
+          null,
+          null,
+        );
+      if (grant?.state === 'CONFIRMED' && grant.customerText !== null)
+        return this.reply(
+          scope,
+          job,
+          ticket,
+          confirmedDecision(grant.customerText, 'REPLY'),
+          null,
+          plain,
+          since,
+          grant.customerText,
+          null,
+          [],
+        );
     }
     // The subscription's own state first: an expired service is never answered with an outage.
     if (care?.account && !newest.hasAttachment && !asksPaymentStatus) {

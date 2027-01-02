@@ -15,6 +15,7 @@ import {
   MAIN_MENU_CALLBACK_DATA,
   SERVICE_REFRESH_CALLBACK_PREFIX,
   SERVICE_FILES_CALLBACK_PREFIX,
+  SERVICE_WORDS_CALLBACK_PREFIX,
   SERVICE_RESEND_CALLBACK_PREFIX,
   SERVICE_ROTATE_ASK_CALLBACK_PREFIX,
   SERVICE_NOTE_CALLBACK_PREFIX,
@@ -442,10 +443,18 @@ export async function serviceDetail(
       row: 1,
     });
   }
+  if (await rt.deps.connectionWords?.offered(scope, service)) {
+    buttons.push({
+      ...inlineLabel('service.words'),
+      data: `${SERVICE_WORDS_CALLBACK_PREFIX}${service.id}`,
+      row: 1,
+    });
+  }
+  const filesAnswer = filesOnly && (await rt.deps.delivery.isFilesAnswer(scope, service));
   const rotation = await rt.deps.services.customerRotationFor(scope, service);
   if (rotation.offered) {
     buttons.push({
-      ...inlineLabel(filesOnly ? 'service.files_new' : 'service.rotate'),
+      ...inlineLabel(filesAnswer ? 'service.files_new' : 'service.rotate'),
       data: `${SERVICE_ROTATE_ASK_CALLBACK_PREFIX}${service.id}`,
       row: 1,
     });
@@ -662,6 +671,9 @@ export async function serviceResend(
    * is answered with the FILES, never the link. `DeliveryService.deliver` refuses the link
    * view on such a panel as well, so this is the courtesy and that is the rule.
    */
+  if (await rt.deps.delivery.isWordsOnly(scope, service)) {
+    return serviceWords(rt, scope, customer, serviceId, input);
+  }
   if (await rt.deps.delivery.isFilesOnly(scope, service)) {
     return serviceFiles(rt, scope, actor, customer, serviceId, input);
   }
@@ -721,6 +733,42 @@ export async function serviceResend(
  * `SubscriptionFileService.send`, which sends the files itself — this handler sees a
  * count, never a file — and the one answer after them is a template key.
  */
+/**
+ * «🔑 کلمات اتصال»: read from the panel now and drawn in place of the card, so the way back
+ * also takes the words off the screen. A group, or another customer's service, learns nothing.
+ */
+export async function serviceWords(
+  rt: BotRuntime,
+  scope: TenantContext,
+  customer: CustomerRecord,
+  serviceId: string,
+  input: { readonly update: unknown },
+): Promise<PendingReply> {
+  const service = await ownedService(rt, scope, customer, serviceId);
+  if (service === null || privateChatIdOf(input.update) === null)
+    return { key: 'bot.service.not_found', values: {}, buttons: [], orderId: null };
+  const answer = (await rt.deps.connectionWords?.reveal(scope, {
+    customerId: customer.id,
+    serviceId: service.id,
+  })) ?? { outcome: 'NOT_OFFERED' as const };
+  const back = { buttons: [backToCardButton(service.id)], orderId: null, edit: true };
+  if (answer.outcome === 'NOT_OFFERED')
+    return { key: 'bot.service.capability_unsupported', values: {}, ...back };
+  if (answer.outcome === 'UNAVAILABLE')
+    return {
+      key: answer.linkAllowed
+        ? 'bot.service.words_unavailable_link'
+        : 'bot.service.words_unavailable',
+      values: {},
+      ...back,
+    };
+  return {
+    key: 'bot.service.words',
+    values: { serviceUsername: service.providerUsername, phrase: answer.phrase },
+    ...back,
+  };
+}
+
 export async function serviceFiles(
   rt: BotRuntime,
   scope: TenantContext,

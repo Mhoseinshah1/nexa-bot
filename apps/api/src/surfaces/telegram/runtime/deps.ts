@@ -62,6 +62,7 @@ import type { ProvisioningService } from '../../../modules/commerce/provisioning
 import type { DeliveryService } from '../../../modules/commerce/provisioning/application/delivery.service.js';
 import type { CustomerCaptureService } from '../../../modules/commerce/customers/application/customer-capture.service.js';
 import type { CustomerCaptureRecord } from '../../../modules/commerce/customers/application/customer-capture-ports.js';
+import type { RickpanelWordsService } from '../../../modules/commerce/rickpanel-support/application/rickpanel-words.service.js';
 import type { ServiceBlocksService } from '../../../modules/commerce/provisioning/application/service-blocks.service.js';
 import type { SubscriptionFileService } from '../../../modules/commerce/provisioning/application/subscription-file.service.js';
 import type { ServiceRefreshService } from '../../../modules/commerce/provisioning/application/service-refresh.service.js';
@@ -234,6 +235,8 @@ export interface BotRuntimeDeps {
   readonly subscriptionFiles?: Pick<SubscriptionFileService, 'offered' | 'send'>;
   readonly restrictionLocale?: RestrictionLocale;
   readonly restrictionDrafts?: Pick<TelegramRestrictionDrafts, 'read' | 'swap'>;
+  /** RickPanel connection words. Absent: no service offers them. */
+  readonly connectionWords?: Pick<RickpanelWordsService, 'offered' | 'reveal'>;
   readonly serviceBlocks?: Pick<ServiceBlocksService, 'offered' | 'access'>;
   /**
    * R3 item 7 — «♻️ بروزرسانی اطلاعات» as one bounded panel read that redraws the SAME

@@ -486,7 +486,7 @@ export async function serviceRotateAsk(
    * one message throughout rather than a new one per step.
    */
   // R11 A4: on a files-only panel the same question is about new FILES, never a link.
-  const filesOnly = await rt.deps.delivery.isFilesOnly(scope, service);
+  const filesOnly = await rt.deps.delivery.isFilesAnswer(scope, service);
   return {
     key: filesOnly ? 'bot.service.files_new_ask' : 'bot.service.rotate_ask',
     values: { cooldownHours: offer.cooldownHours },
@@ -564,7 +564,7 @@ export async function serviceRotate(
       ];
       if (typeof at === 'string') {
         const owned = await ownedService(rt, scope, customer, serviceId);
-        const filesOnly = owned !== null && (await rt.deps.delivery.isFilesOnly(scope, owned));
+        const filesOnly = owned !== null && (await rt.deps.delivery.isFilesAnswer(scope, owned));
         return {
           key: filesOnly ? 'bot.service.files_new_cooldown' : 'bot.service.rotate_cooldown',
           values: { availableAt: new Date(at) },

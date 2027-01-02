@@ -102,6 +102,7 @@ import {
   NOTIFICATION_RULES,
   DIRECT_MESSAGE_FILE_RETENTION_DAYS,
   INCIDENT_SCHEDULER_INTERVAL_MS,
+  RICKPANEL_SUPPORT_INTERVAL_MS,
   asId,
   canAdjustDeviceLimit,
   canChangeLocation,
@@ -437,6 +438,17 @@ import {
 import { OpsLogService } from './modules/platform/opslog/application/opslog.service.js';
 import { createIncidentMessages } from './modules/commerce/support-context/domain/incident-messages.js';
 import { OperationsAssistant } from './modules/control/support-ops/application/operations-assistant.js';
+import { RickpanelSupportAdapter } from './modules/platform/providers/infrastructure/rickpanel-support.adapter.js';
+import { DrizzleRickpanelSupportRepository } from './modules/commerce/rickpanel-support/infrastructure/drizzle-rickpanel-support.repository.js';
+import { RickpanelConnector } from './modules/commerce/rickpanel-support/application/rickpanel-connector.js';
+import { RickpanelDeskService } from './modules/commerce/rickpanel-support/application/rickpanel-desk.service.js';
+import { RickpanelDraftService } from './modules/commerce/rickpanel-support/application/rickpanel-draft.service.js';
+import { RickpanelSyncService } from './modules/commerce/rickpanel-support/application/rickpanel-sync.service.js';
+import { RickpanelWordsService } from './modules/commerce/rickpanel-support/application/rickpanel-words.service.js';
+import { TicketAiControl } from './modules/commerce/rickpanel-support/application/rickpanel-ticket-control.js';
+import { EmergencyRechargeService } from './modules/commerce/rickpanel-support/application/emergency-recharge.service.js';
+import { SupportToolPreparer } from './modules/control/support-ai/application/support-tool-preparer.js';
+import { RICKPANEL_MESSAGE_KEY } from './modules/commerce/rickpanel-support/application/rickpanel-ticket-rules.js';
 import { AdminInterpretationService } from './modules/control/support-ops/application/admin-interpretation.service.js';
 import { IncidentCareService } from './modules/control/support-ops/application/incident-care.service.js';
 import { IncidentFollowupService } from './modules/control/support-ops/application/incident-followup.service.js';
@@ -2255,6 +2267,13 @@ export interface Container {
   readonly supportOpsRepository: DrizzleSupportOpsRepository;
   readonly adminInterpretations: AdminInterpretationService;
   readonly adminInterpretationLoop: SupportOpsLoop;
+  /** RickPanel in the support workspace. Every capability is off until a panel opts in. */
+  readonly rickpanelDesk: RickpanelDeskService;
+  readonly rickpanelSync: RickpanelSyncService;
+  readonly rickpanelDrafts: RickpanelDraftService;
+  readonly rickpanelWords: RickpanelWordsService;
+  readonly emergencyRecharge: EmergencyRechargeService;
+  readonly rickpanelSupportLoop: SupportOpsLoop;
   readonly incidentFollowups: IncidentFollowupService;
   readonly incidentReminders: IncidentReminderService;
   readonly incidents: IncidentService;
@@ -3564,7 +3583,12 @@ export function createContainer(
   const panelPolicyRepository = new DrizzlePanelPolicyRepository(database.db);
   const panelPolicyReader = new PanelPolicyReader(panelPolicyRepository);
   // R11 A4: «فقط فایل، بدون لینک ساب» — the one reader every link-showing place asks.
-  const panelFilesOnlyReader = new PanelFilesOnlyReader(panelRepository);
+  const rickpanelSupportRepository = new DrizzleRickpanelSupportRepository(database.db);
+  const wordsInsteadOfLink = async (scope: TenantContext, panelId: string, tx?: unknown) => {
+    const config = await rickpanelSupportRepository.config(scope, panelId, tx);
+    return config?.wordsEnabled === true && config.deliveryChoice === 'PHRASE';
+  };
+  const panelFilesOnlyReader = new PanelFilesOnlyReader(panelRepository, wordsInsteadOfLink);
   const panelQrOptionsReader = new PanelQrOptionsReader(panelRepository);
   const panelSalesGate = new PanelSalesGate({
     panels: panelRepository,
@@ -7900,7 +7924,15 @@ export function createContainer(
   const businessEscalationRepository = new DrizzleBusinessEscalationRepository(database.db);
   // Phase 4 PR-4: the support AI's ticket trigger, bound once the support AI is built below.
   const ticketAiRef: { current: SupportTicketAiTrigger | null } = { current: null };
+  const rickpanelDeskRef: { current: RickpanelDeskService | null } = { current: null };
   const ticketService = new TicketService({
+    channel: {
+      accepts: async (scope, input, tx) =>
+        (await rickpanelDeskRef.current?.accepts(scope, input, tx)) ?? 'NATIVE',
+      enqueue: async (scope, input, tx) => {
+        await rickpanelDeskRef.current?.enqueue(scope, input, tx);
+      },
+    },
     /*
      * PR-5 (reseller web panel «پاسخ تیکت»): an ACTIVE reseller who switched it off reads the
      * reply in the panel instead. A closure: the panel's access service is built further down.
@@ -7912,6 +7944,16 @@ export function createContainer(
     },
     supportAi: {
       customerMessagePosted: async (scope, input, tx) => {
+        // A RickPanel message is answered by the assistant only where its panel allows it.
+        if (
+          input.message.idempotencyKey?.startsWith(RICKPANEL_MESSAGE_KEY) === true &&
+          (await rickpanelDeskRef.current?.automatic(
+            scope,
+            input.ticket.id,
+            tx as TransactionScope,
+          )) !== true
+        )
+          return;
         await ticketAiRef.current?.customerMessagePosted(scope, input, tx);
       },
       shouldNotifyAiReply: async (scope, input, tx) =>
@@ -8624,7 +8666,10 @@ export function createContainer(
     after: async (scope) => {
       await incidentReminders.remindDue(scope);
       await incidentFollowups.pass(scope);
-      await uow.run(scope, (tx) => supportOpsRepository.purge(scope, clock.now(), tx));
+      await uow.run(scope, async (tx) => {
+        await supportOpsRepository.purge(scope, clock.now(), tx);
+        await rickpanelSupportRepository.purge(scope, clock.now(), tx);
+      });
     },
     scope: tenantFanOut.pass('incident-scheduler', { budgetMs: INCIDENT_SCHEDULER_INTERVAL_MS }),
     intervalMs: INCIDENT_SCHEDULER_INTERVAL_MS,
@@ -9216,6 +9261,7 @@ export function createContainer(
     guard,
     panelPolicy: panelPolicyReader,
     filesOnly: panelFilesOnlyReader,
+    wordsOnly: wordsInsteadOfLink,
     qrOptions: panelQrOptionsReader,
     /*
      * R3 item 6: every connection file, right after a delivered link, for any purchase
@@ -9351,6 +9397,20 @@ export function createContainer(
     locationChanges: locationChangeRepository,
   });
 
+  const rickpanelWords = new RickpanelWordsService({
+    repository: rickpanelSupportRepository,
+    connector: new RickpanelConnector({
+      panels: panelRepository,
+      credentials: panelCredentials,
+      http: panelHttp,
+      budget: probeCore.probeBudget,
+      backgroundReserve: usageSyncBackgroundReserve,
+      uow,
+      clock,
+    }),
+    adapter: new RickpanelSupportAdapter(providerSessions),
+    clock,
+  });
   const serviceBlocks = new ServiceBlocksService({
     services: provisioningService,
     serviceRecords: serviceRepository,
@@ -10190,6 +10250,8 @@ export function createContainer(
     logger,
   });
   const supportAutoReply = new SupportAutoReplyService({
+    // Built below, with the rest of RickPanel.
+    emergency: { forComplaint: (scope, input) => emergencyRecharge.forComplaint(scope, input) },
     care: incidentCare,
     troubleshooting: troubleshootingObserver,
     reviewedImages: supportImageReview,
@@ -10238,7 +10300,74 @@ export function createContainer(
     configs: supportAiConfigs,
     settings: settingsResolver,
   });
+  const rickpanelSupportAdapter = new RickpanelSupportAdapter(providerSessions);
+  const rickpanelConnector = new RickpanelConnector({
+    panels: panelRepository,
+    credentials: panelCredentials,
+    http: panelHttp,
+    budget: probeCore.probeBudget,
+    backgroundReserve: usageSyncBackgroundReserve,
+    uow,
+    clock,
+  });
+  const ticketAiControl = new TicketAiControl(supportAiTickets);
+  const rickpanelSync = new RickpanelSyncService({
+    repository: rickpanelSupportRepository,
+    connector: rickpanelConnector,
+    adapter: rickpanelSupportAdapter,
+    tickets: ticketService,
+    categories: {
+      firstActive: async (scope) => {
+        const active = () => ticketCategoryRepository.list(scope, { activeOnly: true });
+        const [first] = await active();
+        if (first !== undefined) return first.id;
+        // As a Business escalation does: a store whose customers never opened the menu.
+        await uow.run(scope, (tx) => ticketCategoryService.seedIn(scope, tx));
+        return (await active())[0]?.id ?? null;
+      },
+    },
+    customers: customerRepository,
+    humanTookOver: (scope, ticketId, now, tx) => ticketAiControl.takeOver(scope, ticketId, now, tx),
+    uow,
+    scopeActivity: tenants,
+    clock,
+    ids,
+    logger,
+  });
+  const rickpanelShared = {
+    repository: rickpanelSupportRepository,
+    connector: rickpanelConnector,
+    adapter: rickpanelSupportAdapter,
+    guard,
+    uow,
+    audit,
+    opsLog,
+    sessions,
+    scopeActivity: tenants,
+    clock,
+    ids,
+  };
+  const rickpanelDesk = new RickpanelDeskService({
+    ...rickpanelShared,
+    sync: rickpanelSync,
+    tickets: () => ticketService,
+    control: ticketAiControl,
+  });
+  rickpanelDeskRef.current = rickpanelDesk;
+  const emergencyRecharge = new EmergencyRechargeService({
+    ...rickpanelShared,
+    render: async (scope, key) => templateResolver.render(scope, key, {}),
+  });
+  const rickpanelDrafts = new RickpanelDraftService({
+    ...rickpanelShared,
+    configs: supportAiConfigs,
+    context: supportContextSource,
+    chain: () => supportAiChain,
+    preparer: new SupportToolPreparer({ templates: templateResolver, clock }),
+    logger,
+  });
   const supportTicketAi = new SupportTicketAiService({
+    emergency: emergencyRecharge,
     care: incidentCare,
     troubleshooting: troubleshootingObserver,
     reviewedImages: supportImageReview,
@@ -10520,13 +10649,29 @@ export function createContainer(
   });
   const adminInterpretationLoop = new SupportOpsLoop(
     'support-admin-interpretation',
-    (scope) => adminInterpretations.pass(scope),
+    async (scope) => {
+      await adminInterpretations.pass(scope);
+      await rickpanelDrafts.pass(scope);
+    },
     {
       scope: tenantFanOut.pass('support-admin-interpretation', {
         budgetMs: ASSISTANT_INTERVAL_MS,
         rotateInstallation: true,
       }),
       intervalMs: ASSISTANT_INTERVAL_MS,
+      now: () => clock.now().getTime(),
+      logger,
+    },
+  );
+  const rickpanelSupportLoop = new SupportOpsLoop(
+    'rickpanel-support',
+    async (scope) => {
+      await rickpanelDesk.deliverDue(scope);
+      await rickpanelSync.pass(scope);
+    },
+    {
+      scope: tenantFanOut.pass('rickpanel-support', { budgetMs: RICKPANEL_SUPPORT_INTERVAL_MS }),
+      intervalMs: RICKPANEL_SUPPORT_INTERVAL_MS,
       now: () => clock.now().getTime(),
       logger,
     },
@@ -13187,6 +13332,7 @@ export function createContainer(
       growth: growthRecorder,
       subscriptionFiles: subscriptionFileService,
       serviceBlocks,
+      connectionWords: rickpanelWords,
       /*
        * R3 item 7: «♻️ بروزرسانی اطلاعات» as one bounded read on the tap, under the same
        * bounds as the files above — the panel budget, SafeHttpClient and the URL policy.
@@ -13378,6 +13524,12 @@ export function createContainer(
     supportOpsRepository,
     adminInterpretations,
     adminInterpretationLoop,
+    rickpanelDesk,
+    rickpanelSync,
+    rickpanelDrafts,
+    rickpanelWords,
+    emergencyRecharge,
+    rickpanelSupportLoop,
     incidentFollowups,
     incidentReminders,
     incidents: incidentService,
@@ -13549,6 +13701,7 @@ export function createContainer(
       // Round N: and the broadcast lane, for the same reason — a stamped send is recorded.
       await broadcastLoop.stop();
       await incidentSchedulerLoop.stop();
+      await rickpanelSupportLoop.stop();
       await bulkOperationLoop.stop();
       await receiptReviewPushLoop.stop();
       await opsGroupMaintainer.stop();

@@ -1,0 +1,699 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  DEFAULT_RICKPANEL_SUPPORT_CONFIG,
+  EMPTY_PRODUCT_DISPLAY,
+  money,
+  systemJobActor,
+  type ActorContext,
+  type BotInstanceId,
+  type CorrelationId,
+  type PanelId,
+  type ProductCategoryId,
+  type ProductId,
+  type RickpanelSupportConfig,
+  type UserId,
+} from '@nexa/contracts';
+import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
+import { startFakeRickpanel, type FakeRickpanel } from '../support/fake-rickpanel';
+import { FakeRickpanelDesk } from '../support/fake-rickpanel-desk';
+import {
+  SEED_IDS,
+  adminActorFor,
+  createAdmin,
+  createTestContainer,
+  createTestContext,
+  tenantA,
+  tenantB,
+  testConfig,
+  validatePanelConnection,
+  type TestContext,
+} from './harness';
+
+/**
+ * RickPanel in the support workspace against a local panel: the real HTTP client, the real
+ * ticket service, the real assistant pipeline and lanes. The desk is a fixture written from
+ * the supplied extract, so these prove the adapter against the contract, never a live panel.
+ */
+const BOT = SEED_IDS.botA1 as BotInstanceId;
+const ON: RickpanelSupportConfig = {
+  syncEnabled: true,
+  assistEnabled: true,
+  autoReplyEnabled: true,
+  wordsEnabled: false,
+  deliveryChoice: 'LINK',
+  emergencyMode: 'OFF',
+};
+
+describe('RickPanel support', () => {
+  let ctx: TestContext;
+  let panel: FakeRickpanel;
+  let desk: FakeRickpanelDesk;
+  let telegram: Server;
+  let sent: { url: string; body: string }[] = [];
+  let owner: ActorContext;
+  let support: ActorContext;
+  let panelId: string;
+  let product: string;
+  let seq = 0;
+  const key = (label = 'rick') => `${label}-${String((seq += 1))}-key`;
+  const c = () => ctx.container;
+  const db = () => c().database.db;
+  const system = () => systemJobActor('rick-test', 'c' as CorrelationId);
+  const rows = async <T>(query: ReturnType<typeof sql>) =>
+    (await db().execute(query)).rows as unknown as T[];
+
+  beforeAll(async () => {
+    telegram = createServer((request: IncomingMessage, response: ServerResponse) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        sent.push({ url: request.url ?? '', body: Buffer.concat(chunks).toString('utf8') });
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ ok: true, result: { message_id: 9000 + sent.length } }));
+      });
+    });
+    await new Promise<void>((resolve) => telegram.listen(0, '127.0.0.1', resolve));
+    const address = telegram.address();
+    if (address === null || typeof address === 'string') throw new Error('no address');
+    panel = await startFakeRickpanel({ host: '127.0.0.2' });
+    ctx = await createTestContext({
+      PANEL_HTTP_ALLOW_LOOPBACK: 'true',
+      PANEL_HTTP_TIMEOUT_MS: '2000',
+      TELEGRAM_API_BASE_URL: `http://127.0.0.1:${String(address.port)}`,
+    });
+  }, 120_000);
+  afterAll(async () => {
+    await ctx?.close();
+    await panel.close();
+    telegram.closeAllConnections();
+    await new Promise<void>((resolve) => telegram.close(() => resolve()));
+  });
+
+  async function setting(name: string, value: unknown) {
+    const current = await c().settingsService.get(tenantA, owner, name as never);
+    await c().settingsService.set(tenantA, owner, {
+      key: name,
+      value,
+      expectedVersion: current.version,
+      idempotencyKey: key('setting'),
+    } as never);
+  }
+
+  async function configure(change: Partial<RickpanelSupportConfig>, actor = owner) {
+    const [view] = await c().rickpanelDesk.configs(tenantA, owner);
+    await c().rickpanelDesk.configure(tenantA, actor, panelId, {
+      expectedVersion: view!.version,
+      config: { ...view!.config, ...change },
+      acknowledgeReadSideEffect: true,
+    });
+  }
+
+  /** A customer with one live service whose account exists on the fake panel. */
+  async function customer(telegramUserId: string, status = 'active') {
+    const { customer: row } = await c().customers.resolveFromUpdate(tenantA, system(), {
+      intake: 'INTERNAL',
+      idempotencyKey: key('resolve'),
+      telegramUserId,
+      from: { id: Number(telegramUserId), first_name: 'سارا' },
+      botInstanceId: BOT,
+    });
+    const order = await c().orders.createDraft(tenantA, system(), {
+      idempotencyKey: key('order'),
+      customerId: row.id as UserId,
+      productId: product as ProductId,
+    });
+    const id = c().ids.uuid();
+    const username = 'r' + id.replace(/-/g, '').slice(20, 32);
+    const token = `tok${id.replace(/-/g, '').slice(0, 20)}`;
+    panel.seedUser(username, {
+      status,
+      expire: 0,
+      dataLimit: 0,
+      usedTraffic: 0,
+      onlineAt: null,
+      proxies: {},
+      subToken: token,
+    });
+    await db().execute(sql`
+      INSERT INTO services (id, tenant_id, customer_id, order_id, panel_id, product_id, provider_username,
+                            subscription_ref, provider_client_id, subscription_url, traffic_limit_bytes, state, provisioned_at)
+      VALUES (${id}, ${tenantA.tenantId}, ${row.id}, ${order.id}, ${panelId}, ${product}, ${username},
+              ${id.replace(/-/g, '')}, ${c().ids.uuid()}, ${`${panel.baseUrl}/sub/${username}/${token}`}, 0, 'ACTIVE', now())`);
+    return { customerId: row.id as string, serviceId: id, username, token };
+  }
+
+  /** One due pass of the desk, whatever its clock says. */
+  async function sync() {
+    await db()
+      .execute(sql`UPDATE rickpanel_support_configs SET next_sync_at=now()-interval '1 second'
+      WHERE sync_enabled`);
+    return c().rickpanelSync.pass(tenantA);
+  }
+  async function deliver() {
+    await db().execute(
+      sql`UPDATE rickpanel_ticket_messages SET next_attempt_at=now()-interval '1 second' WHERE state='PENDING'`,
+    );
+    return c().rickpanelDesk.deliverDue(tenantA);
+  }
+  async function assistant() {
+    await db().execute(
+      sql`UPDATE support_ai_ticket_jobs SET due_at=now()-interval '5 seconds' WHERE state='QUEUED'`,
+    );
+    await c().assistantLoop.tick();
+  }
+  const inbox = async (query = {}) =>
+    (await c().rickpanelDesk.list(tenantA, support, query)).tickets;
+  const outbound = (remote: number) =>
+    desk.tickets
+      .get(remote)!
+      .messages.filter((m) => m.sender === 'admin')
+      .map((m) => m.body);
+
+  beforeEach(async () => {
+    await ctx.reset();
+    sent = [];
+    desk = new FakeRickpanelDesk();
+    panel.desk = desk.routes;
+    c().setInstallationTenant(tenantA.tenantId);
+    owner = adminActorFor(
+      await createAdmin(c(), tenantA, { username: 'rick-owner', roleKeys: ['owner'] }),
+    );
+    support = adminActorFor(
+      await createAdmin(c(), tenantA, { username: 'rick-support', roleKeys: ['support'] }),
+    );
+    const created = await c().panels.create(tenantA, owner, {
+      name: 'Rick',
+      providerType: 'rickpanel',
+      baseUrl: panel.baseUrl,
+      credentials: { username: panel.username, password: panel.password },
+      activation: {},
+      idempotencyKey: key('panel'),
+    });
+    panelId = created.view.panel.id;
+    await validatePanelConnection(c(), tenantA, panelId);
+    const products = new DrizzleProductRepository(db());
+    const made = await products.create(tenantA, {
+      id: c().ids.uuid() as ProductId,
+      draft: {
+        title: 'یک‌ماهه',
+        description: null,
+        audience: 'EVERYONE',
+        sortOrder: 1,
+        panelId: panelId as PanelId,
+        categoryId: SEED_IDS.categoryA as ProductCategoryId,
+        specification: { durationDays: 30, trafficBytes: 0n, deviceLimit: 1 },
+        price: money(100_000n, 'IRT'),
+        display: EMPTY_PRODUCT_DISPLAY,
+      },
+      now: c().clock.now(),
+    });
+    await products.setStatus(tenantA, made.id, 'INACTIVE', 'ACTIVE', c().clock.now());
+    product = made.id;
+    await setting('support.ai.tickets_enabled', true);
+    const ai = await c().supportAiConfig.view(tenantA as never, owner);
+    await c().supportAiConfig.update(tenantA as never, owner, {
+      idempotencyKey: key('config'),
+      expectedVersion: ai.version === 0 ? null : ai.version,
+      config: {
+        ...ai.config,
+        mode: 'AUTO_REPLY_SAFE',
+        primary: { provider: 'OPENAI', model: 'gpt-5.4-mini-2026-03-17' },
+        autoTopics: ['CONNECTION_TROUBLESHOOTING', 'GREETING', 'SERVICE_INFO'],
+      },
+    } as never);
+  });
+
+  it('is entirely off until an administrator opts a panel in', async () => {
+    const [view] = await c().rickpanelDesk.configs(tenantA, owner);
+    expect(view!.config).toEqual(DEFAULT_RICKPANEL_SUPPORT_CONFIG);
+    await customer('900001');
+    desk.open('someone', 'سلام');
+    await c().rickpanelSupportLoop.tick();
+    expect(desk.calls).toEqual([]);
+    await expect(
+      c().rickpanelDesk.configure(tenantA, owner, panelId, {
+        expectedVersion: 0,
+        config: ON,
+        acknowledgeReadSideEffect: false,
+      }),
+    ).rejects.toMatchObject({ code: 'rickpanel_support.acknowledge_required' });
+    await expect(configure(ON, support)).rejects.toMatchObject({ kind: 'PERMISSION_DENIED' });
+  });
+
+  it('mirrors a verified customer ticket once, and answers it on the same remote ticket', async () => {
+    const buyer = await customer('900002');
+    await configure({ ...ON, autoReplyEnabled: false });
+    const remote = desk.open(buyer.username, 'سلام، وصل نمیشم');
+    await sync();
+    const [ticket] = await inbox();
+    expect(ticket).toMatchObject({
+      remoteId: remote,
+      identity: 'VERIFIED',
+      serviceId: buyer.serviceId,
+      unread: true,
+      status: 'open',
+      owner: 'HUMAN',
+    });
+    expect(desk.tickets.get(remote)!.unread).toBe(false);
+    await sync();
+    expect(
+      await rows(sql`SELECT 1 FROM ticket_messages WHERE ticket_id=${ticket!.ticketId}`),
+    ).toHaveLength(1);
+    // The auto reply is off for this panel, so nothing was queued for the assistant.
+    expect(await rows(sql`SELECT 1 FROM support_ai_ticket_jobs`)).toEqual([]);
+
+    await c().rickpanelDesk.reply(tenantA, support, ticket!.id, {
+      body: 'سلام، در حال بررسی هستیم.',
+      idempotencyKey: 'reply-1',
+    });
+    await c().rickpanelDesk.reply(tenantA, support, ticket!.id, {
+      body: 'سلام، در حال بررسی هستیم.',
+      idempotencyKey: 'reply-1',
+    });
+    await deliver();
+    expect(outbound(remote)).toEqual(['سلام، در حال بررسی هستیم.']);
+    // The same words coming back are our own message, and no Telegram notice was made.
+    await sync();
+    const detail = await c().rickpanelDesk.detail(tenantA, support, ticket!.id);
+    expect(detail.messages.map((m) => [m.sender, m.state])).toEqual([
+      ['CUSTOMER', null],
+      ['STAFF', 'SENT'],
+    ]);
+    expect(detail.ticket.unread).toBe(false);
+    expect(await rows(sql`SELECT 1 FROM customer_notifications WHERE kind='TICKET_REPLY'`)).toEqual(
+      [],
+    );
+  });
+
+  it('keeps an old conversation as history and never reads reseller requests', async () => {
+    const buyer = await customer('900003');
+    const old = desk.open(buyer.username, 'مشکل قدیمی', new Date(Date.now() - 3 * 86_400_000));
+    desk.open(buyer.username, 'درخواست نماینده', new Date(), 'reseller');
+    await configure(ON);
+    await sync();
+    const list = await inbox();
+    expect(list.map((t) => t.remoteId)).toEqual([old]);
+    expect(list[0]).toMatchObject({ unread: false, ticketId: null });
+    expect(await rows(sql`SELECT 1 FROM tickets`)).toEqual([]);
+    desk.say(old, 'user', 'هنوز وصل نمیشم');
+    await sync();
+    const [again] = await inbox();
+    expect(again).toMatchObject({ unread: true, identity: 'VERIFIED' });
+    expect(
+      await rows<{ body: string }>(
+        sql`SELECT body FROM ticket_messages WHERE sender_type='CUSTOMER'`,
+      ),
+    ).toEqual([{ body: 'هنوز وصل نمیشم' }]);
+  });
+
+  it('never guesses an owner: missing, reused and ambiguous names wait for a person', async () => {
+    const buyer = await customer('900004');
+    const reused = await customer('900005');
+    await configure(ON);
+    // The account was recreated under the same name: the panel reports another token.
+    panel.user(reused.username)!.subToken = 'tokanotherperson0000';
+    desk.open('nobody-here', `من صاحب ${buyer.username} هستم`);
+    desk.open(reused.username, 'وصل نمیشم');
+    await sync();
+    const list = await inbox({ status: 'attention' });
+    expect(list.map((t) => t.identity).sort()).toEqual(['MISSING', 'STALE']);
+    expect(await rows(sql`SELECT 1 FROM tickets`)).toEqual([]);
+    const missing = list.find((t) => t.identity === 'MISSING')!;
+    await expect(
+      c().rickpanelDesk.link(tenantA, owner, missing.id, buyer.serviceId),
+    ).rejects.toMatchObject({ code: 'rickpanel_support.link_refused' });
+    const stale = list.find((t) => t.identity === 'STALE')!;
+    await c().rickpanelDesk.link(tenantA, owner, stale.id, reused.serviceId);
+    const linked = (await inbox()).find((t) => t.id === stale.id)!;
+    expect(linked).toMatchObject({ identity: 'VERIFIED' });
+    expect(linked.ticketId).not.toBeNull();
+  });
+
+  it('a person answering on the panel stops the assistant, even for a reply about to leave', async () => {
+    const buyer = await customer('900006');
+    await configure(ON);
+    const remote = desk.open(buyer.username, 'سلام');
+    await sync();
+    const [ticket] = await inbox();
+    expect(ticket!.owner).toBe('AI');
+    const jobs = await rows<{ id: string }>(sql`SELECT id FROM support_ai_ticket_jobs`);
+    expect(jobs).toHaveLength(1);
+    desk.say(remote, 'admin', 'من خودم جواب می‌دهم');
+    await sync();
+    expect((await inbox())[0]!.owner).toBe('HUMAN');
+    await assistant();
+    await deliver();
+    expect(outbound(remote)).toEqual(['من خودم جواب می‌دهم']);
+  });
+
+  it('an uncertain send is settled by reading the ticket and never sent twice', async () => {
+    const buyer = await customer('900007');
+    await configure({ ...ON, autoReplyEnabled: false });
+    const remote = desk.open(buyer.username, 'سلام');
+    await sync();
+    const [ticket] = await inbox();
+    const states = async () =>
+      (
+        await rows<{ state: string }>(
+          sql`SELECT state FROM rickpanel_ticket_messages WHERE state IS NOT NULL ORDER BY created_at, id`,
+        )
+      ).map((r) => r.state);
+    desk.nextReply = 'posted-then-drops';
+    await c().rickpanelDesk.reply(tenantA, support, ticket!.id, {
+      body: 'یک',
+      idempotencyKey: 'a',
+    });
+    await deliver();
+    expect(await states()).toEqual(['UNKNOWN']);
+    await deliver();
+    await sync();
+    expect(await states()).toEqual(['SENT']);
+    expect(outbound(remote)).toEqual(['یک']);
+
+    desk.nextReply = 'not-posted-500';
+    await c().rickpanelDesk.reply(tenantA, support, ticket!.id, {
+      body: 'دو',
+      idempotencyKey: 'b',
+    });
+    await deliver();
+    desk.say(remote, 'user', 'ممنون');
+    await sync();
+    expect(await states()).toEqual(['SENT', 'FAILED']);
+    expect((await inbox({ status: 'attention' }))[0]).toMatchObject({ failedReplies: 1 });
+
+    desk.nextReply = '429';
+    await c().rickpanelDesk.reply(tenantA, support, ticket!.id, {
+      body: 'سه',
+      idempotencyKey: 'c',
+    });
+    await c().rickpanelDesk.deliverDue(tenantA);
+    expect(await states()).toEqual(['SENT', 'FAILED', 'PENDING']);
+    await c().rickpanelDesk.deliverDue(tenantA);
+    expect(outbound(remote)).toEqual(['یک']);
+    await deliver();
+    expect(outbound(remote)).toEqual(['یک', 'سه']);
+  });
+
+  it('disappearance is unavailable, a closed change is read, and a return is picked up', async () => {
+    const buyer = await customer('900008');
+    await configure(ON);
+    const remote = desk.open(buyer.username, 'سلام');
+    await sync();
+    const held = desk.tickets.get(remote)!;
+    desk.tickets.delete(remote);
+    await sync();
+    const [gone] = await inbox();
+    expect(gone!.status).toBe('unavailable');
+    await expect(
+      c().rickpanelDesk.reply(tenantA, support, gone!.id, { body: 'x', idempotencyKey: 'gone' }),
+    ).rejects.toMatchObject({ code: 'rickpanel_support.closed' });
+    desk.tickets.set(remote, held);
+    await sync();
+    expect((await inbox())[0]!.status).toBe('open');
+    await c().rickpanelDesk.action(tenantA, owner, gone!.id, 'CLOSE');
+    expect(desk.tickets.get(remote)!.status).toBe('closed');
+    expect((await inbox())[0]!.status).toBe('closed');
+    desk.say(remote, 'user', 'باز هم قطع شد');
+    await sync();
+    expect((await inbox())[0]).toMatchObject({ status: 'open', unread: true });
+  });
+
+  it('backs off on a failing panel and honours Retry-After', async () => {
+    await configure(ON);
+    desk.listStatus = 429;
+    await sync();
+    const [row] = await rows<{ failures: number; last_error: string; wait: number }>(sql`
+      SELECT failures, last_error, extract(epoch FROM next_sync_at-now())::int AS wait FROM rickpanel_support_configs`);
+    expect(row).toMatchObject({ failures: 1, last_error: 'RATE_LIMITED' });
+    expect(row!.wait).toBeGreaterThan(110);
+    expect(await c().rickpanelSync.pass(tenantA)).toBe(false);
+  });
+
+  it('serves only an allowed file this conversation listed', async () => {
+    const buyer = await customer('900009');
+    await configure(ON);
+    const remote = desk.open(buyer.username, 'سلام');
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    desk.files.set(71, { bytes: png, contentType: 'image/png' });
+    desk.files.set(72, { bytes: new Uint8Array([0x4d, 0x5a, 0]), contentType: 'image/png' });
+    const file = (id: number, filename: string, content_type: string, size: number) => ({
+      id,
+      filename,
+      content_type,
+      size,
+      is_image: false,
+    });
+    desk.say(remote, 'user', 'این عکس', new Date(), [
+      file(71, '../shot.png', 'image/png', 7),
+      file(72, 'fake.png', 'image/png', 3),
+      file(73, 'run.exe', 'application/octet-stream', 9),
+      file(74, 'big.pdf', 'application/pdf', 3_000_000),
+    ]);
+    await sync();
+    const [ticket] = await inbox();
+    // A picture is for a person: the assistant does not answer what it cannot see.
+    expect(ticket!.owner).toBe('HUMAN');
+    const detail = await c().rickpanelDesk.detail(tenantA, support, ticket!.id);
+    expect(detail.messages.at(-1)!.attachments.map((a) => a.allowed)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    const good = await c().rickpanelDesk.attachment(tenantA, support, ticket!.id, 71);
+    expect(Buffer.from(good.bytes)).toEqual(Buffer.from(png));
+    expect(good.filename).toBe('.._shot.png');
+    await expect(
+      c().rickpanelDesk.attachment(tenantA, support, ticket!.id, 72),
+    ).rejects.toMatchObject({ code: 'rickpanel_support.file_refused' });
+    for (const id of [73, 74, 999])
+      await expect(
+        c().rickpanelDesk.attachment(tenantA, support, ticket!.id, id),
+      ).rejects.toMatchObject({ kind: 'NOT_FOUND' });
+  });
+
+  it('another store sees and changes nothing', async () => {
+    const buyer = await customer('900010');
+    await configure(ON);
+    desk.open(buyer.username, 'سلام');
+    await sync();
+    const [ticket] = await inbox();
+    const stranger = adminActorFor(
+      await createAdmin(c(), tenantB, { username: 'other-owner', roleKeys: ['owner'] }),
+    );
+    expect((await c().rickpanelDesk.list(tenantB, stranger, {})).tickets).toEqual([]);
+    for (const act of [
+      () => c().rickpanelDesk.detail(tenantB, stranger, ticket!.id),
+      () =>
+        c().rickpanelDesk.reply(tenantB, stranger, ticket!.id, { body: 'x', idempotencyKey: 'x' }),
+      () => c().rickpanelDesk.link(tenantB, stranger, ticket!.id, buyer.serviceId),
+      () => c().emergencyRecharge.byStaff(tenantB, stranger, buyer.serviceId),
+    ])
+      await expect(act()).rejects.toMatchObject({ kind: 'NOT_FOUND' });
+    expect(
+      await c().rickpanelWords.reveal(tenantB, {
+        customerId: buyer.customerId,
+        serviceId: buyer.serviceId,
+      }),
+    ).toEqual({ outcome: 'NOT_OFFERED' });
+  });
+
+  describe('connection words', () => {
+    it('shows the exact ten words to the owner only, and the new ones after a link change', async () => {
+      const buyer = await customer('900011');
+      const other = await customer('900012');
+      const reveal = (who = buyer) =>
+        c().rickpanelWords.reveal(tenantA, {
+          customerId: who.customerId,
+          serviceId: buyer.serviceId,
+        });
+      expect(await reveal()).toEqual({ outcome: 'NOT_OFFERED' });
+      await configure({ wordsEnabled: true, deliveryChoice: 'PHRASE' });
+      const first = await reveal();
+      expect(first).toMatchObject({ outcome: 'SHOWN' });
+      if (first.outcome !== 'SHOWN') throw new Error('unreachable');
+      expect(first.phrase.split(' ')).toHaveLength(10);
+      expect(first.phrase.startsWith('north harbor cloud seven river')).toBe(true);
+      expect(await reveal(other)).toEqual({ outcome: 'NOT_OFFERED' });
+      // The link is withheld everywhere an ordinary link would be shown.
+      const service = await c().provisioning.getForCustomer(
+        tenantA,
+        buyer.customerId as UserId,
+        buyer.serviceId,
+      );
+      expect(await c().delivery.isFilesOnly(tenantA, service!)).toBe(true);
+      expect(await c().delivery.isWordsOnly(tenantA, service!)).toBe(true);
+
+      // A changed link: NEXA still holds the old token, so the words are refused, not guessed.
+      panel.user(buyer.username)!.subToken = 'rotatedtoken000001';
+      await new Promise((resolve) => setTimeout(resolve, 5_100));
+      expect(await reveal()).toEqual({ outcome: 'UNAVAILABLE', linkAllowed: false });
+      const stored = await rows<{ hit: number }>(sql`
+        SELECT (SELECT count(*) FROM audit_logs WHERE after::text LIKE '%harbor%' OR before::text LIKE '%harbor%')::int
+             + (SELECT count(*) FROM rickpanel_ticket_messages WHERE body LIKE '%harbor%')::int AS hit`);
+      expect(stored[0]!.hit).toBe(0);
+    }, 20_000);
+
+    it('never substitutes the six personal words', async () => {
+      const buyer = await customer('900013');
+      await configure({ wordsEnabled: true, deliveryChoice: 'BOTH' });
+      desk.words = () => ({
+        words: ['a', 'b', 'c', 'd', 'e', 'f'],
+        address_words: [],
+        phrase: 'a b c d e f',
+        tester: 't',
+      });
+      expect(
+        await c().rickpanelWords.reveal(tenantA, {
+          customerId: buyer.customerId,
+          serviceId: buyer.serviceId,
+        }),
+      ).toEqual({ outcome: 'UNAVAILABLE', linkAllowed: true });
+    });
+  });
+
+  describe('emergency recharge', () => {
+    const eligible = async (telegramUserId: string, status = 'limited') => {
+      const buyer = await customer(telegramUserId, status);
+      desk.eligible.set(buyer.username, true);
+      return buyer;
+    };
+
+    it('grants once after a staff confirmation, from two tabs at the same moment', async () => {
+      const buyer = await eligible('900020');
+      expect(await c().emergencyRecharge.byStaff(tenantA, owner, buyer.serviceId)).toMatchObject({
+        state: 'DENIED',
+        code: 'OFF',
+      });
+      await configure({ emergencyMode: 'STAFF' });
+      const results = await Promise.all([
+        c().emergencyRecharge.byStaff(tenantA, owner, buyer.serviceId),
+        c().emergencyRecharge.byStaff(tenantA, owner, buyer.serviceId),
+      ]);
+      expect(results.filter((r) => r.state === 'CONFIRMED')).toHaveLength(1);
+      expect(desk.emergencies).toHaveLength(1);
+      // The subscriber's route never receives the management credential.
+      expect(desk.emergencies[0]!.hadManagementBearer).toBe(false);
+      const granted = results.find((r) => r.state === 'CONFIRMED')!;
+      expect(granted.customerText).toContain('تمدید');
+      expect(granted.customerText).not.toMatch(/50|۵۰|30|۳۰/u);
+      expect(
+        await rows(sql`SELECT 1 FROM audit_logs WHERE after::text LIKE ${`%${buyer.token}%`}`),
+      ).toEqual([]);
+      // Support staff without the permission cannot, and nothing is sent to the customer.
+      await expect(
+        c().emergencyRecharge.byStaff(tenantA, support, buyer.serviceId),
+      ).rejects.toMatchObject({ kind: 'PERMISSION_DENIED' });
+      expect(sent.filter((m) => m.url.includes('sendMessage'))).toEqual([]);
+    });
+
+    it('refuses every account that is not clearly eligible', async () => {
+      await configure({ emergencyMode: 'STAFF' });
+      const ask = (id: string) => c().emergencyRecharge.byStaff(tenantA, owner, id);
+      for (const status of ['active', 'disabled', 'on_hold']) {
+        const buyer = await eligible(`9001${String((seq += 1))}`, status);
+        expect(await ask(buyer.serviceId)).toMatchObject({ code: 'STATE_NOT_ELIGIBLE' });
+      }
+      const used = await eligible('900031');
+      desk.eligible.set(used.username, false);
+      expect(await ask(used.serviceId)).toMatchObject({ code: 'NOT_ELIGIBLE' });
+      const silent = await eligible('900032');
+      desk.eligible.set(silent.username, undefined);
+      expect(await ask(silent.serviceId)).toMatchObject({ code: 'ELIGIBILITY_UNKNOWN' });
+      const reused = await eligible('900033');
+      panel.user(reused.username)!.subToken = 'tokanotherperson0000';
+      expect(await ask(reused.serviceId)).toMatchObject({ code: 'IDENTITY_UNCONFIRMED' });
+      expect(desk.emergencies).toEqual([]);
+    });
+
+    it('a lost answer is never asked again, and the account settles it', async () => {
+      await configure({ emergencyMode: 'STAFF' });
+      const ask = (id: string) => c().emergencyRecharge.byStaff(tenantA, owner, id);
+      const lost = await eligible('900034');
+      desk.emergency = 'grants-then-drops';
+      expect(await ask(lost.serviceId)).toMatchObject({ state: 'CONFIRMED' });
+      const unclear = await eligible('900035');
+      desk.emergency = 'drops';
+      expect(await ask(unclear.serviceId)).toMatchObject({
+        state: 'UNCERTAIN',
+        customerText: null,
+      });
+      desk.emergency = 'grants';
+      expect(await ask(unclear.serviceId)).toMatchObject({ code: 'UNCONFIRMED' });
+      expect(desk.emergencies).toHaveLength(2);
+      const conflict = await eligible('900036');
+      desk.emergency = 409;
+      expect(await ask(conflict.serviceId)).toMatchObject({ code: 'ALREADY_USED' });
+      for (const status of [400, 403, 404] as const) {
+        const buyer = await eligible(`90004${String(status).slice(-1)}${String((seq += 1))}`);
+        desk.emergency = status;
+        expect(await ask(buyer.serviceId)).toMatchObject({ state: 'DENIED', code: 'REFUSED' });
+      }
+      const empty = await eligible('900037');
+      desk.emergency = 'ok-no-effect';
+      expect(await ask(empty.serviceId)).toMatchObject({ state: 'UNCERTAIN' });
+      // A throttled request spent nothing, so the same period may be asked again.
+      const slow = await eligible('900038');
+      desk.emergency = 429;
+      expect(await ask(slow.serviceId)).toMatchObject({ code: 'RATE_LIMITED' });
+      desk.emergency = 'grants';
+      expect(await ask(slow.serviceId)).toMatchObject({ state: 'CONFIRMED' });
+    });
+
+    it('automatic mode answers a real disconnection on the same ticket, and nothing else', async () => {
+      await configure({ ...ON, emergencyMode: 'AUTOMATIC' });
+      const asks = await eligible('900050');
+      const question = desk.open(asks.username, 'چطور تمدید کنم؟');
+      await sync();
+      await assistant();
+      expect(desk.emergencies).toEqual([]);
+      const cut = await eligible('900052');
+      const complaint = desk.open(cut.username, 'اینترنتم قطع شده و وصل نمیشه');
+      await sync();
+      await assistant();
+      expect(desk.emergencies).toHaveLength(1);
+      await deliver();
+      expect(outbound(complaint).at(-1)).toContain('شارژ اضطراری سرویس شما فعال شد');
+
+      // A person owns this one: the same words spend nothing.
+      const owned = await eligible('900051');
+      const second = desk.open(owned.username, 'سلام');
+      await sync();
+      const ticket = (await inbox()).find((t) => t.remoteId === second)!;
+      await c().rickpanelDesk.action(tenantA, owner, ticket.id, 'TAKE_OVER');
+      desk.say(second, 'user', 'وصل نمیشه');
+      await sync();
+      await assistant();
+      expect(desk.emergencies).toHaveLength(1);
+    });
+  });
+
+  it('a restarted worker continues the same lane without a second message', async () => {
+    const buyer = await customer('900060');
+    await configure({ ...ON, autoReplyEnabled: false });
+    const remote = desk.open(buyer.username, 'سلام');
+    await sync();
+    const [ticket] = await inbox();
+    await c().rickpanelDesk.reply(tenantA, support, ticket!.id, {
+      body: 'یک',
+      idempotencyKey: 'r',
+    });
+    const again = createTestContainer(testConfig(), 'worker');
+    try {
+      await Promise.all([
+        c().rickpanelDesk.deliverDue(tenantA),
+        again.rickpanelDesk.deliverDue(tenantA),
+      ]);
+    } finally {
+      await again.shutdown();
+    }
+    expect(outbound(remote)).toEqual(['یک']);
+    // A process that died mid-send: unknown, never repeated.
+    await db().execute(sql`UPDATE rickpanel_ticket_messages
+      SET state='SENDING', remote_id=NULL, claimed_until=now()-interval '1 minute' WHERE state='SENT'`);
+    await deliver();
+    expect(outbound(remote)).toEqual(['یک']);
+  });
+});

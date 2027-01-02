@@ -238,6 +238,9 @@ async function main(): Promise<void> {
         ['broadcasts', true, () => container.broadcastLoop.isFresh(at)],
         // Phase E3: scheduled maintenance windows start on time.
         ['incident-scheduler', true, () => container.incidentSchedulerLoop.isFresh(at)],
+        // RickPanel tickets and the answers on their way back. With nothing opted in, a pass
+        // reads one partial index per store and still progresses.
+        ['rickpanel-support', true, () => container.rickpanelSupportLoop.isFresh(at)],
         // Round N: and the mass-operation lane, for the same reason.
         ['bulk-operations', true, () => container.bulkOperationLoop.isFresh(at)],
         // The administrators' receipt push (ADR-0031). No flag, for the customer lane's
@@ -393,6 +396,7 @@ async function main(): Promise<void> {
   // Round N: and the broadcast lane — frozen recipients, paced per bot, at most once.
   container.broadcastLoop.start();
   container.incidentSchedulerLoop.start();
+  container.rickpanelSupportLoop.start();
   // And the mass-operation lane: one item, one transaction, exactly once.
   container.bulkOperationLoop.start();
   // And the administrators' receipt push: a new card-to-card receipt, to every Telegram

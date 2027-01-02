@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns';
 import { readFileSync } from 'node:fs';
 import { rootCertificates } from 'node:tls';
@@ -11,6 +12,7 @@ import type {
   ProviderFailureKind,
   ProviderHttpClient,
   ProviderHttpRequest,
+  ProviderMultipartPart,
   ProviderHttpResult,
 } from '@nexa/contracts';
 import { addressAllowed, checkUrl, type UrlPolicyOptions } from './url-policy.js';
@@ -571,6 +573,10 @@ export class SafeHttpClient {
 
             const chunks: Buffer[] = [];
             let size = 0;
+            const maxBytes =
+              request.file === undefined
+                ? this.options.maxResponseBytes
+                : Math.min(request.file.maxBytes, FILE_ANSWER_MAX_BYTES);
             let overflowed = false;
 
             /*
@@ -609,12 +615,12 @@ export class SafeHttpClient {
               let wire = 0;
               response.on('data', (chunk: Buffer) => {
                 wire += chunk.length;
-                if (wire > this.options.maxResponseBytes) overflow();
+                if (wire > maxBytes) overflow();
               });
             }
             source.on('data', (chunk: Buffer) => {
               size += chunk.length;
-              if (size > this.options.maxResponseBytes) {
+              if (size > maxBytes) {
                 // Stopped WHILE reading, not after. A cap applied to a
                 // completed buffer has already spent the memory it was meant
                 // to protect.
@@ -643,7 +649,10 @@ export class SafeHttpClient {
                 ok: true,
                 status: code,
                 headers: collected,
-                bodyText: Buffer.concat(chunks).toString('utf8'),
+                bodyText: request.file === undefined ? Buffer.concat(chunks).toString('utf8') : '',
+                ...(request.file === undefined
+                  ? {}
+                  : { bodyBytes: new Uint8Array(Buffer.concat(chunks)) }),
                 setCookie: Array.isArray(rawSetCookie)
                   ? [...rawSetCookie]
                   : rawSetCookie === undefined
@@ -711,7 +720,7 @@ function requestEffect(request: ProviderHttpRequest): 'READ' | 'WRITE' {
 
 function encodeBody(
   request: ProviderHttpRequest,
-): { readonly payload: string; readonly contentType: string } | null {
+): { readonly payload: string | Buffer; readonly contentType: string } | null {
   if (request.body === undefined) return null;
   if (request.body.kind === 'json') {
     return { payload: JSON.stringify(request.body.value), contentType: 'application/json' };
@@ -720,10 +729,45 @@ function encodeBody(
     // Verbatim: these are the bytes the adapter signed (R10 C2). Never re-encoded.
     return { payload: request.body.text, contentType: 'application/json; charset=utf-8' };
   }
+  if (request.body.kind === 'multipart') return encodeMultipart(request.body.parts);
   const form = new URLSearchParams();
   for (const [key, value] of Object.entries(request.body.value)) form.append(key, value);
   return { payload: form.toString(), contentType: 'application/x-www-form-urlencoded' };
 }
+
+/** No quote, newline or control character can leave its field and start another header. */
+const headerSafe = (value: string) =>
+  value.replace(/["\\\r\n\u0000-\u001f\u007f]/gu, '_').slice(0, 200);
+
+function encodeMultipart(parts: readonly ProviderMultipartPart[]): {
+  readonly payload: Buffer;
+  readonly contentType: string;
+} {
+  const boundary = `nexa-${randomUUID()}`;
+  const chunks: Buffer[] = [];
+  for (const part of parts) {
+    const file = 'bytes' in part;
+    chunks.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${headerSafe(part.name)}"` +
+          (file
+            ? `; filename="${headerSafe(part.fileName)}"\r\nContent-Type: ${headerSafe(part.contentType)}`
+            : '') +
+          '\r\n\r\n',
+      ),
+      file ? Buffer.from(part.bytes) : Buffer.from(part.value),
+      Buffer.from('\r\n'),
+    );
+  }
+  chunks.push(Buffer.from(`--${boundary}--\r\n`));
+  return {
+    payload: Buffer.concat(chunks),
+    contentType: `multipart/form-data; boundary=${boundary}`,
+  };
+}
+
+/** The most one file answer may hold, whatever the caller asks for. */
+const FILE_ANSWER_MAX_BYTES = 3 * 1024 * 1024;
 
 /** Attempts are an internal shape; exported only so tests can name it. */
 export type { Attempt };

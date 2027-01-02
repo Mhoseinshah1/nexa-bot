@@ -208,6 +208,7 @@ export {
   SERVICES_SEARCH_CALLBACK_DATA,
   SERVICE_REFRESH_CALLBACK_PREFIX,
   SERVICE_FILES_CALLBACK_PREFIX,
+  SERVICE_WORDS_CALLBACK_PREFIX,
   SERVICE_NOTE_CALLBACK_PREFIX,
   SERVICE_RENEW_QUOTE_CALLBACK_PREFIX,
   SERVICE_RENEW_PLAN_CALLBACK_PREFIX,
@@ -2571,6 +2572,9 @@ export class BotRuntime {
     }
     if (command.intent === 'SERVICE_RESEND' && command.targetId !== null) {
       return serviceCardFlow.serviceResend(this, scope, actor, customer, command.targetId, input);
+    }
+    if (command.intent === 'SERVICE_WORDS' && command.targetId !== null) {
+      return serviceCardFlow.serviceWords(this, scope, customer, command.targetId, input);
     }
     if (command.intent === 'SERVICE_FILES' && command.targetId !== null) {
       return serviceCardFlow.serviceFiles(this, scope, actor, customer, command.targetId, input);
