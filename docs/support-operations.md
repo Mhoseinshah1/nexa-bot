@@ -31,8 +31,11 @@ The assistant refuses sales, money, customer accounts and prices, and says where
 
 ## Scope of an instruction or incident
 
-`scope` holds products, locations, panels, gateways, networks, apps, platforms and durations,
-each with an exclusion list. An exclusion always wins. A customer whose own network, app or
+An incident holds products, locations, panels or gateways, and the networks, apps, countries
+and device it is limited to. «به جز …» is applied by leaving the excluded thing out. Where
+that is not exact — a product inside a panel, a country inside a product, a plan length
+inside a location — the assistant asks which records are meant and proposes nothing. The
+preview never lists an exclusion it did not apply. A customer whose own network, app or
 device is not known is **asked**, never assumed to be affected.
 
 An instruction lives until its incident ends, until a time, or permanently. Permanent needs
@@ -41,10 +44,16 @@ lived with it in the same transaction.
 
 ## Incidents past their review time
 
-An incident carries a review time. Passing it never resolves the incident and never changes
-what customers are told: new conversations are still recorded for it, and the reply stops
-promising a time. The administrator is reminded with a backoff, in quiet hours never by
-Telegram. «هنوز ادامه دارد», «یک ساعت دیگر یادآوری کن» and «حل شد» answer it.
+An incident carries a review time. Passing it never resolves the incident. New complaints are
+still recorded for it, and the old claim is no longer repeated to customers: they get one
+cautious notice and staff get the conversation. One operations-log event is written per due
+time, then once every 24 hours while it is ignored. In the web page and in the bot's private
+assistant chat, «مشکلات باز» then offers «هنوز برقرار است», «حل شد», «ویرایش اطلاعات» and a snooze of
+30 minutes, one hour or three hours. Each answer has its own preview and confirmation. A
+snooze moves the reminder only.
+
+«همون مشکل برگشت» or «#code دوباره باز کن» opens a new incident with the scope of one resolved in
+the last seven days. The old record and its history stay as they were.
 
 ## Telling the customers who waited
 
@@ -57,8 +66,9 @@ unique per incident and customer, so a restart or a second click cannot send twi
 
 ## Reports and «چرا این پاسخ؟»
 
-The report counts conversations by channel and source, the open topics, how often each
-instruction was offered and followed, and hours of incident work. `why/<channel>/<thread>`
+The report shows topics, and for each channel the conversations, automatic replies, handoffs,
+repeated problems, errors and median first answer; customers who reported recovery or still
+wait; questions without knowledge; and the priced cost of the calls whose price is known. `why/<channel>/<thread>`
 lists the stored reasons of one conversation: identity, incident, instructions, knowledge,
 checks. It contains no prompt and no model output.
 
@@ -71,6 +81,7 @@ nothing, sends nothing, and never calls a provider.
 | ---------------------------------------------- | ---------- | ----------------------------------------------- |
 | `support.ai.admin_chat_enabled`                | off        | the assistant itself                            |
 | `support.ops.admin_ai_enabled`                 | off        | a model may read a sentence the rules could not |
+| `support.ops.admin_ai_shadow_enabled`          | off        | the model also reads what the rules understood  |
 | `support.ops.admin_ai_daily_micros`            | 1,000,000  | that model's daily ceiling, $1                  |
 | `support.ops.admin_ai_monthly_micros`          | 20,000,000 | that model's 30-day ceiling, $20                |
 | `support.ops.automation_paused`                | off        | stops every automatic reply, keeps the queue    |
@@ -82,7 +93,8 @@ nothing, sends nothing, and never calls a provider.
 
 The ceilings belong to the administrator chat alone and are apart from customer replies. The
 price of a request is reserved under a lock before the call. A call that timed out, or whose
-process died, counts as its whole reservation. Without a price for the model there is no call.
+process died, counts as its whole reservation. Without a price for the model there is no call. Passing
+80 % of a ceiling shows a banner and writes one operations-log event for that period.
 
 ## Permissions
 
@@ -113,3 +125,21 @@ pnpm vitest run --project unit tests/unit/support-ops-evaluation.test.ts
 
 It scores the fixed rules and, separately, mocked model output that must be refused or checked
 by the server. It measures no real model.
+
+## Rollout of a live quality trial
+
+Nothing here has been measured against a paid model. A trial needs the owner's approval of
+its cost, and each step starts only when the one before it held for the agreed time.
+
+1. Back up, upgrade, and confirm that every setting above is still off.
+2. Turn on the assistant for one store, with rules only. Record three ordinary incidents.
+3. Set the two ceilings. Check that the model in use has a price row.
+4. Turn on `admin_ai_enabled` and `admin_ai_shadow_enabled`. The budget card shows how many
+   sentences the model and the rules read alike. Read the ones that differ.
+5. Keep `admin_ai_enabled` only if no excluded item was ever included and no scope was wider
+   than the sentence. One such case stops the trial.
+6. Turn on follow-up for one resolved incident with fewer than ten recipients. Compare each
+   result with the chat.
+7. Raise the ceilings or add stores only after the cost of a week is known.
+
+Stop at any point with `support.ops.automation_paused` and `support.ops.admin_ai_enabled`.
