@@ -218,6 +218,19 @@ export class AdminInterpretationService implements AdminInterpreter {
     };
   }
 
+  private async readingEnabled(scope: TenantContext, shadow: boolean, tx?: TransactionScope) {
+    return (
+      (await this.deps.settings.valueOf<boolean>(scope, SUPPORT_OPS_SETTING_KEYS.adminAi, tx)) &&
+      (await this.deps.settings.valueOf<boolean>(scope, 'support.ai.admin_chat_enabled', tx)) &&
+      (!shadow ||
+        (await this.deps.settings.valueOf<boolean>(
+          scope,
+          SUPPORT_OPS_SETTING_KEYS.adminAiShadow,
+          tx,
+        )))
+    );
+  }
+
   /** One pass in the assistant process: at most one reading for a store. */
   async pass(scope: TenantContext): Promise<boolean> {
     const claimedAt = this.deps.clock.now();
@@ -232,9 +245,10 @@ export class AdminInterpretationService implements AdminInterpreter {
     const zone = store?.zone ?? 'UTC';
     let reading = null;
     // A second claim means a process died mid-call: the money may be spent, so it is not retried.
-    if (row.attempts === 1) {
+    const permitted = row.attempts === 1 && (await this.readingEnabled(scope, row.shadow));
+    if (permitted) {
       try {
-        reading = await this.read(scope, row.body, zone);
+        reading = await this.read(scope, row.body, zone, row.shadow);
       } catch (error) {
         this.deps.logger.warn(
           { err: error, interpretationId: row.id },
@@ -274,7 +288,7 @@ export class AdminInterpretationService implements AdminInterpreter {
       row.attempts === 1
         ? await this.deps.runs.operationCostSince(scope, 'ADMIN_INTERPRET', claimedAt)
         : null;
-    const cost = measured ?? row.reservedMicros;
+    const cost = row.attempts === 1 && !permitted ? 0n : (measured ?? row.reservedMicros);
     const settled = await this.deps.uow.run(scope, async (tx) => {
       const done = await this.deps.repository.settleInterpretation(
         scope,
@@ -328,12 +342,14 @@ export class AdminInterpretationService implements AdminInterpreter {
     }
   }
 
-  private async read(scope: TenantContext, sentence: string, zone: string) {
+  private async read(scope: TenantContext, sentence: string, zone: string, shadow: boolean) {
     const now = this.deps.clock.now();
     const valid = (output: unknown) => readingFrom(output, sentence, now, zone);
     for (let attempt = 0; attempt < READING_ATTEMPTS; attempt += 1) {
       const result = await this.deps.chain().generate(scope, {
         operation: 'ADMIN_INTERPRET',
+        // A store may withdraw permission while the job waits for a slot or a fallback.
+        knowledgeStillCurrent: (tx) => this.readingEnabled(scope, shadow, tx),
         conversationId: null,
         request: {
           system:

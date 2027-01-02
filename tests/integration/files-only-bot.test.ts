@@ -431,6 +431,60 @@ describe('files only, no subscription link (R11 A4): the bot', () => {
   // The files' captions
   // =========================================================================
 
+  it('PHRASE withholds links in customer downloads, provider metadata and automatic captions', async () => {
+    const service = await deliveredService('phrase-caption');
+    const link = service.subscriptionUrl;
+    if (!link) throw new Error('the fixture has no link');
+    const desk = ctx.container.rickpanelDesk;
+    const [current] = await desk.configs(tenantA, owner);
+    await desk.configure(tenantA, owner, panelId, {
+      config: { ...current!.config, wordsEnabled: true, deliveryChoice: 'PHRASE' },
+      expectedVersion: current!.version,
+      acknowledgeReadSideEffect: true,
+    });
+    const name = encodeURIComponent(link) + '.txt';
+    panel.filesBody = JSON.stringify([
+      {
+        filename: name,
+        content_b64: Buffer.from('file body').toString('base64'),
+        media_type: 'text/plain',
+        caption: link,
+      },
+    ]);
+    const files = ctx.container.subscriptionFiles;
+    panel.forgetFileReads();
+    expect(
+      await files.filesInMemory(tenantA, systemActor('phrase-download'), {
+        customerId,
+        serviceId: service.id,
+      }),
+    ).toMatchObject({
+      outcome: 'FILES',
+      files: [{ fileName: 'subscription-1.txt', caption: null }],
+    });
+    await ctx.container.panelSettings.set(
+      tenantA,
+      owner,
+      panelId,
+      'panel.connection_files.caption_template',
+      {
+        value: 'U {username}\nL {sub_link}',
+        expectedVersion: null,
+        idempotencyKey: randomUUID(),
+      },
+    );
+    panel.forgetFileReads();
+    sent = [];
+    await files.sendAfterDelivery(tenantA, systemActor('phrase-delivery'), service, {
+      chatId: CUSTOMER_TG,
+      botInstanceId: BOT_A,
+    });
+    const docs = posts('/sendDocument').map(raw).join('');
+    expect(docs).toContain(service.providerUsername);
+    expect(docs).not.toContain(link);
+    expect(docs).not.toContain(name);
+  });
+
   it('builds a file caption that names the link without the link', async () => {
     const service = await deliveredService('caption');
     await ctx.container.panelSettings.set(

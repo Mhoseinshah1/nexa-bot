@@ -145,6 +145,28 @@ describe('administrator reading by an opted-in model (mocked)', () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
+  it('withdrawn consent blocks a queued admin model call and releases its reservation', async () => {
+    await setting('support.ops.admin_ai_enabled', true);
+    const spy = model(ok([request()]));
+    const { pending } = await ask();
+    expect(pending).toBeDefined();
+    await setting('support.ops.admin_ai_enabled', false);
+    await pass();
+    expect(spy).not.toHaveBeenCalled();
+    expect(await reserved()).toMatchObject({ state: 'FAILED', cost: '0', reserved: '0' });
+  });
+
+  it('withdrawn consent also blocks an already queued shadow reading', async () => {
+    await setting('support.ops.admin_ai_enabled', true);
+    await setting('support.ops.admin_ai_shadow_enabled', true);
+    const spy = model(ok([request()]));
+    await ask('آلمان قطعه');
+    await setting('support.ops.admin_ai_shadow_enabled', false);
+    expect(await pass()).toBe(true);
+    expect(spy).not.toHaveBeenCalled();
+    expect(await reserved()).toMatchObject({ state: 'FAILED', cost: '0' });
+  });
+
   it('answers with a preview that still needs confirmation, and only to the one who asked', async () => {
     await setting('support.ops.admin_ai_enabled', true);
     model(ok([request()]));

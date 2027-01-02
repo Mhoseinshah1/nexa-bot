@@ -107,6 +107,18 @@ export class IncidentCareService {
     );
   }
 
+  /** A later message, a human hold or disabled AI must never erase the customer's refusal. */
+  async recordOptOut(
+    scope: TenantContext,
+    customerId: string,
+    text: string,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<void> {
+    if (customerOutcome(text) === 'OPT_OUT')
+      await this.repository.optOut(scope, customerId, true, now, tx);
+  }
+
   /** The customer's own words only. Returns true when they asked not to be followed up. */
   async heard(
     scope: TenantContext,
@@ -116,8 +128,7 @@ export class IncidentCareService {
     tx: TransactionScope,
   ): Promise<'OPT_OUT' | 'RECOVERED' | null> {
     const outcome = customerOutcome(text);
-    if (outcome === 'OPT_OUT')
-      await this.repository.optOut(scope, thread.customerId, true, now, tx);
+    // The intake transaction has already persisted OPT_OUT. Only acknowledge it here.
     if (outcome === 'RECOVERED') await this.repository.recovered(scope, thread, now, tx);
     return outcome;
   }

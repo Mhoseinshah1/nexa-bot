@@ -7930,7 +7930,11 @@ export function createContainer(
   // Phase 4 PR-4: the support AI's ticket trigger, bound once the support AI is built below.
   const ticketAiRef: { current: SupportTicketAiTrigger | null } = { current: null };
   const rickpanelDeskRef: { current: RickpanelDeskService | null } = { current: null };
+  const incidentCareRepository = new DrizzleIncidentCareRepository(database.db);
+  const incidentCare = new IncidentCareService(incidentCareRepository);
   const ticketService = new TicketService({
+    customerText: (scope, customerId, text, tx) =>
+      incidentCare.recordOptOut(scope, customerId, text, clock.now(), tx),
     channel: {
       accepts: async (scope, input, tx) =>
         (await rickpanelDeskRef.current?.accepts(scope, input, tx)) ?? 'NATIVE',
@@ -8651,8 +8655,6 @@ export function createContainer(
     settings: settingsResolver,
   });
   const supportOpsRepository = new DrizzleSupportOpsRepository(database.db);
-  const incidentCareRepository = new DrizzleIncidentCareRepository(database.db);
-  const incidentCare = new IncidentCareService(incidentCareRepository);
   const incidentReminders = new IncidentReminderService({
     repository: supportOpsRepository,
     incidents: incidentService,
@@ -9457,6 +9459,7 @@ export function createContainer(
    * every other panel read, and the same messenger as every other customer send.
    */
   const subscriptionFileService = new SubscriptionFileService({
+    wordsInsteadOfLink,
     miniAppDelivery: { idempotency, activity: tenants },
     services: provisioningService,
     serviceRecords: serviceRepository,
@@ -10198,6 +10201,10 @@ export function createContainer(
     clock,
     ids,
     autoTrigger: supportAutoEnqueuer,
+    customerText: async (scope, customerId, text, tx) => {
+      if (!isSystemContext(scope))
+        await incidentCare.recordOptOut(scope, customerId, text, clock.now(), tx);
+    },
     onCustomerChange: async (scope, conversationId, now, tx) => {
       await supportAiJobs.discardOpen(scope, conversationId, now, tx, true);
       await businessOutboundRepository.supersedePendingAssist(scope, conversationId, now, tx);
@@ -10378,6 +10385,10 @@ export function createContainer(
     logger,
   });
   const supportTicketAi = new SupportTicketAiService({
+    automaticStillAllowed: (scope, ticketId, tx) =>
+      isSystemContext(scope)
+        ? Promise.resolve(true)
+        : rickpanelDesk.automaticStillAllowed(scope, ticketId, tx),
     emergency: emergencyRecharge,
     care: incidentCare,
     troubleshooting: troubleshootingObserver,

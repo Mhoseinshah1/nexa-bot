@@ -848,6 +848,36 @@ describe('support operations: administrator to customer', () => {
     ).rejects.toThrow();
   });
 
+  it('intake opt-out persists when another Business message supersedes the trigger', async () => {
+    const id = await resolvedFor(['780179']);
+    await writes('780179', 'خبر نده', false);
+    await writes('780179', 'ممنون', false);
+    expect((await c().incidentFollowups.affected(tenantA, owner, id)).counts).toEqual({
+      OPTED_OUT: 1,
+    });
+  });
+
+  it('intake opt-out persists on a ticket even with ticket automation disabled', async () => {
+    await setting('support.ai.tickets_enabled', false);
+    const customerId = await customer('780180', multi);
+    const categoryId = (await c().ticketCategories.activeForCustomer(tenantA))[0]!.id;
+    await c().tickets.openByCustomer(tenantA, system(), {
+      customerId,
+      botInstanceId: BOT,
+      categoryId,
+      text: 'لطفاً خبر ندید',
+      file: null,
+      idempotencyKey: key('ticket-optout'),
+    } as never);
+    expect(
+      (
+        await db().execute(
+          sql`SELECT 1 FROM support_contact_preferences WHERE customer_id=${customerId} AND followup_opted_out_at IS NOT NULL`,
+        )
+      ).rows,
+    ).toHaveLength(1);
+  });
+
   it('J7e: the customer stops follow-up in words, and only an explicit recovery counts as one', async () => {
     const id = await resolvedFor(['780079']);
     await writes('780079', 'خبر نده');

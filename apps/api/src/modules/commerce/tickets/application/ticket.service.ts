@@ -189,6 +189,12 @@ export interface TicketServiceDeps {
    * Absent: nothing is ever enqueued.
    */
   readonly supportAi?: TicketSupportAiHooks;
+  readonly customerText?: (
+    scope: TenantContext,
+    customerId: string,
+    text: string,
+    tx: TransactionScope,
+  ) => Promise<void>;
 }
 
 /**
@@ -586,6 +592,8 @@ export class TicketService {
           },
           tx,
         );
+        if (message.body)
+          await this.deps.customerText?.(scope, ticket.customerId, message.body, tx);
         await this.deps.supportAi?.customerMessagePosted(
           scope,
           { ticket, message, ...(previous === null ? {} : { previousTicket: previous }) },
@@ -653,6 +661,8 @@ export class TicketService {
           requestHash,
           audit: 'ticket.customer_message',
         });
+        if (!posted.replayed && posted.message.body)
+          await this.deps.customerText?.(scope, posted.ticket.customerId, posted.message.body, tx);
         if (!posted.replayed && posted.message.alertSuppressed !== true) {
           await this.deps.supportAi?.customerMessagePosted(
             scope,

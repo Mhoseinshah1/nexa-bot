@@ -95,6 +95,12 @@ export interface BusinessConversationServiceDeps {
   readonly ids: IdGenerator;
   /** TB7: an INBOUND message in an AI_ACTIVE conversation may owe an automatic job. */
   readonly autoTrigger: InboundAutoTrigger;
+  readonly customerText?: (
+    scope: ScopeContext,
+    customerId: string,
+    text: string,
+    tx: TransactionScope,
+  ) => Promise<void>;
   readonly onCustomerChange?: (
     scope: ScopeContext,
     conversationId: string,
@@ -1028,7 +1034,7 @@ export class BusinessConversationService {
     message: ParsedBusinessMessage,
     content: { readonly contentVersion: number | null; readonly edited: boolean },
     now: Date,
-    tx: unknown,
+    tx: TransactionScope,
   ): Promise<boolean> {
     const at = message.editedAt ?? message.sentAt;
     if (origin === 'INBOUND') {
@@ -1059,6 +1065,8 @@ export class BusinessConversationService {
       // TB7: ONLY a customer's own message can start automatic work — never our echo, an
       // away message, or anything not positively attributable to the customer.
       if (content.contentVersion !== null) {
+        if (customer && message.text)
+          await this.deps.customerText?.(scope, customer.id, message.text, tx);
         await this.deps.autoTrigger.onInbound(
           scope,
           {
