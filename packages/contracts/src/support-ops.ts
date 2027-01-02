@@ -140,6 +140,7 @@ export const BUSINESS_REPLY_WINDOW_MS = 24 * 3600_000;
 
 export const SUPPORT_OPS_SETTING_KEYS = {
   adminAi: 'support.ops.admin_ai_enabled',
+  adminAiShadow: 'support.ops.admin_ai_shadow_enabled',
   adminAiDaily: 'support.ops.admin_ai_daily_micros',
   adminAiMonthly: 'support.ops.admin_ai_monthly_micros',
   automationPaused: 'support.ops.automation_paused',
@@ -265,6 +266,13 @@ export const opsOverviewSchema = z.object({
       monthMicros: z.string(),
       monthLimitMicros: z.string(),
       warning: z.boolean(),
+      /** Sentences both read, and how many they read alike. Null while the comparison is off. */
+      shadow: z
+        .object({
+          compared: z.number().int().nonnegative(),
+          agreed: z.number().int().nonnegative(),
+        })
+        .nullable(),
     })
     .nullable(),
   turns: z.array(
