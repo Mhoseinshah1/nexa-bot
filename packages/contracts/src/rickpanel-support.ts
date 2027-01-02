@@ -92,6 +92,9 @@ export const rickpanelSupportConfigViewSchema = z.object({
   lastError: z.string().nullable(),
   nextSyncAt: z.iso.datetime().nullable(),
 });
+export const rickpanelSupportConfigListSchema = z.object({
+  panels: z.array(rickpanelSupportConfigViewSchema),
+});
 export type RickpanelSupportConfigView = z.infer<typeof rickpanelSupportConfigViewSchema>;
 
 export const rickpanelAttachmentSchema = z.object({

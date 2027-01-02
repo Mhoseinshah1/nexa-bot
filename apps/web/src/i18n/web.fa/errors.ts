@@ -911,6 +911,8 @@ export const WEB_FA_ERRORS = {
   'web.err_terms_version_published': 'این نسخه منتشر شده و قابل ویرایش نیست.',
   'web.err_ticket_assignee_invalid': 'این مدیر را نمی‌توان مسئول تیکت کرد.',
   'web.err_ticket_attachment_refused': 'پیوست پذیرفته نشد. نوع و اندازهٔ فایل را بررسی کنید.',
+  'web.err_ticket_channel_refused':
+    'این پاسخ در ریک‌پنل قابل ارسال نیست. تیکت بسته است، سرویس آن تأیید نشده یا نوع فایل مجاز نیست.',
   'web.err_ticket_attachment_storage_full': 'فضای ذخیرهٔ پیوست‌ها پر است.',
   'web.err_ticket_attachment_unavailable': 'پیوست در دسترس نیست.',
   'web.err_ticket_category_invalid': 'دستهٔ تیکت درست نیست.',

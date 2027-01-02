@@ -230,6 +230,10 @@ export const opsReplySchema = z.object({
   link: z.string().optional(),
 });
 export type OpsReply = z.infer<typeof opsReplySchema>;
+export const opsRequestResultSchema = z.object({
+  done: z.boolean(),
+  reply: opsReplySchema.nullable(),
+});
 
 export const opsOverviewSchema = z.object({
   tenantId: z.uuid(),

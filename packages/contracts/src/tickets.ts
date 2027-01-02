@@ -660,6 +660,8 @@ export type TicketCategoryResponse = z.infer<typeof ticketCategoryResponseSchema
 
 export const ticketSummarySchema = z.object({
   id: z.string(),
+  /** The customer wrote this from their RickPanel subscription. */
+  rickpanel: z.literal(true).optional(),
   /**
    * The short public code (Round 4, PR-C; `public-code.ts`) — what every surface prints
    * instead of the uuid. Null only before the backfill reaches the row, and on a response
@@ -788,6 +790,8 @@ export const ticketDetailResponseSchema = z.object({
     )
     .optional(),
   handoffQualityEnabled: z.boolean().optional(),
+  /** The remote RickPanel conversation this ticket mirrors, when it does. */
+  rickpanelTicketId: z.uuid().optional(),
   messages: z.array(ticketMessageViewSchema),
   customer: z.object({
     id: z.string(),

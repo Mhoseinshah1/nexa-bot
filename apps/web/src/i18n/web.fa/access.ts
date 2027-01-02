@@ -290,6 +290,13 @@ export const WEB_FA_ACCESS = {
   'web.perm_support_ai_configure':
     'پیکربندی هوش مصنوعی پشتیبانی: حالت، سرویس‌دهنده‌ها، کلیدها و محدودیت‌ها؛ دیدن مصرف و هزینه',
   'web.perm_support_ai_auto_reply': 'اجازه به هوش مصنوعی برای پاسخ خودکار به مشتریان',
+  'web.perm_support_instructions_view': 'دیدن دستورهای دستیار و گزارش آن',
+  'web.perm_support_instructions_manage': 'ثبت و لغو دستورهای موقت دستیار',
+  'web.perm_support_instructions_permanent': 'ثبت و لغو دستور دائمی دستیار',
+  'web.perm_rickpanel_support_configure': 'تنظیم تیکت، کلمات اتصال و شارژ اضطراری ریک‌پنل',
+  'web.perm_services_emergency_recharge': 'درخواست شارژ اضطراری سرویس از ریک‌پنل',
+  'web.perm_domain_support_instructions': 'دستورهای دستیار پشتیبانی',
+  'web.perm_domain_rickpanel_support': 'پشتیبانی ریک‌پنل',
   'web.perm_support_ai_assist': 'درخواست خلاصه و پیش‌نویس پاسخ از هوش مصنوعی در گفتگوهای بیزینس',
   'web.perm_support_knowledge_view': 'دیدن دانش پشتیبان و صف پیشنهادهای یادگیری',
   'web.perm_support_knowledge_propose': 'پیشنهاد یک پاسخ گفتگو به‌عنوان دانش پشتیبان',
