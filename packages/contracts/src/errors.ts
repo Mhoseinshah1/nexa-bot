@@ -1860,6 +1860,8 @@ export const TICKET_ERROR_CODES = {
    * the files already waiting.
    */
   TICKET_ATTACHMENT_STORAGE_FULL: 'ticket.attachment_storage_full',
+  /** The customer wrote from RickPanel, and that ticket is closed, unlinked or refuses the file. */
+  TICKET_CHANNEL_REFUSED: 'ticket.channel_refused',
 } as const;
 
 /**

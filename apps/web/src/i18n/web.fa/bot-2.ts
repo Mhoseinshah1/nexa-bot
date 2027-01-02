@@ -219,6 +219,7 @@ export const WEB_FA_BOT_2 = {
   'web.ib_button_service_link': 'دریافت لینک اتصال',
   'web.ib_button_service_rotate': 'تغییر لینک',
   'web.ib_button_service_rotate_confirm': 'تأیید تغییر لینک',
+  'web.ib_button_service_words': 'کلمات اتصال (ریک‌پنل)',
   'web.ib_button_service_files_new': 'دریافت فایل‌های جدید (پنل فقط‌فایل)',
   'web.ib_button_service_files_new_confirm': 'تأیید دریافت فایل‌های جدید (پنل فقط‌فایل)',
   'web.ib_button_service_note': 'یادداشت',

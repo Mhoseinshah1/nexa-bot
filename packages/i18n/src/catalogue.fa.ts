@@ -1097,6 +1097,17 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   // R11 A4 — «فقط فایل، بدون لینک ساب»: none of these carries a link.
   'bot.service.delivered_files_only':
     '{icon:success} سرویس با موفقیت ایجاد شد\n\n{icon:user} نام کاربری سرویس: {serviceUsername}\n🌿 نام سرویس: {productName}\n{icon:location} لوکیشن: 🚀 {serviceLocation}\n⌛ مدت زمان: {durationDays}\n⏱ حجم سرویس: {trafficBytes}\n\n📂 فایل‌های اتصال شما در پیام‌های بعدی ارسال می‌شود. فایل مخصوص دستگاه خود را در برنامه باز کنید.\n\n🚶 شما می‌توانید شیوه اتصال را با فشردن دکمهٔ زیر و انتخاب سیستم‌عامل خود دریافت کنید.',
+  'bot.service.delivered_words':
+    '{icon:success} سرویس با موفقیت ایجاد شد\n\n{icon:user} نام کاربری سرویس: {serviceUsername}\n🌿 نام سرویس: {productName}\n{icon:location} لوکیشن: 🚀 {serviceLocation}\n⌛ مدت زمان: {durationDays}\n⏱ حجم سرویس: {trafficBytes}\n\n🔑 این سرویس با کلمات اتصال فعال می‌شود. برای دیدن آن‌ها «سرویس‌های من» را باز کنید، همین سرویس را انتخاب کنید و «کلمات اتصال» را بزنید.',
+  'bot.service.words_renewed':
+    '{icon:success} اتصال سرویس {serviceUsername} تغییر کرد.\nکلمات قبلی دیگر کار نمی‌کنند. کلمات جدید را از دکمهٔ «کلمات اتصال» بگیرید و در برنامه وارد کنید.',
+  'bot.service.words_button': '🔑 کلمات اتصال',
+  'bot.service.words':
+    '🔑 کلمات اتصال سرویس {serviceUsername}:\n\n<code>{phrase}</code>\n\nدر برنامهٔ اتصال، گزینهٔ ورود با کلمات را بزنید و هر ده کلمه را به همین ترتیب وارد کنید.\nاین کلمات مثل رمز سرویس شماست؛ آن‌ها را برای کسی نفرستید. با تغییر لینک، این کلمات هم عوض می‌شوند.',
+  'bot.service.words_unavailable':
+    'الان نتوانستیم کلمات اتصال این سرویس را بگیریم. چند دقیقه دیگر دوباره امتحان کنید. اگر باز هم نشد به پشتیبانی پیام بدهید.',
+  'bot.service.words_unavailable_link':
+    'الان نتوانستیم کلمات اتصال این سرویس را بگیریم. چند دقیقه دیگر دوباره امتحان کنید یا از «لینک اشتراک» همین سرویس استفاده کنید.',
   'bot.service.files_renewed':
     '{icon:success} فایل‌های اتصال سرویس {serviceUsername} با موفقیت تغییر کرد.\nلطفاً فایل‌های جدید را که در پیام‌های بعدی ارسال می‌شود در برنامه خود جایگزین کنید.',
   // R11 A4 — «نوع بارکد»: the one-line captions when a panel shows both QRs.
@@ -1514,6 +1525,10 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     'اختلالی که دربارهٔ آن پیام داده بودید رفع شده است. لطفاً یک بار دوباره وصل شوید. اگر هنوز مشکل دارید همین‌جا بنویسید.',
   'bot.support.ai_incident_optout': 'اگر نمی‌خواهید پیام پیگیری اختلال بگیرید، بنویسید «خبر نده».',
   'bot.support.ai_incident_optout_done': 'باشه. دیگر پیام پیگیری اختلال برای شما فرستاده نمی‌شود.',
+  'bot.support.emergency_granted':
+    'شارژ اضطراری سرویس شما فعال شد. این شارژ محدود است و فقط یک بار داده می‌شود. اشتراک را در برنامه به‌روزرسانی کنید و دوباره وصل شوید. برای ادامهٔ استفاده، سرویس را از «سرویس‌های من» در ربات فروشگاه تمدید کنید.',
+  'bot.support.emergency_used':
+    'شارژ اضطراری برای این سرویس در دسترس نیست. برای وصل شدن، سرویس را از «سرویس‌های من» در ربات فروشگاه تمدید کنید.',
   'bot.support.ai_incident_gateway_active':
     'درگاه مربوط به این فاکتور با اختلال روبه‌رو است. لطفاً پرداخت را تکرار نکنید.',
   'bot.support.ai_incident_gateway_resolved':

@@ -32,6 +32,11 @@ export const RICKPANEL_REPLY_STATES = [
 ] as const;
 export type RickpanelReplyState = (typeof RICKPANEL_REPLY_STATES)[number];
 
+export const RICKPANEL_DRAFT_STATES = ['QUEUED', 'READY', 'FAILED'] as const;
+
+/** How often the worker looks for a due desk or a waiting reply. Each panel has its own clock. */
+export const RICKPANEL_SUPPORT_INTERVAL_MS = 10_000;
+
 /** Limits stated by the supplied contract. Local policy may only be stricter. */
 export const RICKPANEL_TICKET_TEXT_MAX = 4000;
 export const RICKPANEL_TICKET_FILES_MAX = 3;
@@ -124,6 +129,18 @@ export const rickpanelTicketListSchema = z.object({
 });
 export const rickpanelTicketDetailSchema = z.object({
   ticket: rickpanelTicketItemSchema,
+  /** The AI's suggestion. `current` is false once the customer has written again. */
+  draft: z
+    .object({
+      state: z.enum(RICKPANEL_DRAFT_STATES),
+      body: z.string().nullable(),
+      current: z.boolean(),
+    })
+    .nullable(),
+  assistEnabled: z.boolean(),
+  automatic: z.boolean(),
+  /** Whether support may ask the panel for the one-time emergency recharge here. */
+  emergency: z.boolean(),
   messages: z.array(
     z.object({
       id: z.uuid(),
@@ -139,6 +156,7 @@ export type RickpanelTicketDetail = z.infer<typeof rickpanelTicketDetailSchema>;
 export const rickpanelTicketQuerySchema = z
   .object({
     status: z.enum(['open', 'closed', 'waiting', 'attention']).optional(),
+    panelId: z.uuid().optional(),
     search: z.string().trim().max(80).optional(),
     cursor: z.string().max(120).optional(),
   })
@@ -161,10 +179,30 @@ export const rickpanelLinkSchema = z
 export const emergencyGrantRequestSchema = z
   .object({ idempotencyKey: z.string().min(1).max(200), confirm: z.literal(true) })
   .strict();
+/** Why a grant was not confirmed. Codes only; a panel's own words are never passed on. */
+export const EMERGENCY_RESULT_CODES = [
+  'GRANTED',
+  'OFF',
+  'NOT_OWNED',
+  'IDENTITY_UNCONFIRMED',
+  'NOT_ELIGIBLE',
+  'ELIGIBILITY_UNKNOWN',
+  'STATE_NOT_ELIGIBLE',
+  'ALREADY_USED',
+  'IN_PROGRESS',
+  'REFUSED',
+  'RATE_LIMITED',
+  'UNAVAILABLE',
+  'UNCONFIRMED',
+] as const;
+export type EmergencyResultCode = (typeof EMERGENCY_RESULT_CODES)[number];
 export const emergencyGrantResultSchema = z.object({
   state: z.enum(EMERGENCY_GRANT_STATES),
-  message: z.string(),
+  code: z.enum(EMERGENCY_RESULT_CODES),
+  /** Ready customer wording. Support sends it; the activation never sends it by itself. */
+  customerText: z.string().nullable(),
 });
+export type EmergencyGrantResult = z.infer<typeof emergencyGrantResultSchema>;
 
 export const RICKPANEL_SUPPORT_ROUTES = {
   configs: '/rickpanel-support/panels',
