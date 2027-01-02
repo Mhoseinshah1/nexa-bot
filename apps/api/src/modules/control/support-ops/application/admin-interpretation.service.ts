@@ -251,10 +251,13 @@ export class AdminInterpretationService implements AdminInterpreter {
           'administrator plan failed',
         );
     }
-    const cost =
-      (await this.deps.runs.operationCostSince(scope, 'ADMIN_INTERPRET', claimedAt)) ??
-      // Nothing measured after a call that may have run: the reservation is what it may have cost.
-      (row.attempts === 1 && reading === null ? 0n : row.reservedMicros);
+    // A call that may have been billed without a measured price, and a process that died during
+    // one, count as the whole reservation: the ceiling may close early, never late.
+    const measured =
+      row.attempts === 1
+        ? await this.deps.runs.operationCostSince(scope, 'ADMIN_INTERPRET', claimedAt)
+        : null;
+    const cost = measured ?? row.reservedMicros;
     const settled = await this.deps.uow.run(scope, (tx) =>
       this.deps.repository.settleInterpretation(
         scope,

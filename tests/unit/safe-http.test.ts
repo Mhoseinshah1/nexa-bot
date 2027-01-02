@@ -562,4 +562,66 @@ describe('the outbound client — per-panel binding (R10 C2)', () => {
       echo.close();
     }
   });
+
+  it('sends a file as multipart: bytes unchanged, and no field can forge a header', async () => {
+    let received = Buffer.alloc(0);
+    let type = '';
+    const echo = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        received = Buffer.concat(chunks);
+        type = request.headers['content-type'] ?? '';
+        response.end('{}');
+      });
+    });
+    echo.listen(0, '127.0.0.1');
+    await once(echo, 'listening');
+    const address = echo.address();
+    if (address === null || typeof address === 'string') throw new Error('no port');
+    try {
+      const bytes = new Uint8Array([0, 255, 13, 10, 45, 45, 1]);
+      await client()
+        .forBase(`http://127.0.0.1:${address.port}`)
+        .send({
+          method: 'POST',
+          path: '/x',
+          body: {
+            kind: 'multipart',
+            parts: [
+              { name: 'message', value: 'سلام\r\nدوم' },
+              {
+                name: 'files',
+                fileName: 'a"\r\nX-Evil: 1.png',
+                contentType: 'image/png',
+                bytes,
+              },
+            ],
+          },
+        });
+      const boundary = /^multipart\/form-data; boundary=(nexa-[0-9a-f-]+)$/.exec(type)?.[1];
+      expect(boundary).toBeDefined();
+      expect(received.includes(Buffer.from(bytes))).toBe(true);
+      const text = received.toString('utf8');
+      expect(text).toContain('سلام\r\nدوم');
+      expect(text).toContain('filename="a___X-Evil: 1.png"');
+      expect(text.split(`--${boundary}`)).toHaveLength(4);
+      expect(text).not.toMatch(/\r\nX-Evil/);
+    } finally {
+      echo.closeAllConnections();
+      echo.close();
+    }
+  });
+
+  it('returns the bytes of a file answer, and refuses one above its limit', async () => {
+    const raw = Buffer.from([0, 1, 254, 255]);
+    route = () => ({ status: 200, raw });
+    const http = client().forBase(base);
+    const small = await http.send({ method: 'GET', path: '/f', file: { maxBytes: 16 } });
+    expect(small.ok && [...small.bodyBytes!]).toEqual([0, 1, 254, 255]);
+    expect(small.ok && small.bodyText).toBe('');
+    route = () => ({ status: 200, raw: Buffer.alloc(64) });
+    const large = await http.send({ method: 'GET', path: '/f', file: { maxBytes: 16 } });
+    expect(large.ok).toBe(false);
+  });
 });

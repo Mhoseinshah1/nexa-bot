@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_RICKPANEL_SUPPORT_CONFIG,
   EMPTY_PRODUCT_DISPLAY,
@@ -657,6 +657,31 @@ describe('RickPanel support', () => {
       await deliver();
       expect(outbound(complaint).at(-1)).toContain('شارژ اضطراری سرویس شما فعال شد');
 
+      // An ordinary bot ticket reaches the same rule, and two services are too many to guess.
+      const native = async (buyer: { customerId: string }, text: string) => {
+        const [category] = await c().ticketCategories.activeForCustomer(tenantA);
+        return c().tickets.openByCustomer(tenantA, system(), {
+          customerId: buyer.customerId as never,
+          botInstanceId: BOT as never,
+          categoryId: category!.id,
+          text,
+          file: null,
+          idempotencyKey: key('native'),
+        });
+      };
+      const inBot = await eligible('900053');
+      await native(inBot, 'وصل نمیشه');
+      await assistant();
+      expect(desk.emergencies).toHaveLength(2);
+      const two = await eligible('900054');
+      const other = await eligible('900055');
+      await db().execute(
+        sql`UPDATE services SET customer_id=${two.customerId} WHERE id=${other.serviceId}`,
+      );
+      await native(two, 'وصل نمیشه');
+      await assistant();
+      expect(desk.emergencies).toHaveLength(2);
+
       // A person owns this one: the same words spend nothing.
       const owned = await eligible('900051');
       const second = desk.open(owned.username, 'سلام');
@@ -666,7 +691,71 @@ describe('RickPanel support', () => {
       desk.say(second, 'user', 'وصل نمیشه');
       await sync();
       await assistant();
-      expect(desk.emergencies).toHaveLength(1);
+      expect(desk.emergencies).toHaveLength(2);
+    });
+  });
+
+  describe('a draft for a person to send', () => {
+    const waiting = async () => {
+      const buyer = await customer(`9007${String((seq += 1))}`);
+      await configure({ ...ON, autoReplyEnabled: false });
+      const remote = desk.open(buyer.username, 'چطور برنامه را به‌روز کنم؟');
+      await sync();
+      const ticket = (await inbox()).find((t) => t.remoteId === remote)!;
+      return { buyer, remote, id: ticket.id };
+    };
+    const view = async (id: string) => (await c().rickpanelDesk.detail(tenantA, support, id)).draft;
+    const answers = (replyText: string) =>
+      vi.spyOn(c().supportAiChain, 'generate').mockImplementation((async () => ({
+        attempts: [],
+        outcome: {
+          outcome: 'OK',
+          model: 'mocked',
+          usage: { inputTokens: 1, outputTokens: 1 },
+          output: {
+            decision: 'REPLY',
+            replyText,
+            topic: 'CONNECTION_TROUBLESHOOTING',
+            confidence: 'HIGH',
+            factRefs: [],
+            knowledgeRefs: [],
+            ticketAction: 'NONE',
+            summary: 'پرسش دربارهٔ به‌روزرسانی',
+            intent: 'به‌روزرسانی',
+          },
+        },
+      })) as never);
+    afterEach(() => vi.restoreAllMocks());
+
+    it('is written for the person, marked out of date by a new message, and never sent', async () => {
+      const { id, remote } = await waiting();
+      const spy = answers('از فروشگاه برنامه، نسخهٔ جدید را نصب کنید.');
+      await c().rickpanelDrafts.request(tenantA, support, id);
+      expect(await view(id)).toMatchObject({ state: 'QUEUED', body: null });
+      await c().rickpanelDrafts.pass(tenantA);
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(await view(id)).toMatchObject({ state: 'READY', current: true });
+      await deliver();
+      expect(outbound(remote)).toEqual([]);
+      desk.say(remote, 'user', 'ممنون، حل شد');
+      await sync();
+      expect(await view(id)).toMatchObject({ current: false });
+    });
+
+    it('withholds text that fails the same checks as an automatic reply', async () => {
+      const { id } = await waiting();
+      answers('از این لینک بگیرید: https://evil.example/app');
+      await c().rickpanelDrafts.request(tenantA, support, id);
+      await c().rickpanelDrafts.pass(tenantA);
+      expect(await view(id)).toMatchObject({ state: 'FAILED', body: null });
+    });
+
+    it('is refused where the owner has not turned it on', async () => {
+      const { id } = await waiting();
+      await configure({ assistEnabled: false });
+      await expect(c().rickpanelDrafts.request(tenantA, support, id)).rejects.toMatchObject({
+        kind: 'CONFLICT',
+      });
     });
   });
 

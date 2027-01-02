@@ -234,6 +234,16 @@ export function readingFrom(
     new Set(requests.flatMap((r) => [...r.include[key], ...r.exclude[key]] as (string | number)[]));
   const lost: OpsScopeWords = {
     ...NO_SCOPE,
+    // A country may be named as a product or location instead of a code.
+    countries: named.countries.filter(
+      (v) =>
+        !placed('countries').has(v) &&
+        !requests.some((r) =>
+          scopeWords(`${r.names} ${r.excludedNames} ${r.instruction?.text ?? ''}`).countries.includes(
+            v,
+          ),
+        ),
+    ),
     networks: named.networks.filter((v) => !placed('networks').has(v)),
     platforms: named.platforms.filter((v) => !placed('platforms').has(v)),
     months: named.months.filter((v) => !placed('months').has(v)),
