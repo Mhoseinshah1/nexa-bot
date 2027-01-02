@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import type { RickpanelTicketDetail } from '@nexa/contracts';
-import {
-  RickpanelSettings,
-  RickpanelTicketPage,
-} from '../../apps/web/src/pages/rickpanel-tickets';
+import { RickpanelSettings, RickpanelTicketPage } from '../../apps/web/src/pages/rickpanel-tickets';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { renderPage, stubApi } from './harness';
 

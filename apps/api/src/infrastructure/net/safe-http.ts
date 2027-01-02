@@ -736,8 +736,7 @@ function encodeBody(
 }
 
 /** No quote, newline or control character can leave its field and start another header. */
-const headerSafe = (value: string) =>
-  value.replace(/["\\\r\n\u0000-\u001f\u007f]/gu, '_').slice(0, 200);
+const headerSafe = (value: string) => value.replace(/["\\\p{Cc}]/gu, '_').slice(0, 200);
 
 function encodeMultipart(parts: readonly ProviderMultipartPart[]): {
   readonly payload: Buffer;

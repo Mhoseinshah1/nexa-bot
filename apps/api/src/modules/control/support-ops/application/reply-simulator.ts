@@ -104,8 +104,8 @@ export class ReplySimulator {
       toolAction: string | null;
       createdAt: Date;
     }[] = [];
-    let posted: string | null = null;
-    let asked = false;
+    let posted: string | null;
+    let asked: boolean;
     let intake = true;
     const { config } = await this.deps.configs.get(scope);
     const evidence = () => inputsOf(input, now, rules);

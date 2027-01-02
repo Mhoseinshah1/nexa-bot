@@ -111,6 +111,11 @@ export const NEVER_TABLES: Readonly<Record<string, string>> = {
     'short-lived descriptions of customer images; excluded with support evidence',
   support_ai_ticket_image_notes: 'short-lived descriptions of Ticket photos',
   support_ai_image_reviews: 'short-lived owner review metadata tied to this installation',
+  support_admin_sessions: 'half-hour assistant sessions of one administrator; nothing after a move',
+  support_admin_turns: 'short-lived private assistant messages of one administrator',
+  support_admin_interpretations: "the assistant process's live reading queue and its leases",
+  support_proposals: 'five-minute confirmations; a live one must never be confirmed on a restore',
+  rickpanel_ticket_drafts: 'suggested replies nobody has sent; written again on request',
   support_session_outcomes: 'rebuildable local support analytics evidence',
   support_session_outcome_watermarks:
     'local completion checkpoint for the nightly support analytics pass',
@@ -439,6 +444,19 @@ export const TENANT_TABLES: readonly string[] = [
   'support_ai_ticket_jobs',
   'support_ai_ticket_holds',
   'support_ai_image_outcomes',
+  // support-ops.ts
+  'support_instructions',
+  'support_target_aliases',
+  'incident_review_reminders',
+  'incident_customers',
+  'incident_followups',
+  'incident_followup_recipients',
+  'support_contact_preferences',
+  // rickpanel-support.ts
+  'rickpanel_support_configs',
+  'rickpanel_tickets',
+  'rickpanel_ticket_messages',
+  'emergency_grants',
   // support-knowledge.ts
   'support_learning_candidates',
   'support_knowledge_articles',

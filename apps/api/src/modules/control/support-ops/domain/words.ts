@@ -1,4 +1,4 @@
-import { KNOWLEDGE_PLATFORMS } from '@nexa/contracts';
+import { type KNOWLEDGE_PLATFORMS } from '@nexa/contracts';
 import { answerScope } from '../../../commerce/support-context/domain/answer-scope.js';
 import { normalizePersian } from '../../../commerce/support-context/domain/persian-text.js';
 import { knowledgePlatformInText } from '../../../commerce/support-context/domain/knowledge-relevance.js';

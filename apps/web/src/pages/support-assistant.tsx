@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { OpsOverview, OpsPreviewSection, OpsReply, OpsTurn } from '@nexa/contracts';
 import { askAssistant, assistantStore, fetchAssistantRequest } from '../api/client';
+import { confirmedCount } from '../digits';
 import { t, type WebKey } from '../i18n/web.fa';
 import {
   Badge,
@@ -25,7 +26,6 @@ import {
   PauseCard,
   ReportPanel,
   SimulatorPanel,
-  digits,
   fill,
 } from './support-operations';
 import '../styles/pages/support-assistant.css';
@@ -297,7 +297,10 @@ function Conversation({
                   {active && i === messages.length - 1 && (
                     <div className="assistant-choices">
                       {reply.choices?.map((choice) => (
-                        <Button key={choice.id} onClick={() => ask(text || choice.label, choice.id)}>
+                        <Button
+                          key={choice.id}
+                          onClick={() => ask(text || choice.label, choice.id)}
+                        >
                           {choice.label}
                         </Button>
                       ))}
@@ -326,7 +329,7 @@ function Conversation({
                               variant="primary"
                               disabled={
                                 pending.needsCount !== undefined &&
-                                digits(count) !== pending.needsCount
+                                confirmedCount(count, pending.needsCount) === null
                               }
                               onClick={() =>
                                 submit({
@@ -463,8 +466,8 @@ function restored(info: OpsOverview): Exchange[] {
 /** Everything that will change, in the server's words. Nothing is drawn that was not previewed. */
 function PreviewSection({ section }: { section: OpsPreviewSection }) {
   const rows: [string, string | null][] = [
-    [t('web.ops_included'), section.included.join('، ') || null],
-    [t('web.ops_excluded'), section.excluded.join('، ') || null],
+    [t('web.ops_included'), section.included.join(t('web.ops_separator')) || null],
+    [t('web.ops_excluded'), section.excluded.join(t('web.ops_separator')) || null],
     [t('web.ops_customer_text'), section.customerText],
     [t('web.ops_lifetime'), section.lifetime],
     [t('web.ops_review_at'), section.reviewAt],

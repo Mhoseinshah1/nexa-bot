@@ -13,7 +13,6 @@ import {
   type SupportThreadChannel,
 } from '@nexa/contracts';
 import {
-  ApiError,
   actOnIncident,
   approveFollowup,
   cancelFollowup,
@@ -25,7 +24,6 @@ import {
   fetchSettings,
   fetchTargetAliases,
   fetchWhy,
-  newIdempotencyKey,
   previewFollowup,
   removeTargetAlias,
   reviewIncident,
@@ -34,11 +32,13 @@ import {
   simulateReplies,
   withdrawInstruction,
 } from '../api/client';
+import { confirmedCount } from '../digits';
 import { formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { navigate, useLinkHandler } from '../router';
 import { useSubmissionKey } from '../submission-key';
 import { ConfirmDialog } from '../ui/confirm-dialog';
+import { messageFor } from './settings';
 import { ASSIST_TOPIC_LABELS } from './support-assist';
 import {
   Badge,
@@ -63,13 +63,20 @@ import {
 export function fill(key: WebKey, values: Readonly<Record<string, string | number>>): string {
   return Object.entries(values).reduce(
     (text, [name, value]) =>
-      text.replace(
-        `{${name}}`,
-        typeof value === 'number' ? value.toLocaleString('fa-IR') : value,
-      ),
+      text.replace(`{${name}}`, typeof value === 'number' ? value.toLocaleString('fa-IR') : value),
     t(key),
   );
 }
+const SNOOZE_LABELS: Readonly<Record<30 | 60 | 180, WebKey>> = {
+  30: 'web.ops_snooze_30',
+  60: 'web.ops_snooze_60',
+  180: 'web.ops_snooze_180',
+};
+const PERIOD_LABELS: Readonly<Record<1 | 7 | 30, WebKey>> = {
+  1: 'web.ops_period_1',
+  7: 'web.ops_period_7',
+  30: 'web.ops_period_30',
+};
 const topicLabel = (topic: string) =>
   topic in ASSIST_TOPIC_LABELS
     ? t(ASSIST_TOPIC_LABELS[topic as SupportAiTopic])
@@ -86,8 +93,8 @@ function useAction(refresh: readonly string[]) {
       toast({ tone: 'ok', message: t('web.ops_done') });
       await Promise.all(refresh.map((key) => queries.invalidateQueries({ queryKey: [key] })));
     },
-    onError: () => {
-      toast({ tone: 'danger', message: t('web.ops_failed') });
+    onError: (error) => {
+      toast({ tone: 'danger', message: messageFor(error), error });
       void Promise.all(refresh.map((key) => queries.invalidateQueries({ queryKey: [key] })));
     },
   });
@@ -104,7 +111,12 @@ export function Counters({
 }) {
   const { counts } = info;
   const rows: readonly [WebKey, number, Tone, 'incidents' | 'rules' | null][] = [
-    ['web.ops_count_incidents', counts.incidents, counts.incidents ? 'danger' : 'neutral', 'incidents'],
+    [
+      'web.ops_count_incidents',
+      counts.incidents,
+      counts.incidents ? 'danger' : 'neutral',
+      'incidents',
+    ],
     ['web.ops_count_review', counts.reviewDue, counts.reviewDue ? 'warn' : 'neutral', 'incidents'],
     ['web.ops_count_waiting', counts.waiting, counts.waiting ? 'warn' : 'neutral', 'incidents'],
     ['web.ops_count_rules', counts.instructions, 'neutral', 'rules'],
@@ -138,20 +150,27 @@ export function Counters({
 export function PauseCard({ paused, mayEdit }: { paused: boolean; mayEdit: boolean }) {
   const toast = useToast();
   const queries = useQueryClient();
+  const submission = useSubmissionKey();
   const save = useMutation({
-    mutationFn: async (value: boolean) => {
+    mutationFn: async ({ value, idempotencyKey }: { value: boolean; idempotencyKey: string }) => {
       const key = SUPPORT_OPS_SETTING_KEYS.automationPaused;
       const current = (await fetchSettings()).settings.find((one) => one.key === key);
       await saveSetting({
         key,
         value,
         expectedVersion: current?.version ?? null,
-        idempotencyKey: newIdempotencyKey(),
+        idempotencyKey,
       });
     },
     retry: false,
-    onSuccess: () => queries.invalidateQueries({ queryKey: ['incident-assistant'] }),
-    onError: () => toast({ tone: 'danger', message: t('web.ops_pause_failed') }),
+    onSuccess: () => {
+      submission.settle();
+      return queries.invalidateQueries({ queryKey: ['incident-assistant'] });
+    },
+    onError: (error) => {
+      submission.settleOn(error);
+      toast({ tone: 'danger', message: messageFor(error), error });
+    },
   });
   if (!mayEdit) return paused ? <Banner tone="warn">{t('web.ops_paused')}</Banner> : null;
   return (
@@ -161,13 +180,12 @@ export function PauseCard({ paused, mayEdit }: { paused: boolean; mayEdit: boole
       checked={paused}
       danger
       disabled={save.isPending}
-      onChange={(next) => save.mutate(next)}
+      onChange={(value) => save.mutate({ value, idempotencyKey: submission.current({ value }) })}
     />
   );
 }
 
-const dollars = (micros: string) =>
-  (Number(micros) / 1_000_000).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+const dollars = (micros: string) => `$${(Number(micros) / 1_000_000).toFixed(2)}`;
 export function BudgetCard({ budget }: { budget: OpsOverview['budget'] }) {
   if (budget === null) return <p className="muted small">{t('web.ops_rules_only')}</p>;
   return (
@@ -244,6 +262,7 @@ function IncidentCard({
   const [asking, setAsking] = useState(false);
   const [open, setOpen] = useState(false);
   const act = useAction(['incident-assistant', 'incidents', 'affected']);
+  const resolution = useSubmissionKey();
   const review = (action: 'STILL_ACTIVE' | 'SNOOZE') =>
     act.mutate(() =>
       reviewIncident(incident.id, { expectedVersion: incident.version, action, minutes }),
@@ -251,9 +270,7 @@ function IncidentCard({
   return (
     <Card
       title={<bdi>{incident.title}</bdi>}
-      actions={
-        incident.due ? <Badge tone="warn">{t('web.ops_review_due')}</Badge> : null
-      }
+      actions={incident.due ? <Badge tone="warn">{t('web.ops_review_due')}</Badge> : null}
     >
       <div className="stack">
         <KV
@@ -270,7 +287,11 @@ function IncidentCard({
         />
         {mayManage && (
           <div className="ops-actions">
-            <Button variant="primary" disabled={act.isPending} onClick={() => review('STILL_ACTIVE')}>
+            <Button
+              variant="primary"
+              disabled={act.isPending}
+              onClick={() => review('STILL_ACTIVE')}
+            >
               {t('web.ops_still_active')}
             </Button>
             <Button disabled={act.isPending} onClick={() => setAsking(true)}>
@@ -291,7 +312,7 @@ function IncidentCard({
               >
                 {INCIDENT_SNOOZE_MINUTES.map((value) => (
                   <option key={value} value={value}>
-                    {t(`web.ops_snooze_${value}`)}
+                    {t(SNOOZE_LABELS[value])}
                   </option>
                 ))}
               </Select>
@@ -312,14 +333,16 @@ function IncidentCard({
           onCancel={() => setAsking(false)}
           onConfirm={() => {
             setAsking(false);
+            const idempotencyKey = resolution.current({ id: incident.id });
             act.mutate(async () => {
               const { incident: current } = await fetchIncident(incident.id);
               await actOnIncident({
                 id: incident.id,
                 action: 'resolve',
-                idempotencyKey: newIdempotencyKey(),
+                idempotencyKey,
                 expectedVersion: current.version,
               });
+              resolution.settle();
               onResolved();
             });
           }}
@@ -389,14 +412,7 @@ export function Followup({ incidentId }: { incidentId: string }) {
   const shown = live.data ?? view;
   const fail = (error: unknown) => {
     key.settleOn(error);
-    const code = error instanceof ApiError ? error.code : '';
-    setFault(
-      code === 'support_ops.followup_disabled'
-        ? t('web.ops_followup_disabled')
-        : code === 'support_ops.incident_open'
-          ? t('web.ops_followup_open')
-          : t('web.ops_failed'),
-    );
+    setFault(messageFor(error));
   };
   const run = useMutation({
     mutationFn: (work: () => Promise<FollowupView>) => work(),
@@ -478,14 +494,14 @@ export function Followup({ incidentId }: { incidentId: string }) {
                     disabled={
                       run.isPending ||
                       shown.recipients === 0 ||
-                      (needed && digits(count) !== shown.recipients)
+                      (needed && confirmedCount(count, shown.recipients) === null)
                     }
                     onClick={() =>
                       run.mutate(() =>
                         approveFollowup(
                           shown.id,
                           key.current({ id: shown.id }),
-                          needed ? digits(count) : undefined,
+                          needed ? shown.recipients : undefined,
                         ),
                       )
                     }
@@ -516,15 +532,6 @@ export function Followup({ incidentId }: { incidentId: string }) {
     </Card>
   );
 }
-/** A count typed with Persian, Arabic or Latin digits. */
-export function digits(text: string): number {
-  const latin = text
-    .replace(/[۰-۹]/gu, (d) => String(d.charCodeAt(0) - 0x06f0))
-    .replace(/[٠-٩]/gu, (d) => String(d.charCodeAt(0) - 0x0660))
-    .trim();
-  return /^\d{1,9}$/u.test(latin) ? Number(latin) : Number.NaN;
-}
-
 // --- instructions and names ---------------------------------------------------------------------
 
 export function InstructionsPanel({ mayManage }: { mayManage: boolean }) {
@@ -535,11 +542,7 @@ export function InstructionsPanel({ mayManage }: { mayManage: boolean }) {
   return (
     <StateSwitch query={query} denied={false}>
       {rules.length === 0 ? (
-        <Empty
-          title={t('web.ops_rules_empty')}
-          hint={t('web.ops_rules_empty_hint')}
-          icon="zap"
-        />
+        <Empty title={t('web.ops_rules_empty')} hint={t('web.ops_rules_empty_hint')} icon="zap" />
       ) : (
         <div className="stack">
           {rules.map((rule) => (
@@ -629,7 +632,7 @@ export function NamesPanel({ mayManage }: { mayManage: boolean }) {
                 <strong>
                   <bdi>{alias.name}</bdi>
                 </strong>
-                <span className="muted small">{alias.targets.join('، ')}</span>
+                <span className="muted small">{alias.targets.join(t('web.ops_separator'))}</span>
                 {mayManage && (
                   <Button size="sm" disabled={act.isPending} onClick={() => setAsking(alias)}>
                     {t('web.ops_name_remove')}
@@ -723,7 +726,7 @@ export function ReportPanel() {
         >
           {([1, 7, 30] as const).map((value) => (
             <option key={value} value={value}>
-              {t(`web.ops_period_${value}`)}
+              {t(PERIOD_LABELS[value])}
             </option>
           ))}
         </Select>
@@ -732,7 +735,8 @@ export function ReportPanel() {
         {report && (
           <div className="stack">
             <p className="muted small">
-              {fill('web.ops_report_sample', { count: report.sample })}. {t('web.ops_report_sources')}
+              {fill('web.ops_report_sample', { count: report.sample })}.{' '}
+              {t('web.ops_report_sources')}
             </p>
             <div className="ops-stats">
               <Stat label={t('web.ops_recovered')} value={<Num value={report.recovered} />} />
@@ -957,7 +961,7 @@ export function WhyPanel({ channel, thread }: { channel: SupportThreadChannel; t
   useEffect(() => setOpen(false), [thread]);
   const why = query.data;
   const list = (values: readonly string[]) =>
-    values.length === 0 ? t('web.ops_why_none') : values.join('، ');
+    values.length === 0 ? t('web.ops_why_none') : values.join(t('web.ops_separator'));
   return (
     <div className="stack">
       <Button size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>

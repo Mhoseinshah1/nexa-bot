@@ -645,7 +645,7 @@ describe('RickPanel support', () => {
     it('automatic mode answers a real disconnection on the same ticket, and nothing else', async () => {
       await configure({ ...ON, emergencyMode: 'AUTOMATIC' });
       const asks = await eligible('900050');
-      const question = desk.open(asks.username, 'چطور تمدید کنم؟');
+      desk.open(asks.username, 'چطور تمدید کنم؟');
       await sync();
       await assistant();
       expect(desk.emergencies).toEqual([]);

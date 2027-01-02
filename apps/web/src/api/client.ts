@@ -5553,11 +5553,7 @@ export const withdrawInstruction = (id: string, expectedVersion: number) =>
   );
 export const fetchTargetAliases = () => authedGet(SUPPORT_OPS_ROUTES.aliases, aliasListSchema);
 export const saveTargetAlias = (name: string, targets: readonly SupportTarget[]) =>
-  post(
-    SUPPORT_OPS_ROUTES.aliases,
-    { idempotencyKey: newIdempotencyKey(), name, targets },
-    NOTHING,
-  );
+  post(SUPPORT_OPS_ROUTES.aliases, { idempotencyKey: newIdempotencyKey(), name, targets }, NOTHING);
 export const removeTargetAlias = (id: string, expectedVersion: number) =>
   post(
     SUPPORT_OPS_ROUTES.removeAlias(id),

@@ -1,3 +1,4 @@
+import type { ActiveRule } from '../domain/instruction-rules.js';
 import type { IncidentInputs } from '../domain/incident-evidence.js';
 import type {
   CurrencyCode,
@@ -63,11 +64,7 @@ export interface SupportContextReader {
 
   /** A bounded read of the current service and payment audience, never the broadcast audience. */
   /** Confirmed support instructions in force now. */
-  activeRules?(
-    scope: TenantContext,
-    now: Date,
-    tx?: unknown,
-  ): Promise<readonly import('../domain/instruction-rules.js').ActiveRule[]>;
+  activeRules?(scope: TenantContext, now: Date, tx?: unknown): Promise<readonly ActiveRule[]>;
   incidentEvidence?(
     scope: TenantContext,
     customerId: UserId,

@@ -226,7 +226,10 @@ export class MiniAppServicesController {
       lastConnection: lastConnectionWire(service),
       subscriptionUrl: showLink ? service.subscriptionUrl : null,
       connectionFiles: (await this.container.delivery.isFilesAnswer(call.context.scope, service))
-        ? (filesOffered ? 'TELEGRAM' : 'UNAVAILABLE') : undefined,
+        ? filesOffered
+          ? 'TELEGRAM'
+          : 'UNAVAILABLE'
+        : undefined,
       ...(filesOffered ? { connectionFilesDownload: true as const } : {}),
       ...((await this.container.rickpanelWords.offered(call.context.scope, service))
         ? { connectionWords: true as const }

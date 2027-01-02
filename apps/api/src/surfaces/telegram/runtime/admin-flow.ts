@@ -2,6 +2,7 @@
 // the administrators' roster. Moved verbatim out of bot-runtime.ts (R9 split): each
 // method is a free function taking the runtime first; BotRuntime keeps a forwarder for
 // the ones the router calls.
+import { assistantText } from '../../../modules/control/support-ops/domain/telegram-text.js';
 import * as adminResellerRequestFlow from './admin-reseller-request-flow.js';
 import { RESELLER_REQUEST_ADMIN_PERMISSION } from './admin-reseller-request-flow.js';
 import type { ActorContext, BotInstanceId, PermissionKey, TenantContext } from '@nexa/contracts';
@@ -106,23 +107,6 @@ const ADMIN_REFUND_REQUEST_INTENTS: ReadonlySet<BotIntent> = new Set<BotIntent>(
   'ADMIN_REFUND_REQUEST_CONFIRM',
   'ADMIN_REFUND_REQUEST_CANCEL',
 ]);
-
-/** A preview longer than one Telegram message is read in Web Admin; nothing is cut silently. */
-const ASSISTANT_TEXT_MAX = 3_500;
-function assistantText(result: {
-  readonly text: string;
-  readonly unused?: readonly string[] | undefined;
-}) {
-  const unused =
-    result.unused?.length && !result.text.includes('استفاده نشد')
-      ? '\n\nاستفاده نشد:\n' + result.unused.map((u) => `• ${u}`).join('\n')
-      : '';
-  const text = result.text + unused;
-  return text.length <= ASSISTANT_TEXT_MAX
-    ? text
-    : text.slice(0, ASSISTANT_TEXT_MAX) +
-        '\n…\nمتن کامل طولانی است. پیش از تأیید، آن را در صفحهٔ «دستیار پشتیبانی» پنل وب بخوانید.';
-}
 
 /** An ordinary private message while this administrator's assistant session is active. */
 export async function assistantModeTurn(

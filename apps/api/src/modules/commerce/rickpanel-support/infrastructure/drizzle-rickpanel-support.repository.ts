@@ -1,7 +1,6 @@
 import { and, asc, desc, eq, inArray, lte, or, sql, type SQL } from 'drizzle-orm';
 import type {
   RickpanelAttachment,
-  RickpanelIdentityState,
   RickpanelReplyState,
   RickpanelSupportConfig,
   TenantContext,

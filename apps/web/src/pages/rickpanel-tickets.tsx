@@ -9,7 +9,6 @@ import {
   type RickpanelTicketItem,
 } from '@nexa/contracts';
 import {
-  ApiError,
   actOnRickpanelTicket,
   draftRickpanelReply,
   fetchRickpanelSupportPanels,
@@ -47,7 +46,9 @@ import {
   useToast,
   type Tone,
 } from '../ui/kit';
+import { ErrorRef } from '../ui/technical-details';
 import { Fold } from '../workspace';
+import { messageFor } from './settings';
 import { WhyPanel, fill } from './support-operations';
 import '../styles/pages/support-assistant.css';
 
@@ -56,22 +57,17 @@ const STATUS_TONES: Readonly<Record<RickpanelTicketItem['status'], Tone>> = {
   closed: 'neutral',
   unavailable: 'danger',
 };
+const STATUS_LABELS: Readonly<Record<RickpanelTicketItem['status'], WebKey>> = {
+  open: 'web.rick_s_open',
+  closed: 'web.rick_s_closed',
+  unavailable: 'web.rick_s_unavailable',
+};
 const IDENTITY_TONES: Readonly<Record<RickpanelTicketItem['identity'], Tone>> = {
   VERIFIED: 'ok',
   MISSING: 'warn',
   AMBIGUOUS: 'warn',
   STALE: 'danger',
   UNLINKED: 'neutral',
-};
-const FAULTS: Readonly<Record<string, WebKey>> = {
-  'rickpanel_support.closed': 'web.rick_fault_closed',
-  'ticket.channel_refused': 'web.rick_fault_closed',
-  'rickpanel_support.panel_unavailable': 'web.rick_fault_panel',
-  'rickpanel_support.link_refused': 'web.rick_fault_link',
-  'rickpanel_support.not_found': 'web.rick_fault_link',
-  'rickpanel_support.off': 'web.rick_fault_off',
-  'rickpanel_support.unlinked': 'web.rick_fault_unlinked',
-  'rickpanel_support.changed': 'web.rick_changed',
 };
 const SYNC_REASONS: readonly string[] = [
   'IDENTITY_UNAVAILABLE',
@@ -80,8 +76,6 @@ const SYNC_REASONS: readonly string[] = [
   'OPEN_LIMIT',
   'NOT_MIRRORED',
 ];
-const faultText = (error: unknown) =>
-  t((error instanceof ApiError ? FAULTS[error.code] : undefined) ?? 'web.ops_failed');
 const syncReason = (code: string) =>
   SYNC_REASONS.includes(code) ? t(`web.rick_e_${code as 'NO_BOT'}`) : t('web.ops_unknown');
 
@@ -123,6 +117,12 @@ export function RickpanelTicketLink({ id }: { id: string }) {
 }
 
 const FILTERS = ['open', 'waiting', 'attention', 'closed'] as const;
+const FILTER_LABELS: Readonly<Record<(typeof FILTERS)[number], WebKey>> = {
+  open: 'web.rick_filter_open',
+  waiting: 'web.rick_filter_waiting',
+  attention: 'web.rick_filter_attention',
+  closed: 'web.rick_filter_closed',
+};
 export function RickpanelInboxPage({
   route,
   denied,
@@ -174,6 +174,7 @@ export function RickpanelInboxPage({
                 <Input
                   size="sm"
                   type="search"
+                  dir="rtl"
                   aria-label={t('web.rick_search')}
                   placeholder={t('web.rick_search')}
                   value={draft}
@@ -190,7 +191,7 @@ export function RickpanelInboxPage({
                 </FilterChip>
                 {FILTERS.map((value) => (
                   <FilterChip key={value} pressed={status === value} onClick={() => pick(value)}>
-                    {t(`web.rick_filter_${value}`)}
+                    {t(FILTER_LABELS[value])}
                   </FilterChip>
                 ))}
               </FilterChips>
@@ -227,7 +228,7 @@ export function RickpanelInboxPage({
                         </span>
                         <span className="rick-meta">
                           <Badge tone={STATUS_TONES[ticket.status]}>
-                            {t(`web.rick_s_${ticket.status}`)}
+                            {t(STATUS_LABELS[ticket.status])}
                           </Badge>
                           <Badge tone={IDENTITY_TONES[ticket.identity]}>
                             {t(`web.rick_i_${ticket.identity}`)}
@@ -354,25 +355,24 @@ function Conversation({
     },
     onSuccess: refresh,
     onError: (error) => {
-      setFault(faultText(error));
+      setFault(messageFor(error));
       void refresh();
     },
   });
   const act = (action: Parameters<typeof actOnRickpanelTicket>[1]) =>
     run.mutate(() => actOnRickpanelTicket(ticket.id, action));
   const send = () =>
-    run.mutate(
-      () =>
-        replyRickpanelTicket(ticket.id, text.trim(), key.current({ id: ticket.id, text })).then(
-          () => {
-            key.settle();
-            setText('');
-          },
-          (error: unknown) => {
-            key.settleOn(error);
-            throw error;
-          },
-        ),
+    run.mutate(() =>
+      replyRickpanelTicket(ticket.id, text.trim(), key.current({ id: ticket.id, text })).then(
+        () => {
+          key.settle();
+          setText('');
+        },
+        (error: unknown) => {
+          key.settleOn(error);
+          throw error;
+        },
+      ),
     );
   const recharge = () =>
     run.mutate(async () => {
@@ -413,7 +413,12 @@ function Conversation({
               {fill('web.rick_sync_error', { reason: syncReason(ticket.syncError) })}
             </Banner>
           )}
-          <div className="assistant-thread rick-thread" role="log" tabIndex={0} aria-label={t('web.rick_title')}>
+          <div
+            className="assistant-thread rick-thread"
+            role="log"
+            tabIndex={0}
+            aria-label={t('web.rick_title')}
+          >
             {detail.messages.map((message) => (
               <div
                 key={message.id}
@@ -511,7 +516,7 @@ function Conversation({
         <Card>
           <div className="stack">
             <div className="ops-actions">
-              <Badge tone={STATUS_TONES[ticket.status]}>{t(`web.rick_s_${ticket.status}`)}</Badge>
+              <Badge tone={STATUS_TONES[ticket.status]}>{t(STATUS_LABELS[ticket.status])}</Badge>
               <Badge tone={IDENTITY_TONES[ticket.identity]}>
                 {t(`web.rick_i_${ticket.identity}`)}
               </Badge>
@@ -769,13 +774,12 @@ function PanelSettings({
           {panel.lastSyncAt === null ? t('web.rick_never') : formatTimestamp(panel.lastSyncAt)}
         </p>
         {panel.lastError !== null && (
-          <Banner tone="warn">
-            {fill('web.rick_last_error', { reason: panel.lastError })}
-          </Banner>
+          <Banner tone="warn">{fill('web.rick_last_error', { reason: panel.lastError })}</Banner>
         )}
         {save.isError && (
           <Banner tone="danger" role="alert">
-            {faultText(save.error)}
+            {messageFor(save.error)}
+            <ErrorRef error={save.error} />
           </Banner>
         )}
         {mayConfigure && (
