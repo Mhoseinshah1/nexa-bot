@@ -1001,6 +1001,12 @@ describe('support operations: administrator to customer', () => {
     expect(all.map((r) => r.status).sort()).toEqual(['ACTIVE', 'RESOLVED']);
   });
 
+  it('J14b: our own code is never taken for private data, even when it is all digits', async () => {
+    const reply = await ask('#12345678 حل شد');
+    expect(reply.text).toContain('#12345678');
+    expect((await ask('شماره 09121234567 حل شد')).text).toContain('خصوصی');
+  });
+
   it('J16: an overdue incident offers its four answers, each with its own confirmation', async () => {
     await confirm(await ask('مولتی لوکیشن قطعه'));
     await db().execute(sql`UPDATE incidents SET support_audience =

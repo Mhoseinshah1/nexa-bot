@@ -449,7 +449,8 @@ export class OperationsAssistant {
       return this.help(scope, actor, store, memory, turn.text);
     // Private data never reaches the session, the rules or a provider.
     if (
-      detectSensitive(turn.text).length ||
+      // The eight characters of our own «#code» may all be digits. They are not a phone number.
+      detectSensitive(turn.text.replace(/#[0-9a-f]{8}(?![0-9a-z])/giu, ' ')).length ||
       /https?:|t\.me\/|[<>]|رمز عبور|کد ورود|توکن|لینک خصوصی/u.test(turn.text)
     )
       return {

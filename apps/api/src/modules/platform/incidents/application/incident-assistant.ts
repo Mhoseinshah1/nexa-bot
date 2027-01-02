@@ -409,7 +409,8 @@ export class IncidentAssistant {
     }
     await this.deps.guard.check(scope, actor, INCIDENTS_MANAGE);
     if (
-      detectSensitive(turn.text).length ||
+      // Our own «#code» may be eight digits. That is not private data.
+      detectSensitive(turn.text.replace(/#[0-9a-f]{8}(?![0-9a-z])/giu, ' ')).length ||
       /https?:|@|[<>]|رمز عبور|کد ورود|توکن|لینک خصوصی/u.test(turn.text)
     )
       return say('لطفاً مشکل را بدون اطلاعات خصوصی، لینک یا شناسهٔ مشتری توضیح دهید.');
