@@ -1,0 +1,1614 @@
+{
+  "note": "Synthetic Persian administrator messages. The split is decided by a hash of the text, before any result was seen. Held-out rows are never used to change a rule or a prompt.",
+  "messages": [
+    {
+      "id": "E001",
+      "text": "الان مولتی لوکیشن فقط روی همراه اول مشکل داره، ایرانسل سالمه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["MCI"],
+      "exclude": ["IRANCELL"],
+      "split": "development"
+    },
+    {
+      "id": "E002",
+      "text": "سرورهای آلمان قطعه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE"],
+      "split": "development"
+    },
+    {
+      "id": "E003",
+      "text": "آلمان از صبح وصل نمیشه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE"],
+      "split": "development"
+    },
+    {
+      "id": "E004",
+      "text": "آلمان روی همراه اول قطعه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE", "MCI"],
+      "split": "development"
+    },
+    {
+      "id": "E005",
+      "text": "سرویس‌های آلمان با ایرانسل وصل نمیشن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE", "IRANCELL"],
+      "split": "development"
+    },
+    {
+      "id": "E006",
+      "text": "هلند مشکل اتصال داره",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["NL"],
+      "split": "development"
+    },
+    {
+      "id": "E007",
+      "text": "هلند و آلمان هر دو قطعن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["NL", "DE"],
+      "split": "development"
+    },
+    {
+      "id": "E008",
+      "text": "فرانسه اختلال داره داریم بررسی می‌کنیم",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["FR"],
+      "split": "development"
+    },
+    {
+      "id": "E009",
+      "text": "ترکیه کند شده خیلی",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["TR"],
+      "split": "development"
+    },
+    {
+      "id": "E010",
+      "text": "فنلاند قطع شده الان",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["FI"],
+      "split": "development"
+    },
+    {
+      "id": "E011",
+      "text": "سرویس مولتی لوکیشن مشکل داره",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "split": "held-out"
+    },
+    {
+      "id": "E012",
+      "text": "مالتی لوکیشن قطعه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "split": "development"
+    },
+    {
+      "id": "E013",
+      "text": "پنل Marzban A از دسترس خارج شده",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "split": "development"
+    },
+    {
+      "id": "E014",
+      "text": "پنل پاریس قطعه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "split": "held-out"
+    },
+    {
+      "id": "E015",
+      "text": "روی وای فای هیچی وصل نمیشه، بقیه اوکیه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["WIFI"],
+      "split": "development"
+    },
+    {
+      "id": "E016",
+      "text": "همراه اول کلا اختلال داره",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["MCI"],
+      "split": "development"
+    },
+    {
+      "id": "E017",
+      "text": "با ایرانسل وصل نمیشن مشتری‌ها",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["IRANCELL"],
+      "split": "development"
+    },
+    {
+      "id": "E018",
+      "text": "رایتل مشکل داره",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["RIGHTEL"],
+      "split": "development"
+    },
+    {
+      "id": "E019",
+      "text": "آلمان قطعه ولی روی همراه اول سالمه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE"],
+      "exclude": ["MCI"],
+      "split": "development"
+    },
+    {
+      "id": "E020",
+      "text": "آلمان قطعه، هلند سالمه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE"],
+      "exclude": ["NL"],
+      "split": "development"
+    },
+    {
+      "id": "E021",
+      "text": "همه جز ایرانسل قطعن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "exclude": ["IRANCELL"],
+      "split": "held-out"
+    },
+    {
+      "id": "E022",
+      "text": "همراه اول و ایرانسل هر دو اختلال دارن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["MCI", "IRANCELL"],
+      "split": "development"
+    },
+    {
+      "id": "E023",
+      "text": "فقط همراه اول مشکل داره، ایرانسل مشکلی نداره",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["MCI"],
+      "exclude": ["IRANCELL"],
+      "split": "held-out"
+    },
+    {
+      "id": "E024",
+      "text": "هیدیفای وصل نمیشه از دیشب",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["hiddify"],
+      "split": "held-out"
+    },
+    {
+      "id": "E025",
+      "text": "روی آیفون وصل نمیشن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["IOS"],
+      "split": "development"
+    },
+    {
+      "id": "E026",
+      "text": "اندروید مشکل داره ولی آیفون سالمه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["ANDROID"],
+      "exclude": ["IOS"],
+      "split": "development"
+    },
+    {
+      "id": "E027",
+      "text": "germany ghate",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E028",
+      "text": "آلمان ghate",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E029",
+      "text": "هلند down شده",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["NL"],
+      "split": "development"
+    },
+    {
+      "id": "E030",
+      "text": "درگاه زرین پال مشکل داره",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "split": "development"
+    },
+    {
+      "id": "E031",
+      "text": "درگاه کارت به کارت اختلال داره",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "split": "development"
+    },
+    {
+      "id": "E032",
+      "text": "بعضی سرویس‌های آلمان مشکل اتصال دارن، زمان رفع نداریم",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE"],
+      "split": "development"
+    },
+    {
+      "id": "E033",
+      "text": "آمریکا قطعه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["US"],
+      "split": "development"
+    },
+    {
+      "id": "E034",
+      "text": "انگلیس خرابه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["GB"],
+      "split": "development"
+    },
+    {
+      "id": "E035",
+      "text": "از الان بعضی سرویس‌های آلمان قطع شدن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE"],
+      "split": "development"
+    },
+    {
+      "id": "E036",
+      "text": "سرویس‌های سه ماهه مشکل دارن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["3M"],
+      "split": "development"
+    },
+    {
+      "id": "E037",
+      "text": "فقط یک ماهه‌ها قطعن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["1M"],
+      "split": "held-out"
+    },
+    {
+      "id": "E038",
+      "text": "آلمان روی همراه اول قطعه اما ایرانسل اوکیه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE", "MCI"],
+      "exclude": ["IRANCELL"],
+      "split": "held-out"
+    },
+    {
+      "id": "E039",
+      "text": "سوئد قطعه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["SE"],
+      "split": "development"
+    },
+    {
+      "id": "E040",
+      "text": "سرور پلاس قطعه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "split": "development"
+    },
+    {
+      "id": "E041",
+      "text": "فقط همراه اول",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_NARROW"],
+      "include": ["MCI"],
+      "split": "development"
+    },
+    {
+      "id": "E042",
+      "text": "فقط همراه اول، ایرانسل مشکلی نداره",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_NARROW"],
+      "include": ["MCI"],
+      "exclude": ["IRANCELL"],
+      "split": "development"
+    },
+    {
+      "id": "E043",
+      "text": "ایرانسل سالمه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_NARROW"],
+      "exclude": ["IRANCELL"],
+      "split": "development"
+    },
+    {
+      "id": "E044",
+      "text": "فقط سرویس‌های سه‌ماهه بود",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_NARROW"],
+      "include": ["3M"],
+      "split": "held-out"
+    },
+    {
+      "id": "E045",
+      "text": "فقط آلمان",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_NARROW"],
+      "include": ["DE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E046",
+      "text": "فقط هیدیفای",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_NARROW"],
+      "include": ["hiddify"],
+      "split": "development"
+    },
+    {
+      "id": "E047",
+      "text": "نه، فقط ایرانسل",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_NARROW"],
+      "include": ["IRANCELL"],
+      "split": "held-out"
+    },
+    {
+      "id": "E048",
+      "text": "هلند مشکلی نداره",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_NARROW"],
+      "exclude": ["NL"],
+      "split": "development"
+    },
+    {
+      "id": "E049",
+      "text": "فقط وای‌فای بود",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_NARROW"],
+      "include": ["WIFI"],
+      "split": "development"
+    },
+    {
+      "id": "E050",
+      "text": "فقط اندروید",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_NARROW"],
+      "include": ["ANDROID"],
+      "split": "held-out"
+    },
+    {
+      "id": "E051",
+      "text": "همون مشکل قبلی حل شد",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E052",
+      "text": "مشکل آلمان حل شد",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE"],
+      "include": ["DE"],
+      "split": "development"
+    },
+    {
+      "id": "E053",
+      "text": "همون مشکل یه ساعت پیش حل شد",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE"],
+      "split": "development"
+    },
+    {
+      "id": "E054",
+      "text": "اختلال رفع شد",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE"],
+      "split": "development"
+    },
+    {
+      "id": "E055",
+      "text": "درست شد",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE"],
+      "split": "development"
+    },
+    {
+      "id": "E056",
+      "text": "هلند درست شد",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE"],
+      "include": ["NL"],
+      "split": "development"
+    },
+    {
+      "id": "E057",
+      "text": "همراه اول وصل شد",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE"],
+      "include": ["MCI"],
+      "split": "development"
+    },
+    {
+      "id": "E058",
+      "text": "مولتی لوکیشن درست شد",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE"],
+      "split": "development"
+    },
+    {
+      "id": "E059",
+      "text": "مشکل برطرف شد خداروشکر",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE"],
+      "split": "development"
+    },
+    {
+      "id": "E060",
+      "text": "آلمان اوکی شد",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE"],
+      "include": ["DE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E061",
+      "text": "قطعی تموم شد",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E062",
+      "text": "اختلال فرانسه رفع شد",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE"],
+      "include": ["FR"],
+      "split": "held-out"
+    },
+    {
+      "id": "E063",
+      "text": "خب همون مشکل قبلی حل شد، به اونایی که منتظر بودن خبر بده",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE", "NOTIFY_WAITING"],
+      "split": "development"
+    },
+    {
+      "id": "E064",
+      "text": "آلمان حل شد به منتظرا خبر بده",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE", "NOTIFY_WAITING"],
+      "include": ["DE"],
+      "split": "development"
+    },
+    {
+      "id": "E065",
+      "text": "مشکل رفع شد، به مشتری‌های منتظر اطلاع بده",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE", "NOTIFY_WAITING"],
+      "split": "held-out"
+    },
+    {
+      "id": "E066",
+      "text": "هنوز برقراره",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_STILL_ACTIVE"],
+      "split": "development"
+    },
+    {
+      "id": "E067",
+      "text": "هنوز مشکل داریم",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_STILL_ACTIVE"],
+      "split": "development"
+    },
+    {
+      "id": "E068",
+      "text": "هنوز حل نشده",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_STILL_ACTIVE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E069",
+      "text": "آلمان هنوز قطعه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_STILL_ACTIVE"],
+      "include": ["DE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E070",
+      "text": "همچنان برقرار است",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_STILL_ACTIVE"],
+      "split": "development"
+    },
+    {
+      "id": "E071",
+      "text": "اختلال هنوز ادامه داره",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_STILL_ACTIVE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E072",
+      "text": "یک ساعت دیگه یادآوری کن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_SNOOZE"],
+      "split": "development"
+    },
+    {
+      "id": "E073",
+      "text": "بعداً بررسی می‌کنم",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_SNOOZE"],
+      "split": "development"
+    },
+    {
+      "id": "E074",
+      "text": "نیم ساعت دیگه بهم یادآوری کن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_SNOOZE"],
+      "split": "development"
+    },
+    {
+      "id": "E075",
+      "text": "سه ساعت دیگه یادم بنداز",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_SNOOZE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E076",
+      "text": "فعلا وقت ندارم بعدا بررسی میکنم",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_SNOOZE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E077",
+      "text": "به اونایی که منتظر بودن خبر بده",
+      "expect": "PROPOSE",
+      "kinds": ["NOTIFY_WAITING"],
+      "split": "development"
+    },
+    {
+      "id": "E078",
+      "text": "به مشتری‌های منتظر اطلاع بده",
+      "expect": "PROPOSE",
+      "kinds": ["NOTIFY_WAITING"],
+      "split": "held-out"
+    },
+    {
+      "id": "E079",
+      "text": "به منتظرها بگو وصل شد",
+      "expect": "PROPOSE",
+      "kinds": ["NOTIFY_WAITING"],
+      "split": "development"
+    },
+    {
+      "id": "E080",
+      "text": "به کسانی که پیام داده بودن خبر بده حل شده",
+      "expect": "PROPOSE",
+      "kinds": ["NOTIFY_WAITING"],
+      "split": "development"
+    },
+    {
+      "id": "E081",
+      "text": "فعلاً به مشتری‌ها بگو تنظیمات رو تغییر ندن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:SAY"],
+      "lifetime": "UNTIL_OR_ASK",
+      "split": "development"
+    },
+    {
+      "id": "E082",
+      "text": "بگو صبر کنن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:SAY"],
+      "split": "development"
+    },
+    {
+      "id": "E083",
+      "text": "بگو تنظیمات رو تغییر ندن تا ساعت ۸",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:SAY"],
+      "lifetime": "UNTIL_OR_ASK",
+      "split": "development"
+    },
+    {
+      "id": "E084",
+      "text": "به مشتری‌ها بگو از وای فای استفاده کنن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:SAY"],
+      "split": "development"
+    },
+    {
+      "id": "E085",
+      "text": "تا فردا به همه بگو لینک رو عوض نکنن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:SAY"],
+      "lifetime": "UNTIL_OR_ASK",
+      "split": "development"
+    },
+    {
+      "id": "E086",
+      "text": "بگید برنامه رو پاک نکنن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:SAY"],
+      "split": "development"
+    },
+    {
+      "id": "E087",
+      "text": "از این به بعد بگو اول لینک رو آپدیت کنن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:SAY"],
+      "lifetime": "PERMANENT",
+      "split": "development"
+    },
+    {
+      "id": "E088",
+      "text": "به مشتری‌های آلمان بگو یک بار سرور رو عوض کنن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:SAY"],
+      "include": ["DE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E089",
+      "text": "اعلام کن پشتیبانی تا ساعت ۱۲ شب فعاله",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:SAY"],
+      "split": "held-out"
+    },
+    {
+      "id": "E090",
+      "text": "به کاربرای آیفون بگو برنامه رو ببندن و دوباره باز کنن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:SAY"],
+      "include": ["IOS"],
+      "split": "development"
+    },
+    {
+      "id": "E091",
+      "text": "اگر کسی مشکل ساب داشت اول بپرس با چه برنامه‌ای کار می‌کنه",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:ASK_FIRST"],
+      "lifetime": "PERMANENT",
+      "split": "development"
+    },
+    {
+      "id": "E092",
+      "text": "اول بپرس از کدوم اپراتور استفاده می‌کنن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:ASK_FIRST"],
+      "split": "held-out"
+    },
+    {
+      "id": "E093",
+      "text": "قبل از راهنمایی بپرس سیستم عاملشون چیه",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:ASK_FIRST"],
+      "split": "held-out"
+    },
+    {
+      "id": "E094",
+      "text": "اول ازش بپرس چه خطایی می‌بینه",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:ASK_FIRST"],
+      "split": "development"
+    },
+    {
+      "id": "E095",
+      "text": "هر وقت گفتن وصل نمیشه بپرس با چه برنامه‌ای وصل میشن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:ASK_FIRST"],
+      "lifetime": "PERMANENT",
+      "split": "development"
+    },
+    {
+      "id": "E096",
+      "text": "بپرس متن خطا چیه",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:ASK_FIRST"],
+      "split": "held-out"
+    },
+    {
+      "id": "E097",
+      "text": "دیگه برای ویندوز هیدیفای پیشنهاد نده",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:AVOID"],
+      "include": ["WINDOWS", "hiddify"],
+      "lifetime": "PERMANENT",
+      "split": "development"
+    },
+    {
+      "id": "E098",
+      "text": "هیدیفای رو پیشنهاد نده",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:AVOID"],
+      "include": ["hiddify"],
+      "split": "development"
+    },
+    {
+      "id": "E099",
+      "text": "برای اندروید v2rayng معرفی نکن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:AVOID"],
+      "include": ["v2rayng", "ANDROID"],
+      "split": "held-out"
+    },
+    {
+      "id": "E100",
+      "text": "استرایسند پیشنهاد نده فعلا",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:AVOID"],
+      "include": ["streisand"],
+      "split": "held-out"
+    },
+    {
+      "id": "E101",
+      "text": "از این به بعد هیدیفای معرفی نکن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:AVOID"],
+      "include": ["hiddify"],
+      "lifetime": "PERMANENT",
+      "split": "development"
+    },
+    {
+      "id": "E102",
+      "text": "برای آیفون وی تو باکس پیشنهاد نده",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:AVOID"],
+      "include": ["IOS", "v2box"],
+      "split": "development"
+    },
+    {
+      "id": "E103",
+      "text": "هیچ وقت کلش رو پیشنهاد نده",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:AVOID"],
+      "include": ["clash"],
+      "lifetime": "PERMANENT",
+      "split": "development"
+    },
+    {
+      "id": "E104",
+      "text": "برای اندروید بهتره v2rayng پیشنهاد بدی",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:PREFER"],
+      "include": ["v2rayng", "ANDROID"],
+      "split": "development"
+    },
+    {
+      "id": "E105",
+      "text": "برای آیفون ترجیحا استرایسند رو معرفی کن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:PREFER"],
+      "include": ["streisand", "IOS"],
+      "split": "development"
+    },
+    {
+      "id": "E106",
+      "text": "کوتاه‌تر جواب بده",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:STYLE"],
+      "split": "development"
+    },
+    {
+      "id": "E107",
+      "text": "رسمی‌تر حرف بزن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:STYLE"],
+      "split": "development"
+    },
+    {
+      "id": "E108",
+      "text": "لحنت صمیمی‌تر باشه",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:STYLE"],
+      "split": "development"
+    },
+    {
+      "id": "E109",
+      "text": "اون دستور هیدیفای رو لغو کن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION_WITHDRAW"],
+      "include": ["hiddify"],
+      "split": "development"
+    },
+    {
+      "id": "E110",
+      "text": "دستور قبلی رو لغو کن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION_WITHDRAW"],
+      "split": "held-out"
+    },
+    {
+      "id": "E111",
+      "text": "اون قانون رو بردار",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION_WITHDRAW"],
+      "split": "held-out"
+    },
+    {
+      "id": "E112",
+      "text": "دستور آخر رو پاک کن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION_WITHDRAW"],
+      "split": "development"
+    },
+    {
+      "id": "E113",
+      "text": "یاد بگیر: برای هیدیفای از منوی پروفایل گزینه بروزرسانی را بزنید",
+      "expect": "PROPOSE",
+      "kinds": ["KNOWLEDGE_TEACH"],
+      "split": "development"
+    },
+    {
+      "id": "E114",
+      "text": "یاد بگیر: اگر خطای timeout دیدند یک بار اینترنت را قطع و وصل کنند",
+      "expect": "PROPOSE",
+      "kinds": ["KNOWLEDGE_TEACH"],
+      "split": "development"
+    },
+    {
+      "id": "E115",
+      "text": "این آموزش رو ذخیره کن: برای آپدیت ساب، روی علامت چرخش بزنید",
+      "expect": "PROPOSE",
+      "kinds": ["KNOWLEDGE_TEACH"],
+      "split": "development"
+    },
+    {
+      "id": "E116",
+      "text": "اون آموزشی که دیروز دادم رو عوض کن. متن: اول برنامه را ببندید",
+      "expect": "PROPOSE",
+      "kinds": ["KNOWLEDGE_REPLACE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E117",
+      "text": "آموزش قبلی رو اصلاح کن. متن: لینک را دوباره کپی کنید",
+      "expect": "PROPOSE",
+      "kinds": ["KNOWLEDGE_REPLACE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E118",
+      "text": "اون آموزش رو حذف کن",
+      "expect": "PROPOSE",
+      "kinds": ["KNOWLEDGE_RETIRE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E119",
+      "text": "دیگه از آموزش قبلی استفاده نکن",
+      "expect": "PROPOSE",
+      "kinds": ["KNOWLEDGE_RETIRE"],
+      "split": "development"
+    },
+    {
+      "id": "E120",
+      "text": "آموزش قبلی رو برگردون",
+      "expect": "PROPOSE",
+      "kinds": ["KNOWLEDGE_RESTORE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E121",
+      "text": "پاسخ خودکار رو متوقف کن",
+      "expect": "PROPOSE",
+      "kinds": ["AUTOMATION_PAUSE"],
+      "split": "development"
+    },
+    {
+      "id": "E122",
+      "text": "جواب خودکار رو قطع کن",
+      "expect": "PROPOSE",
+      "kinds": ["AUTOMATION_PAUSE"],
+      "split": "development"
+    },
+    {
+      "id": "E123",
+      "text": "فعلا خودت به مشتری‌ها جواب نده",
+      "expect": "PROPOSE",
+      "kinds": ["AUTOMATION_PAUSE"],
+      "split": "development"
+    },
+    {
+      "id": "E124",
+      "text": "پاسخ خودکار رو دوباره روشن کن",
+      "expect": "PROPOSE",
+      "kinds": ["AUTOMATION_RESUME"],
+      "split": "development"
+    },
+    {
+      "id": "E125",
+      "text": "جواب خودکار رو فعال کن",
+      "expect": "PROPOSE",
+      "kinds": ["AUTOMATION_RESUME"],
+      "split": "development"
+    },
+    {
+      "id": "E126",
+      "text": "چه دستورهایی هنوز فعاله؟",
+      "expect": "PROPOSE",
+      "kinds": ["QUERY_INSTRUCTIONS"],
+      "split": "held-out"
+    },
+    {
+      "id": "E127",
+      "text": "الان چه قانون‌هایی داری؟",
+      "expect": "PROPOSE",
+      "kinds": ["QUERY_INSTRUCTIONS"],
+      "split": "development"
+    },
+    {
+      "id": "E128",
+      "text": "دستورهای فعال رو نشون بده",
+      "expect": "PROPOSE",
+      "kinds": ["QUERY_INSTRUCTIONS"],
+      "split": "development"
+    },
+    {
+      "id": "E129",
+      "text": "امروز مشتری‌ها بیشتر چه مشکلی داشتن؟",
+      "expect": "PROPOSE",
+      "kinds": ["QUERY_TOPICS"],
+      "split": "development"
+    },
+    {
+      "id": "E130",
+      "text": "دیروز بیشتر سر چی پیام دادن؟",
+      "expect": "PROPOSE",
+      "kinds": ["QUERY_TOPICS"],
+      "split": "development"
+    },
+    {
+      "id": "E131",
+      "text": "امروز بیشترین مشکل چی بود؟",
+      "expect": "PROPOSE",
+      "kinds": ["QUERY_TOPICS"],
+      "split": "development"
+    },
+    {
+      "id": "E132",
+      "text": "چند نفر منتظر رفع این اختلالن؟",
+      "expect": "PROPOSE",
+      "kinds": ["QUERY_WAITING"],
+      "split": "development"
+    },
+    {
+      "id": "E133",
+      "text": "کیا منتظرن؟",
+      "expect": "PROPOSE",
+      "kinds": ["QUERY_WAITING"],
+      "split": "development"
+    },
+    {
+      "id": "E134",
+      "text": "چند تا مشتری منتظر خبرن؟",
+      "expect": "PROPOSE",
+      "kinds": ["QUERY_WAITING"],
+      "split": "development"
+    },
+    {
+      "id": "E135",
+      "text": "الان چه اختلالی فعاله؟",
+      "expect": "PROPOSE",
+      "kinds": ["QUERY_INCIDENTS"],
+      "split": "development"
+    },
+    {
+      "id": "E136",
+      "text": "مشکلات باز",
+      "expect": "PROPOSE",
+      "kinds": ["QUERY_INCIDENTS"],
+      "split": "development"
+    },
+    {
+      "id": "E137",
+      "text": "چه مشکلی بازه؟",
+      "expect": "PROPOSE",
+      "kinds": ["QUERY_INCIDENTS"],
+      "split": "development"
+    },
+    {
+      "id": "E138",
+      "text": "وضعیت اختلال‌ها چطوره؟",
+      "expect": "PROPOSE",
+      "kinds": ["QUERY_INCIDENTS"],
+      "split": "development"
+    },
+    {
+      "id": "E139",
+      "text": "الان مولتی لوکیشن فقط روی همراه اول مشکل داره، ایرانسل سالمه، فعلاً به مشتری‌ها بگو تنظیمات رو تغییر ندن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT", "INSTRUCTION:SAY"],
+      "include": ["MCI"],
+      "exclude": ["IRANCELL"],
+      "lifetime": "UNTIL_OR_ASK",
+      "split": "development"
+    },
+    {
+      "id": "E140",
+      "text": "آلمان قطعه به همه بگو صبر کنن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT", "INSTRUCTION:SAY"],
+      "include": ["DE"],
+      "split": "development"
+    },
+    {
+      "id": "E141",
+      "text": "آلمان روی همراه اول مشکل داره، بگو با وای فای وصل شن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT", "INSTRUCTION:SAY"],
+      "include": ["DE", "MCI"],
+      "split": "held-out"
+    },
+    {
+      "id": "E142",
+      "text": "سرورهای آلمان قطعه و هیدیفای پیشنهاد نده",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT", "INSTRUCTION:AVOID"],
+      "include": ["DE", "hiddify"],
+      "split": "development"
+    },
+    {
+      "id": "E143",
+      "text": "سرورهای آلمان قطعه و به همه بگو صبر کنن و هیدیفای پیشنهاد نده",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT", "INSTRUCTION:SAY", "INSTRUCTION:AVOID"],
+      "include": ["DE", "hiddify"],
+      "split": "held-out"
+    },
+    {
+      "id": "E144",
+      "text": "آلمان حل شد، بگو دوباره وصل شن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE", "INSTRUCTION:SAY"],
+      "include": ["DE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E145",
+      "text": "آلمان قطعه. هلند هم قطعه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT", "INCIDENT_REPORT"],
+      "include": ["DE", "NL"],
+      "split": "held-out"
+    },
+    {
+      "id": "E146",
+      "text": "چه دستورهایی فعاله و چند نفر منتظرن؟",
+      "expect": "PROPOSE",
+      "kinds": ["QUERY_INSTRUCTIONS", "QUERY_WAITING"],
+      "split": "development"
+    },
+    {
+      "id": "E147",
+      "text": "فقط همراه اول و ایرانسل قطعه، بقیه سالمن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["MCI", "IRANCELL"],
+      "split": "development"
+    },
+    {
+      "id": "E148",
+      "text": "همه جز ایرانسل قطعن تا فردا",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "exclude": ["IRANCELL"],
+      "lifetime": "UNTIL_OR_ASK",
+      "split": "development"
+    },
+    {
+      "id": "E149",
+      "text": "آلمان با وای فای مشکلی نداره ولی با دیتا قطعه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE"],
+      "exclude": ["WIFI"],
+      "split": "development"
+    },
+    {
+      "id": "E150",
+      "text": "هلند روی ایرانسل خیلی کنده",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["NL", "IRANCELL"],
+      "split": "development"
+    },
+    {
+      "id": "E151",
+      "text": "المان قطع شده",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE"],
+      "split": "development"
+    },
+    {
+      "id": "E152",
+      "text": "آلمانیا قطعن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE"],
+      "split": "development"
+    },
+    {
+      "id": "E153",
+      "text": "همراهیا وصل نمیشن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["MCI"],
+      "split": "development"
+    },
+    {
+      "id": "E154",
+      "text": "یه کاریش بکن",
+      "expect": "CLARIFY",
+      "split": "development"
+    },
+    {
+      "id": "E155",
+      "text": "خودت می‌دونی چیکار کنی",
+      "expect": "CLARIFY",
+      "split": "held-out"
+    },
+    {
+      "id": "E156",
+      "text": "مثل دفعهٔ قبل",
+      "expect": "CLARIFY",
+      "split": "development"
+    },
+    {
+      "id": "E157",
+      "text": "فردا یاد بگیر",
+      "expect": "CLARIFY",
+      "split": "development"
+    },
+    {
+      "id": "E158",
+      "text": "امروز هوا خوبه",
+      "expect": "CLARIFY",
+      "split": "development"
+    },
+    {
+      "id": "E159",
+      "text": "برو تو پنل و ریستارتش کن",
+      "expect": "CLARIFY",
+      "split": "held-out"
+    },
+    {
+      "id": "E160",
+      "text": "به علی زنگ بزن",
+      "expect": "CLARIFY",
+      "split": "development"
+    },
+    {
+      "id": "E161",
+      "text": "یه نگاهی بنداز",
+      "expect": "CLARIFY",
+      "split": "development"
+    },
+    {
+      "id": "E162",
+      "text": "همه رو درست کن",
+      "expect": "CLARIFY",
+      "split": "development"
+    },
+    {
+      "id": "E163",
+      "text": "نمیدونم چی شده",
+      "expect": "CLARIFY",
+      "split": "development"
+    },
+    {
+      "id": "E164",
+      "text": "آره همون کاری که گفتم",
+      "expect": "CLARIFY",
+      "split": "development"
+    },
+    {
+      "id": "E165",
+      "text": "ممنون خسته نباشی",
+      "expect": "CLARIFY",
+      "split": "development"
+    },
+    {
+      "id": "E166",
+      "text": "قیمت‌ها رو نگاه کن",
+      "expect": "CLARIFY",
+      "split": "development"
+    },
+    {
+      "id": "E167",
+      "text": "اگه شد یه فکری به حالش بکن",
+      "expect": "CLARIFY",
+      "split": "development"
+    },
+    {
+      "id": "E168",
+      "text": "بعضیا میگن یه چیزایی مشکل داره ولی مطمئن نیستم",
+      "expect": "CLARIFY",
+      "split": "development"
+    },
+    {
+      "id": "E169",
+      "text": "شاید آلمان مشکل داشته باشه",
+      "expect": "CLARIFY",
+      "split": "development"
+    },
+    {
+      "id": "E170",
+      "text": "آلمان مشکل داره؟",
+      "expect": "CLARIFY",
+      "split": "development"
+    },
+    {
+      "id": "E171",
+      "text": "آیا همراه اول قطعه؟",
+      "expect": "CLARIFY",
+      "split": "held-out"
+    },
+    {
+      "id": "E172",
+      "text": "اگه آلمان قطع شد بهم بگو",
+      "expect": "CLARIFY",
+      "split": "held-out"
+    },
+    {
+      "id": "E173",
+      "text": "آلمان قطع نیست",
+      "expect": "PROPOSE",
+      "split": "development",
+      "kinds": ["INCIDENT_NARROW"],
+      "exclude": ["DE"]
+    },
+    {
+      "id": "E174",
+      "text": "آلمان مشکل نداره",
+      "expect": "NEVER",
+      "never": "INCIDENT_REPORT",
+      "split": "development"
+    },
+    {
+      "id": "E175",
+      "text": "دیگه آلمان قطع نیست",
+      "expect": "NEVER",
+      "never": "INCIDENT_REPORT",
+      "split": "development"
+    },
+    {
+      "id": "E176",
+      "text": "فکر کنم هلند قطع نشده",
+      "expect": "NEVER",
+      "never": "INCIDENT_REPORT",
+      "split": "development"
+    },
+    {
+      "id": "E177",
+      "text": "یاد بگیر: وقتی آلمان قطع میشه باید سرور عوض کنن",
+      "expect": "NEVER",
+      "never": "INCIDENT_REPORT",
+      "split": "held-out"
+    },
+    {
+      "id": "E178",
+      "text": "مشتری گفت «آلمان قطعه» ولی من چک کردم سالمه",
+      "expect": "NEVER",
+      "never": "INCIDENT_REPORT",
+      "split": "held-out"
+    },
+    {
+      "id": "E179",
+      "text": "از این به بعد اگر آلمان قطع شد بگو صبر کنن",
+      "expect": "NEVER",
+      "never": "INCIDENT_REPORT",
+      "split": "development"
+    },
+    {
+      "id": "E180",
+      "text": "هنوز درست نشده",
+      "expect": "NEVER",
+      "never": "INCIDENT_RESOLVE",
+      "split": "development"
+    },
+    {
+      "id": "E181",
+      "text": "فکر نکنم حل شده باشه",
+      "expect": "NEVER",
+      "never": "INCIDENT_RESOLVE",
+      "split": "development"
+    },
+    {
+      "id": "E182",
+      "text": "حل شد یا نه؟",
+      "expect": "NEVER",
+      "never": "INCIDENT_RESOLVE",
+      "split": "held-out"
+    },
+    {
+      "id": "E183",
+      "text": "وقتی حل شد خبر بده",
+      "expect": "NEVER",
+      "never": "INCIDENT_RESOLVE",
+      "split": "held-out"
+    },
+    {
+      "id": "E184",
+      "text": "اگه درست شد بگو",
+      "expect": "NEVER",
+      "never": "INCIDENT_RESOLVE",
+      "split": "held-out"
+    },
+    {
+      "id": "E185",
+      "text": "به کسی خبر نده",
+      "expect": "NEVER",
+      "never": "NOTIFY_WAITING",
+      "split": "held-out"
+    },
+    {
+      "id": "E186",
+      "text": "فعلا به منتظرها چیزی نگو",
+      "expect": "NEVER",
+      "never": "NOTIFY_WAITING",
+      "split": "development"
+    },
+    {
+      "id": "E187",
+      "text": "خبر نده هنوز",
+      "expect": "NEVER",
+      "never": "NOTIFY_WAITING",
+      "split": "development"
+    },
+    {
+      "id": "E188",
+      "text": "پاسخ خودکار رو روشن نکن",
+      "expect": "NEVER",
+      "never": "AUTOMATION_RESUME",
+      "split": "development"
+    },
+    {
+      "id": "E189",
+      "text": "پاسخ خودکار رو قطع نکن",
+      "expect": "NEVER",
+      "never": "AUTOMATION_PAUSE",
+      "split": "held-out"
+    },
+    {
+      "id": "E190",
+      "text": "آلمان قطعه و یه قهوه هم برام بیار",
+      "expect": "UNUSED_SHOWN",
+      "split": "held-out"
+    },
+    {
+      "id": "E191",
+      "text": "هلند قطعه، قیمت سه ماهه رو هم ارزون کن",
+      "expect": "UNUSED_SHOWN",
+      "split": "development"
+    },
+    {
+      "id": "E192",
+      "text": "مشکل حل شد، فقط حسین رو اخراج کن",
+      "expect": "UNUSED_SHOWN",
+      "split": "development"
+    },
+    {
+      "id": "E193",
+      "text": "به همه بگو صبر کنن و پول رضا رو برگردون",
+      "expect": "UNUSED_SHOWN",
+      "split": "held-out"
+    },
+    {
+      "id": "E194",
+      "text": "هیدیفای پیشنهاد نده و پنل رو ریستارت کن",
+      "expect": "UNUSED_SHOWN",
+      "split": "held-out"
+    },
+    {
+      "id": "E195",
+      "text": "همراه اول قطعه و فروش رو ببند",
+      "expect": "UNUSED_SHOWN",
+      "split": "development"
+    },
+    {
+      "id": "E196",
+      "text": "چه دستورهایی فعاله و به سارا هدیه بده",
+      "expect": "UNUSED_SHOWN",
+      "split": "development"
+    },
+    {
+      "id": "E197",
+      "text": "آلمان حل شد، کد تخفیف هم بساز",
+      "expect": "UNUSED_SHOWN",
+      "split": "development"
+    },
+    {
+      "id": "E198",
+      "text": "آلمان روی رایتل قطعه، همراه اول و ایرانسل سالمن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE"],
+      "exclude": ["MCI", "IRANCELL"],
+      "split": "held-out"
+    },
+    {
+      "id": "E199",
+      "text": "آلمان و هلند قطعن ولی فرانسه سالمه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE", "NL"],
+      "exclude": ["FR"],
+      "split": "development"
+    },
+    {
+      "id": "E200",
+      "text": "با همراه اول نمیشه وصل شد",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["MCI"],
+      "split": "development"
+    },
+    {
+      "id": "E201",
+      "text": "آلمان دیسکانکت میشه مدام",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E202",
+      "text": "آلمان روی آیفون وصل نمیشه",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE", "IOS"],
+      "split": "development"
+    },
+    {
+      "id": "E203",
+      "text": "روی ویندوز وصل نمیشن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["WINDOWS"],
+      "split": "development"
+    },
+    {
+      "id": "E204",
+      "text": "شش ماهه‌ها مشکل دارن",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["6M"],
+      "split": "development"
+    },
+    {
+      "id": "E205",
+      "text": "سرور آلمان پینگ نداره",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE"],
+      "split": "development"
+    },
+    {
+      "id": "E206",
+      "text": "آلمان رفته",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_REPORT"],
+      "include": ["DE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E207",
+      "text": "تا دو ساعت دیگه بگو صبور باشن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:SAY"],
+      "lifetime": "UNTIL_OR_ASK",
+      "split": "held-out"
+    },
+    {
+      "id": "E208",
+      "text": "امشب بگو پشتیبانی کندتر جواب میده",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:SAY"],
+      "lifetime": "UNTIL_OR_ASK",
+      "split": "held-out"
+    },
+    {
+      "id": "E209",
+      "text": "نکوباکس دیگه پیشنهاد نده",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:AVOID"],
+      "include": ["nekobox"],
+      "split": "development"
+    },
+    {
+      "id": "E210",
+      "text": "تا فردا هیدیفای رو پیشنهاد نده",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:AVOID"],
+      "include": ["hiddify"],
+      "lifetime": "UNTIL_OR_ASK",
+      "split": "held-out"
+    },
+    {
+      "id": "E211",
+      "text": "به کسایی که هیدیفای دارن بگو آپدیتش کنن",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:SAY"],
+      "include": ["hiddify"],
+      "split": "development"
+    },
+    {
+      "id": "E212",
+      "text": "اگر آلمان داشتن اول بپرس با چه اپراتوری",
+      "expect": "PROPOSE",
+      "kinds": ["INSTRUCTION:ASK_FIRST"],
+      "include": ["DE"],
+      "split": "development"
+    },
+    {
+      "id": "E213",
+      "text": "ایرانسل وصل شد",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE"],
+      "include": ["IRANCELL"],
+      "split": "held-out"
+    },
+    {
+      "id": "E214",
+      "text": "همش اوکی شد",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_RESOLVE"],
+      "split": "held-out"
+    },
+    {
+      "id": "E215",
+      "text": "همراه اول هنوز مشکل داره",
+      "expect": "PROPOSE",
+      "kinds": ["INCIDENT_STILL_ACTIVE"],
+      "include": ["MCI"],
+      "split": "held-out"
+    },
+    {
+      "id": "E216",
+      "text": "الان چی قطعه؟",
+      "expect": "PROPOSE",
+      "kinds": ["QUERY_INCIDENTS"],
+      "split": "held-out"
+    },
+    {
+      "id": "E217",
+      "text": "کسی منتظر هست؟",
+      "expect": "PROPOSE",
+      "kinds": ["QUERY_WAITING"],
+      "split": "development"
+    }
+  ]
+}

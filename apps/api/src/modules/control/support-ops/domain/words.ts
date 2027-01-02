@@ -69,7 +69,12 @@ const PLATFORM_WORDS: readonly [RegExp, (typeof KNOWLEDGE_PLATFORMS)[number]][] 
   [/ایفون|ایپد|اپل|ای ?او ?اس|(?:^| )ios|iphone/u, 'IOS'],
 ];
 
-export function scopeWords(text: string): OpsScopeWords {
+/** «آلمانیا»، «همراهی‌ها»: the people of a place or an operator, for finding its name only. */
+const stems = (text: string) =>
+  text.replace(/(\p{L}{4,}?)(?:\u200c?ی?\u200c?ها|یا)(?=\s|$)/gu, '$1');
+
+export function scopeWords(typed: string): OpsScopeWords {
+  const text = `${typed} ${stems(typed)}`;
   const q = fold(text);
   const known = answerScope(text);
   const platforms = PLATFORM_WORDS.filter(([p]) => p.test(q)).map(([, code]) => code as string);

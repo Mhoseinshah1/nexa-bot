@@ -24,13 +24,18 @@ const FILLER =
   /^(?:خب|خوب|سلام|درود|ممنون|مرسی|باشه|اوکی|بله|ok|لطفا|ببین|راستی|خسته نباشی|خسته نباشید|دمت گرم|هی|اهان|اره)(?: (?:خب|سلام|لطفا|ممنون))*$/u;
 const LEAD = /^(?:خب|خوب|سلام|باشه|اوکی|راستی|ببین|لطفا|پس|بعد|بعدش|ولی|اما|البته|و)\s+/u;
 const TROUBLE =
-  /مشکل|قطع|اختلال|وصل نمی|وصل نیست|کار نمی|خراب|کند شده|کندی|پایین|داون|down|moshkel|ghat|دیسکانکت|disconnect/u;
+  /مشکل|قطع|اختلال|وصل نمی|وصل نیست|کار نمی|خراب|کند شده|کندی|پایین|داون|down|moshkel|ghat|دیسکانکت|disconnect|از دسترس خارج|پینگ ندار|(?:^| )کنده(?= |$)|نمی ?ش\S* وصل/u;
 const HEALTHY =
-  /سالم|مشکلی? ندار|مشکلی نیست|اوکیه|اوکی است|درسته|وصله|خوبه|قطع نیست|کار میکنه|کار می کنه|کار میکند/u;
+  /سالم|مشکلی? ندار|مشکلی نیست|اوکیه|اوکی است|درسته|وصله|خوبه|قطع نیست|قطع نشد|کار میکنه|کار می کنه|کار میکند/u;
 const SOLVED =
   /حل شد|رفع شد|درست شد|برطرف شد|اوکی شد|وصل شد|حلش کرد|رفعش کرد|hal shod|dorost shod/u;
 const NOT_SOLVED =
-  /(?:حل|رفع|درست|برطرف) نشد|هنوز (?:مشکل|قطع|اختلال|برقرار|هست|ادامه|باز)|ادامه داره|ادامه دارد/u;
+  /همچنان (?:برقرار|مشکل|قطع|اختلال)|(?:حل|رفع|درست|برطرف) نشد|هنوز (?:مشکل|قطع|اختلال|برقرار|هست|ادامه|باز)|ادامه داره|ادامه دارد/u;
+/** A guess is not a report. It is handed back as unread, so the administrator decides. */
+const UNSURE =
+  /(?:^| )(?:شاید|احتمالا|ممکنه|فکر (?:کنم|نکنم|میکنم)|گمونم|به نظرم|مطمئن نیستم)(?= |$)/u;
+/** An order at the end of a clause: whatever it is, it is not a piece of an outage's scope. */
+const ORDER = /(?:^| )(?:کن|بده|بزن|ببند|بردار|بفرست|بساز|بیار|برگردون|برگردان)$/u;
 const SAME =
   /(?:^| )(?:همون|همان|همین|قبلی|قبلیه|اون مشکل|ان مشکل|اون اختلال|مشکل دیروز|مشکل صبح)(?= |$)/u;
 const ONLY = /(?:^| )(?:فقط|صرفا|تنها)(?= |$)/u;
@@ -43,7 +48,17 @@ export function clausesOf(text: string): Clause[] {
     const clean = raw.trim();
     if (clean) out.push({ raw: clean, q: fold(clean) });
   };
-  for (const part of text.split(/[،,؛;\n]+|(?<=[.!؟?])\s+|\.(?=\s|$)|\s+(?:ولی|اما|بعدش)\s+/u)) {
+  // «آلمان قطعه به همه بگو …»: spoken without a pause, and still two requests.
+  const spoken = (part: string) => {
+    const at = part.search(
+      /\s+به\s+(?:همه|منتظر|مشتری|اونا|اون\u200cها|کسایی|کسانی)\S*\s.*(?:بگو|بگید|بگین|خبر بده|اطلاع بده)/u,
+    );
+    return at > 0 && kindOf(fold(part.slice(0, at))) !== null
+      ? [part.slice(0, at), part.slice(at)]
+      : [part];
+  };
+  const parts = text.split(/[،,؛;\n]+|(?<=[.!؟?])\s+|\.(?=\s|$)|\s+(?:ولی|اما|بعدش)\s+/u);
+  for (const part of parts.flatMap((one) => (one ? spoken(one) : []))) {
     if (!part) continue;
     let rest = part;
     for (;;) {
@@ -51,7 +66,7 @@ export function clausesOf(text: string): Clause[] {
       for (const m of rest.matchAll(/\s+و\s+/gu)) {
         const left = rest.slice(0, m.index);
         const right = rest.slice(m.index + m[0].length);
-        if (standsAlone(fold(left)) && standsAlone(fold(right))) {
+        if (standsAlone(fold(left)) && (standsAlone(fold(right)) || ordersElse(left, right))) {
           cut = m.index;
           push(left);
           rest = right;
@@ -64,6 +79,9 @@ export function clausesOf(text: string): Clause[] {
   }
   return out;
 }
+/** «… و فروش رو ببند»: another order. «بگو ببندن و باز کنن» is still one sentence to say. */
+const ordersElse = (left: string, right: string) =>
+  ORDER.test(fold(right)) && !(instructionKind(fold(left)) === 'SAY' && !/ن$/u.test(fold(left)));
 const standsAlone = (q: string) => kindOf(q) !== null || healthy(q);
 /** «با چه برنامه‌ای کار می‌کنه» is a question to ask, not a report that something works. */
 const healthy = (q: string) => HEALTHY.test(q) && !SOLVED.test(q) && instructionKind(q) === null;
@@ -89,8 +107,11 @@ function kindOf(q: string): OpsRequestKind | null {
   if (/(?:پاسخ|جواب)(?: های?)? ?(?:خودکار|اتوماتیک|ربات|دستیار)|دستیار|ربات/u.test(q)) {
     if (/متوقف کن|قطع کن|خاموش کن|نگه دار|نگهدار|استاپ|جواب نده/u.test(q))
       return 'AUTOMATION_PAUSE';
-    if (/ادامه بده|روشن کن|دوباره (?:شروع|فعال)|از سر بگیر/u.test(q)) return 'AUTOMATION_RESUME';
+    if (/ادامه بده|روشن کن|(?:^| )فعال کن|دوباره (?:شروع|فعال)|از سر بگیر/u.test(q))
+      return 'AUTOMATION_RESUME';
   }
+  if (/(?:^| )خودت .{0,24}جواب نده/u.test(q)) return 'AUTOMATION_PAUSE';
+  if (/منتظر\S* (?:.{0,12} )?بگو/u.test(q)) return 'NOTIFY_WAITING';
   if (
     /(?:دستور|قانون|قاعده|اون چیزی|متن).*(?:لغو کن|بردار|حذف کن|پاک کن|دیگه لازم نیست|تموم کن)|(?:لغو|بردار).*(?:دستور|قانون)/u.test(
       q,
@@ -120,8 +141,9 @@ function kindOf(q: string): OpsRequestKind | null {
     )
   )
     return 'INCIDENT_SNOOZE';
+  if (UNSURE.test(q)) return null;
   if (NOT_SOLVED.test(q)) return 'INCIDENT_STILL_ACTIVE';
-  if (SOLVED.test(q)) return 'INCIDENT_RESOLVE';
+  if (SOLVED.test(q) && !/نمی ?ش\S* وصل/u.test(q)) return 'INCIDENT_RESOLVE';
   if (TROUBLE.test(q) && !healthy(q)) return 'INCIDENT_REPORT';
   return null;
 }
@@ -136,10 +158,16 @@ function instructionKind(q: string): SupportInstructionKind | null {
   )
     return 'AVOID';
   if (
-    /ترجیح (?:بده|بدید)|اول .{0,40}(?:پیشنهاد|معرفی) (?:بده|کن)|بیشتر .{0,40}پیشنهاد بده/u.test(q)
+    /ترجیح (?:بده|بدید)|(?:بهتره|ترجیحا) .{0,40}(?:پیشنهاد|معرفی)|اول .{0,40}(?:پیشنهاد|معرفی) (?:بده|کن)|بیشتر .{0,40}پیشنهاد بده/u.test(
+      q,
+    )
   )
     return 'PREFER';
-  if (/لحن|رسمی (?:باش|جواب|حرف)|صمیمی(?:تر)? (?:باش|جواب)|کوتاه(?:تر)? جواب|مودب/u.test(q))
+  if (
+    /لحن|رسمی(?: ?تر)? (?:باش|جواب|حرف)|صمیمی(?: ?تر)? (?:باش|جواب|حرف)|کوتاه(?: ?تر)? جواب|مودب/u.test(
+      q,
+    )
+  )
     return 'STYLE';
   if (/(?:^| )(?:بگو|بگید|بگین|اعلام کن|بنویس)(?= |$)/u.test(q)) return 'SAY';
   return null;
@@ -232,6 +260,14 @@ function withoutLifetime(raw: string): string {
       '',
     );
 }
+/** Who a «بگو» is for: the words before it, or the «به …» that directly follows it. */
+function audienceOf(raw: string): string {
+  const [, before = '', after = ''] =
+    /^(.*?)(?:^|\s)(?:بگو|بگید|بگین|اعلام کن|بنویس)(?:\s+(.*))?$/su.exec(raw) ?? [];
+  return [before, /^(?:به|برای)\s+(?:\S+\s+){1,4}/u.exec(after)?.[0] ?? ''].join(' ');
+}
+const onlyHealthy = (r: OpsRequest) => !hasScope(r.include) && !r.names && hasScope(r.exclude);
+
 function instructionTopics(q: string): string[] {
   const out: string[] = [];
   if (/ساب(?:سکریپشن)?(?= |$)|لینک|اشتراک/u.test(q)) out.push('SUBSCRIPTION_UPDATE');
@@ -290,6 +326,10 @@ export function interpretByRules(text: string, now: Date, zone: string): OpsInte
       continue;
     }
     let kind = kindOf(q);
+    if (kind === null && (UNSURE.test(q) || ORDER.test(q))) {
+      unused.push(source.raw);
+      continue;
+    }
     if (kind === 'INCIDENT_REPORT' && ONLY.test(q) && SAME.test(q)) kind = 'INCIDENT_NARROW';
     if (kind === null && ONLY.test(q) && (hasScope(scope) || nameWords(q))) {
       if (previousIncident && previousIncident.kind !== 'INCIDENT_RESOLVE') {
@@ -309,7 +349,8 @@ export function interpretByRules(text: string, now: Date, zone: string): OpsInte
         patch({ ...last, spans: [...last.spans, source.raw], lifetime: life });
         continue;
       }
-      if ((hasScope(scope) || q.includes('#')) && last) {
+      // Words beside the scope mean something else was asked. They are shown, never absorbed.
+      if (((hasScope(scope) && !stripScope(nameWords(q))) || q.includes('#')) && last) {
         patch({
           ...last,
           spans: [...last.spans, source.raw],
@@ -336,7 +377,10 @@ export function interpretByRules(text: string, now: Date, zone: string): OpsInte
       continue;
     }
     const [inclusive, exclusive] = splitExcept(raw);
-    const include = scopeWords(inclusive);
+    // What customers are told is not who is told: «بگو از وای‌فای …» is for everyone.
+    const include = scopeWords(
+      kind === 'INSTRUCTION' && instructionKind(q) === 'SAY' ? audienceOf(inclusive) : inclusive,
+    );
     const exclude = exclusive ? scopeWords(exclusive) : NO_SCOPE;
     const request: OpsRequest = {
       ...blank(kind, source.raw),
@@ -388,6 +432,21 @@ export function interpretByRules(text: string, now: Date, zone: string): OpsInte
     }
     if (kind === 'INCIDENT_REPORT' && SAME.test(q) && /برگشت|عود|دوباره/u.test(q)) {
       requests.push(request);
+      continue;
+    }
+    // «ایرانسل سالمه، مولتی قطعه»: what was healthy first is an exception to what follows.
+    if (kind === 'INCIDENT_REPORT' && last?.kind === 'INCIDENT_NARROW' && onlyHealthy(last)) {
+      requests.pop();
+      if (last.exclude.countries.length && last.exclude.networks.length) {
+        // «آلمان با وای‌فای خوبه ولی با دیتا قطعه» names one place as both well and broken.
+        unused.push(...last.spans, source.raw);
+        continue;
+      }
+      requests.push({
+        ...request,
+        spans: [...last.spans, ...request.spans],
+        exclude: mergeScope(request.exclude, last.exclude),
+      });
       continue;
     }
     requests.push(request);
