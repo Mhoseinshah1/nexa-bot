@@ -239,9 +239,9 @@ export function readingFrom(
       (v) =>
         !placed('countries').has(v) &&
         !requests.some((r) =>
-          scopeWords(`${r.names} ${r.excludedNames} ${r.instruction?.text ?? ''}`).countries.includes(
-            v,
-          ),
+          scopeWords(
+            `${r.names} ${r.excludedNames} ${r.instruction?.text ?? ''}`,
+          ).countries.includes(v),
         ),
     ),
     networks: named.networks.filter((v) => !placed('networks').has(v)),

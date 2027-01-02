@@ -265,9 +265,9 @@ export class SupportContextBuilder {
         ? options.query
         : (options.query ?? []).map((part) => part.text).join('\n'));
     // A rule is applied to what may be read before it is applied to what may be said.
-    const permitted = (rules: readonly ActiveRule[]) => {
+    const permitted = (rules: readonly ActiveRule[], services: RuleSubject['services']) => {
       const kept = selected.entries.flatMap((entry, index) =>
-        allowedByRules(entry, rules, said) ? [index] : [],
+        allowedByRules(entry, rules, { text: said, services }) ? [index] : [],
       );
       return {
         knowledge: kept.map((at, index): SupportContextKnowledge => ({
@@ -281,7 +281,7 @@ export class SupportContextBuilder {
 
     if (customer === null) {
       const rules = (await this.deps.reader.activeRules?.(scope, now)) ?? [];
-      const { knowledge, versions } = permitted(rules);
+      const { knowledge, versions } = permitted(rules, []);
       const catalogue = await this.catalogueFor(scope, null, [], now);
       return this.finish(
         {
@@ -345,7 +345,7 @@ export class SupportContextBuilder {
       // L4: over ALL of the customer's services, not the page shown — the recent ones only.
       this.deps.reader.anyUnreconciledService(scope, customer.id, reviewSince),
     ]);
-    const { knowledge, versions } = permitted(evidence.rules);
+    const { knowledge, versions } = permitted(evidence.rules, evidence.services);
     const [cards, catalogue, presentation] = await Promise.all([
       services.length === 0
         ? Promise.resolve([] as readonly SupportServiceCardFact[])
@@ -617,6 +617,7 @@ export class SupportContextBuilder {
   ): Promise<{
     incidents: readonly SupportIncidentFact[];
     rules: readonly ActiveRule[];
+    services: RuleSubject['services'];
     snapshot?: IncidentSnapshot;
     reply?: SupportAiDecision;
     care?: SupportCare;
@@ -624,6 +625,7 @@ export class SupportContextBuilder {
     if (!this.deps.reader.incidentEvidence)
       return {
         rules: [],
+        services: [],
         incidents: await this.deps.reader.activeIncidentNotices(
           scope,
           customerId,
@@ -640,7 +642,9 @@ export class SupportContextBuilder {
     const current = selection.facts[0];
     const linked =
       current && !current.resolved && !selection.isPayment
-        ? rules.filter((r) => r.kind === 'SAY' && r.incidentId === current.id)
+        ? rules.filter(
+            (r) => r.kind === 'SAY' && r.incidentId === current.id && ruleApplies(r, subject),
+          )
         : [];
     const lines = [...new Set([...linked.map((r) => r.body), ...sayLines(rules, subject)])].filter(
       (line) => !unsafeIncidentText(line) && !current?.message.includes(line),
@@ -652,6 +656,7 @@ export class SupportContextBuilder {
       (selection.facts[0]?.resolved != null || !unsafeIncidentText(reply.replyText));
     return {
       rules,
+      services: input.services,
       snapshot: this.snapshot(scope, customerId, filter, selection, rules),
       ...(safe ? { reply } : {}),
       care: careOf({ rules, subject, selection }),
@@ -840,7 +845,7 @@ function careOf(input: {
     rules: rules.filter((r) => ruleApplies(r, subject)).map((r) => r.id),
     briefing: ruleBriefing(rules, subject),
     askFirst: (ownLines) => firstQuestion(rules, subject, ownLines),
-    violates: (reply) => violatedRule(reply, rules, subject.text) !== null,
+    violates: (reply) => violatedRule(reply, rules, subject) !== null,
   };
 }
 

@@ -46,6 +46,8 @@ export type OpsOperation =
       readonly version: number;
       readonly action: 'STILL_ACTIVE' | 'SNOOZE';
       readonly minutes: number;
+      /** When it was previewed, so a repeated confirmation is exactly the same request. */
+      readonly at: string;
     }
   | { readonly op: 'INSTRUCTION_CREATE'; readonly draft: InstructionDraft }
   | { readonly op: 'INSTRUCTION_WITHDRAW'; readonly id: string; readonly version: number }

@@ -126,7 +126,12 @@ export class DrizzleIncidentCareRepository {
   /** Whether an overdue notice still describes an open incident nobody confirmed since. */
   async intakeStillOpen(
     scope: TenantContext,
-    input: { readonly ticketMessageId?: string; readonly conversationId?: string },
+    input: {
+      readonly ticketMessageId?: string;
+      readonly conversationId?: string;
+      /** When the handoff was written. An older intake is about another notice. */
+      readonly since?: Date;
+    },
     tx: TransactionScope,
   ): Promise<boolean> {
     const result = await this.exec(tx).execute(sql`
@@ -135,7 +140,8 @@ export class DrizzleIncidentCareRepository {
        WHERE w.tenant_id=${requireTenantId(scope)} AND w.intake_at IS NOT NULL
          AND ${
            input.ticketMessageId === undefined
-             ? sql`w.channel='BUSINESS' AND w.thread_id=${input.conversationId ?? null}`
+             ? sql`w.channel='BUSINESS' AND w.thread_id=${input.conversationId ?? null}
+                AND w.intake_at >= ${input.since ?? new Date(0)}::timestamptz - interval '1 second'`
              : sql`w.ticket_message_id=${input.ticketMessageId}`
          }
        ORDER BY w.intake_at DESC LIMIT 1`);
@@ -399,8 +405,12 @@ export class DrizzleIncidentCareRepository {
     return row ?? null;
   }
 
-  async followupsOf(scope: TenantContext, incidentId: string): Promise<readonly FollowupRow[]> {
-    return this.db
+  async followupsOf(
+    scope: TenantContext,
+    incidentId: string,
+    tx?: unknown,
+  ): Promise<readonly FollowupRow[]> {
+    return this.exec(tx)
       .select()
       .from(incidentFollowups)
       .where(
@@ -446,6 +456,17 @@ export class DrizzleIncidentCareRepository {
       )
       .orderBy(asc(incidentFollowups.approvedAt))
       .limit(5);
+  }
+
+  /** Batches that ended while some messages were already with a lane: their outcome still counts. */
+  async endedUnsettled(scope: TenantContext): Promise<readonly string[]> {
+    const result = await this.db.execute(sql`
+      SELECT f.id FROM incident_followups f
+       WHERE f.tenant_id=${requireTenantId(scope)} AND f.state IN ('CANCELLED','STOPPED','EXPIRED')
+         AND EXISTS (SELECT 1 FROM incident_followup_recipients x WHERE x.tenant_id=f.tenant_id
+                        AND x.followup_id=f.id AND x.state='QUEUED')
+       ORDER BY f.finished_at LIMIT 5`);
+    return (result.rows as { id: string }[]).map((r) => r.id);
   }
 
   async results(scope: TenantContext, followupId: string, tx?: unknown) {
@@ -518,16 +539,21 @@ export class DrizzleIncidentCareRepository {
   async settleDelivered(scope: TenantContext, followupId: string, now: Date, tx: TransactionScope) {
     await this.exec(tx).execute(sql`
       UPDATE incident_followup_recipients q SET updated_at=${now}, state=d.next,
-             reason=CASE WHEN d.next='SUPPRESSED' THEN 'INCIDENT_CHANGED' ELSE q.reason END
+             reason=CASE WHEN d.next='SUPPRESSED' THEN d.why ELSE q.reason END
         FROM (SELECT x.id, CASE coalesce(o.state, r.state, n.state)
                 WHEN 'DELIVERED' THEN 'SENT' WHEN 'SENT' THEN 'SENT'
                 WHEN 'UNCONFIRMED' THEN 'UNKNOWN' WHEN 'UNKNOWN' THEN 'UNKNOWN'
                 WHEN 'FAILED' THEN 'FAILED'
-                WHEN 'SUPERSEDED' THEN 'SUPPRESSED' WHEN 'DROPPED' THEN 'SUPPRESSED' END AS next
+                WHEN 'SUPERSEDED' THEN 'SUPPRESSED' WHEN 'DROPPED' THEN 'SUPPRESSED'
+                -- Written in the ticket, and no lane ever took it to the customer's chat.
+                ELSE CASE WHEN x.ticket_message_id IS NOT NULL AND r.id IS NULL AND n.id IS NULL
+                           AND x.updated_at < ${now}::timestamptz - interval '10 minutes' THEN 'UNKNOWN' END
+                END AS next, coalesce(f.stop_reason, 'INCIDENT_CHANGED') AS why
               FROM incident_followup_recipients x
               LEFT JOIN business_outbound_messages o ON o.tenant_id=x.tenant_id AND o.id=x.outbound_id
               LEFT JOIN rickpanel_ticket_messages r ON r.tenant_id=x.tenant_id AND r.ticket_message_id=x.ticket_message_id
               LEFT JOIN customer_notifications n ON n.tenant_id=x.tenant_id AND n.kind='TICKET_REPLY' AND n.subject_id=x.ticket_message_id
+              JOIN incident_followups f ON f.tenant_id=x.tenant_id AND f.id=x.followup_id
              WHERE x.tenant_id=${requireTenantId(scope)} AND x.followup_id=${followupId} AND x.state='QUEUED') d
        WHERE q.tenant_id=${requireTenantId(scope)} AND q.id=d.id AND d.next IS NOT NULL`);
   }

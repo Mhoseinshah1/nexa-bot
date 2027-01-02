@@ -28,6 +28,7 @@ export const WEB_FA_SUPPORT_AI = {
   'web.ops_budget': 'بودجهٔ مدل مدیر',
   'web.ops_budget_day': 'امروز',
   'web.ops_budget_month': '۳۰ روز اخیر',
+  'web.ops_shadow': 'برداشت یکسان مدل و قواعد',
   'web.ops_budget_warning':
     'بیش از ۸۰ درصد بودجهٔ مدل مدیر مصرف شده است. با تمام شدن آن، دستیار با قاعده‌های ثابت جواب می‌دهد.',
   'web.ops_rules_only': 'پیام‌ها با قاعده‌های ثابت خوانده می‌شوند و مدلی صدا زده نمی‌شود.',
@@ -197,6 +198,7 @@ export const WEB_FA_SUPPORT_AI = {
   'web.rick_empty_hint': 'بعد از روشن‌کردن همگام‌سازی، تیکت‌های مشتری‌ها این‌جا می‌آید.',
   'web.rick_none': 'پنل ریک‌پنل فعالی در این فروشگاه نیست.',
   'web.rick_filter_all': 'همه',
+  'web.rick_filter_panel': 'پنل',
   'web.rick_filter_open': 'باز',
   'web.rick_filter_waiting': 'منتظر پاسخ',
   'web.rick_filter_attention': 'نیاز به بررسی',
@@ -316,6 +318,9 @@ export const WEB_FA_SUPPORT_AI = {
   'web.setting_ops_support_admin_ai_enabled': 'مدل هوشمند برای پیام‌های مدیر',
   'web.setting_ops_support_admin_ai_enabled_desc':
     'جمله‌های پیچیدهٔ مدیر با مدل خوانده می‌شود. پیش از ارسال به مدل، اطلاعات خصوصی در خود نکسا کنار گذاشته می‌شود و هر تغییری تأیید می‌خواهد.',
+  'web.setting_ops_support_admin_ai_shadow_enabled': 'مقایسهٔ آزمایشی مدل با قواعد ثابت',
+  'web.setting_ops_support_admin_ai_shadow_enabled_desc':
+    'پیام‌هایی را که قواعد ثابت فهمیده‌اند، مدل هم می‌خواند و فقط نتیجه مقایسه می‌شود. پاسخی داده نمی‌شود، کاری انجام نمی‌شود و هزینه‌اش از همان سقف‌ها کم می‌شود.',
   'web.setting_ops_support_admin_ai_daily_micros': 'سقف روزانهٔ مدل مدیر',
   'web.setting_ops_support_admin_ai_daily_micros_desc':
     'به میلیونیم دلار؛ ۱۰۰۰۰۰۰ یعنی یک دلار در روز. جدا از بودجهٔ پاسخ به مشتری است.',

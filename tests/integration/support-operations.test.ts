@@ -899,4 +899,192 @@ describe('support operations: administrator to customer', () => {
     expect(heard('780091')).toBe(1);
     expect(heard('780092')).toBe(0);
   });
+
+  // --- found by the independent review ------------------------------------------------------
+
+  async function location(label: string): Promise<string> {
+    const id = c().ids.uuid();
+    await db().execute(sql`
+      INSERT INTO service_locations (id, tenant_id, panel_id, location_key, label, is_initial, enabled)
+      VALUES (${id}, ${tenantA.tenantId}, ${panelId}, ${'loc-' + id.slice(-6)}, ${label}, false, false)`);
+    return id;
+  }
+
+  it('J10: an exclusion is applied or asked about, and never only printed', async () => {
+    await location('آلمان');
+    const panel = await ask('پنل Paris قطعه به جز مولتی لوکیشن');
+    expect(panel.proposal).toBeUndefined();
+    expect(panel.text).toContain('مولتی لوکیشن');
+    const country = await ask('مولتی لوکیشن قطعه به جز آلمان');
+    expect(country.proposal).toBeUndefined();
+    const unknown = await ask('مولتی لوکیشن قطعه به جز زعفران');
+    expect(unknown.proposal).toBeUndefined();
+    expect(unknown.text).toContain('زعفران');
+    // Two products exclude each other, so this one is exact.
+    const exact = await ask('مولتی لوکیشن قطعه به جز آلمان ویژه');
+    expect(exact.preview?.[0]?.excluded.join()).toContain('آلمان ویژه');
+    expect(exact.preview?.[0]?.included.join()).not.toContain('آلمان ویژه');
+  });
+
+  it('J11: a plan length narrows or asks, and a correction never leaves the incident', async () => {
+    await location('آلمان');
+    const quarterly = await product('ویژه سه‌ماهه', 90);
+    const first = await ask('سرویس سه ماهه آلمان قطعه');
+    expect(first.proposal).toBeUndefined();
+    expect(first.choices!.map((o) => o.label).join()).toContain('ویژه سه‌ماهه');
+    await confirm(await ask('لوکیشن آلمان قطعه'));
+    const narrower = await ask('فقط سرویس‌های سه‌ماهه بود');
+    expect(narrower.proposal).toBeUndefined();
+    expect(narrower.text).toContain('مشتری‌های دیگری');
+    const chosen = await ask('-', owner, narrower.choices![0]!.id);
+    await confirm(chosen);
+    expect(await rows(sql`SELECT kind, ref FROM incident_targets`)).toEqual([
+      { kind: 'PRODUCT', ref: quarterly },
+    ]);
+  });
+
+  it('J12: a rule keeps the product it was said for and what it excludes', async () => {
+    const scoped = await ask('برای مولتی لوکیشن دیگه هیدیفای پیشنهاد نده');
+    expect(scoped.preview?.[0]?.included.join()).toContain('مولتی لوکیشن');
+    await confirm(scoped);
+    expect(
+      await rows(sql`SELECT scope->'targets'->0->>'ref' AS ref FROM support_instructions`),
+    ).toEqual([{ ref: multi }]);
+    const inside = await customer('780101', multi);
+    const outside = await customer('780102', single);
+    const breaks = async (id: string) =>
+      (
+        await c().supportContext.build(tenantA, id as UserId, { query: 'چی نصب کنم؟' })
+      ).care?.violates('هیدیفای را نصب کنید');
+    expect(await breaks(inside)).toBe(true);
+    expect(await breaks(outside)).toBe(false);
+
+    const except = await ask('تا فردا به همه به جز ایرانسل بگو تنظیمات رو تغییر ندن');
+    expect(except.preview?.[0]?.included.join()).not.toContain('ایرانسل');
+    expect(except.preview?.[0]?.included.join()).toContain('همراه اول');
+    const impossible = await ask('تا فردا به همه به جز مولتی لوکیشن بگو تنظیمات رو تغییر ندن');
+    expect(impossible.proposal).toBeUndefined();
+    const missing = await ask('برای زعفران طلایی دیگه هیدیفای پیشنهاد نده');
+    expect(missing.proposal).toBeUndefined();
+    expect(missing.choices!.map((o) => o.label)).toContain('برای همهٔ گفت‌وگوها');
+  });
+
+  it('J13: updating the same incident keeps the sentence said beside it', async () => {
+    await confirm(await ask('مولتی لوکیشن قطعه'));
+    const overlap = await ask('مولتی لوکیشن قطعه، به مشتری‌ها بگو تنظیمات رو تغییر ندن');
+    const update = overlap.choices!.find((o) => o.label.includes('به‌روزرسانی'))!;
+    await confirm(await ask('-', owner, update.id));
+    expect(await incidents()).toHaveLength(1);
+    expect(await rows(sql`SELECT kind, lifetime, state FROM support_instructions`)).toEqual([
+      { kind: 'SAY', lifetime: 'INCIDENT', state: 'ACTIVE' },
+    ]);
+  });
+
+  it('J14: naming another place never picks the only open incident', async () => {
+    await confirm(await ask('مولتی لوکیشن قطعه'));
+    const wrong = await ask('آلمان ویژه حل شد');
+    expect(wrong.proposal).toBeUndefined();
+    expect(wrong.text).toContain('نیست');
+    const right = await ask('مولتی لوکیشن حل شد');
+    expect(right.proposal).toBeDefined();
+  });
+
+  it('J15: a recurrence opens a new record like the resolved one', async () => {
+    await confirm(await ask('مولتی لوکیشن روی همراه اول قطعه'));
+    await confirm(await ask('حل شد'));
+    const again = await ask('همون مشکل برگشت');
+    expect(again.preview?.[0]?.included).toEqual(expect.arrayContaining(['همراه اول']));
+    await confirm(again);
+    const all = await rows<{ status: string }>(
+      sql`SELECT status FROM incidents ORDER BY created_at, id`,
+    );
+    expect(all.map((r) => r.status).sort()).toEqual(['ACTIVE', 'RESOLVED']);
+  });
+
+  it('J16: an overdue incident offers its four answers, each with its own confirmation', async () => {
+    await confirm(await ask('مولتی لوکیشن قطعه'));
+    await db().execute(sql`UPDATE incidents SET support_audience =
+      jsonb_set(support_audience, '{reviewAt}', to_jsonb(${new Date(Date.now() - 300_000).toISOString()}::text))`);
+    const due = await ask('مشکلات باز رو نشون بده', onTelegram);
+    const labels = due.choices!.map((o) => o.label);
+    expect(labels).toEqual(
+      expect.arrayContaining([
+        'هنوز برقرار است',
+        'حل شد',
+        'ویرایش اطلاعات',
+        'یک ساعت دیگر بررسی می‌کنم',
+      ]),
+    );
+    const press = async (label: string) => {
+      const list = await ask('مشکلات باز رو نشون بده', onTelegram);
+      return ask('-', onTelegram, list.choices!.find((o) => o.label === label)!.id);
+    };
+    expect((await press('سه ساعت دیگر بررسی می‌کنم')).preview?.[0]?.title).toContain(
+      'یادآوری دیرتر',
+    );
+    expect((await press('ویرایش اطلاعات')).text).toContain('متن: …');
+    expect((await press('حل شد')).preview?.[0]?.title).toContain('ثبت رفع');
+    await confirm(await press('هنوز برقرار است'), onTelegram);
+    expect((await ask('مشکلات باز رو نشون بده', onTelegram)).choices).toBeUndefined();
+  });
+
+  it('J17: two taps are one confirmation, and a confirmation that died is finished once', async () => {
+    const preview = await ask('مولتی لوکیشن قطعه، به مشتری‌ها بگو تنظیمات رو تغییر ندن');
+    const both = await Promise.allSettled([confirm(preview), confirm(preview)]);
+    expect(both.filter((r) => r.status === 'fulfilled').length).toBeGreaterThanOrEqual(1);
+    expect(await incidents()).toHaveLength(1);
+    expect(await rows(sql`SELECT state FROM support_proposals`)).toEqual([{ state: 'CONFIRMED' }]);
+    // The process died after the change and before the answer was stored.
+    await db().execute(sql`UPDATE support_proposals
+      SET state='APPLYING', result=NULL, decided_at=date_trunc('second', now())-interval '2 minutes'`);
+    expect((await confirm(preview)).text).toContain('ثبت شد');
+    expect(await incidents()).toHaveLength(1);
+    expect(await rows(sql`SELECT count(*)::int AS n FROM support_instructions`)).toEqual([
+      { n: 1 },
+    ]);
+    await db().execute(sql`UPDATE support_proposals
+      SET state='APPLYING', result=NULL, decided_at=date_trunc('second', now())-interval '2 hours'`);
+    await expect(confirm(preview)).rejects.toThrow();
+  });
+
+  it('J18: a preview too long for Telegram cannot be approved there, by button or by word', async () => {
+    const long = await ask(
+      'یاد بگیر: ' + 'برای اتصال برنامه را باز کنید و لینک را وارد کنید. '.repeat(28),
+      onTelegram,
+    );
+    expect(long.proposal).toBeDefined();
+    const title = 'برای اتصال برنامه را باز کنید و لینک را وارد کنید';
+    await confirm(long, onTelegram);
+    const body = 'متن کامل تازه برای اتصال در این برنامه نوشته شده است. '.repeat(50);
+    await db().execute(sql`UPDATE support_knowledge_articles SET body=${body}`);
+    const edit = await ask(
+      `اموزش ${title} رو عوض کن. متن: ${'گام تازه برای اتصال. '.repeat(60)}`,
+      onTelegram,
+    );
+    expect(edit.proposal).toBeUndefined();
+    expect(edit.text).toContain('پنل وب');
+    expect((await ask('تایید', onTelegram)).text).not.toContain('ثبت شد');
+  });
+
+  it('J19: a cancelled follow-up settles what was already queued, and frees those who got nothing', async () => {
+    const id = await resolvedFor(['780111', '780112']);
+    const view = await c().incidentFollowups.preview(tenantA, owner, id, null);
+    await c().incidentFollowups.approve(tenantA, owner, view.id, { idempotencyKey: key() });
+    await c().incidentFollowups.pass(tenantA);
+    const parallel = await c()
+      .incidentFollowups.preview(tenantA, owner, id, null)
+      .catch(() => null);
+    if (parallel && parallel.recipients)
+      await expect(
+        c().incidentFollowups.approve(tenantA, owner, parallel.id, { idempotencyKey: key() }),
+      ).rejects.toMatchObject({ kind: 'CONFLICT' });
+    await c().incidentFollowups.cancel(tenantA, owner, view.id);
+    await c().businessOutboundLoop.tick();
+    await c().incidentFollowups.pass(tenantA);
+    const done = await c().incidentFollowups.get(tenantA, owner, view.id);
+    expect(done.results).toMatchObject({ queued: 0, sent: 0, suppressed: 2 });
+    expect(heard('780111') + heard('780112')).toBe(0);
+    const next = await c().incidentFollowups.preview(tenantA, owner, id, null);
+    expect(next.recipients).toBe(2);
+  });
 });

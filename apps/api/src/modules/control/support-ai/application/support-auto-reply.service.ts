@@ -464,7 +464,7 @@ export interface SupportAutoReplyServiceDeps {
   /** Records who an incident reached and hands an overdue one to staff. */
   readonly care?: IncidentCareService;
   /** The owner's automatic emergency recharge. Absent, or off for the panel: never asked. */
-  readonly emergency?: Pick<EmergencyRechargeService, 'forComplaint'>;
+  readonly emergency?: Pick<EmergencyRechargeService, 'forComplaint' | 'told'>;
   readonly imageNotes?: Pick<
     DrizzleSupportAiImageNoteRepository,
     'record' | 'readReusable' | 'sourceIsCurrent' | 'reserveTransfer'
@@ -954,8 +954,8 @@ export class SupportAutoReplyService {
           null,
           null,
         );
-      if (grant?.state === 'CONFIRMED' && grant.customerText !== null)
-        return this.enqueue(
+      if (grant?.state === 'CONFIRMED' && grant.customerText !== null) {
+        const result = await this.enqueue(
           scope,
           job,
           confirmedDecision(grant.customerText, 'REPLY'),
@@ -963,6 +963,9 @@ export class SupportAutoReplyService {
           { knownAliases: new Set(), knownKnowledgeAliases: new Set() },
           since,
         );
+        if (result === 'sent') await this.deps.emergency.told(thread.scope, thread);
+        return result;
+      }
     }
     // The subscription's own state first: an expired service is never answered with an outage.
     if (care?.account && trigger?.kind === 'TEXT' && !asksPaymentStatus) {

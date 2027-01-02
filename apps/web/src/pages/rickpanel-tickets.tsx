@@ -138,8 +138,16 @@ export function RickpanelInboxPage({
   const search = route.query.get('search') ?? '';
   const [draft, setDraft] = useState(search);
   const [cursor, setCursor] = useState<string | null>(null);
+  const panels = useQuery({
+    queryKey: ['rickpanel-support-panels'],
+    queryFn: fetchRickpanelSupportPanels,
+    staleTime: 60_000,
+    enabled: !denied,
+  });
+  const panel = panels.data?.panels.find((one) => one.panelId === route.query.get('panel'));
   const params = new URLSearchParams({
     ...(status === null ? {} : { status }),
+    ...(panel === undefined ? {} : { panelId: panel.panelId }),
     ...(search === '' ? {} : { search }),
     ...(cursor === null ? {} : { cursor }),
   });
@@ -185,6 +193,25 @@ export function RickpanelInboxPage({
                   {t('web.users_search_apply')}
                 </Button>
               </form>
+              {(panels.data?.panels.length ?? 0) > 1 && (
+                <Field label={t('web.rick_filter_panel')} htmlFor="rick-panel">
+                  <Select
+                    id="rick-panel"
+                    value={panel?.panelId ?? ''}
+                    onChange={(event) => {
+                      setCursor(null);
+                      setQuery(route, 'panel', event.target.value || null);
+                    }}
+                  >
+                    <option value="">{t('web.rick_filter_all')}</option>
+                    {panels.data?.panels.map((one) => (
+                      <option key={one.panelId} value={one.panelId}>
+                        {one.panelName}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
               <FilterChips label={t('web.rick_status')}>
                 <FilterChip pressed={status === null} onClick={() => pick(null)}>
                   {t('web.rick_filter_all')}

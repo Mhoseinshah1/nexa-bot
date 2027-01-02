@@ -58,6 +58,12 @@ describe('administrator reading by an opted-in model (mocked)', () => {
       idempotencyKey: key('setting'),
     } as never);
   }
+  const price = async () =>
+    (
+      await rows<{ id: string }>(
+        sql`SELECT id FROM support_ai_model_prices WHERE model=${MODEL} ORDER BY effective_from DESC`,
+      )
+    )[0]!.id;
   /** Answers in order, each recorded as a run the way the chain records one. */
   function model(...answers: { outcome: SupportAiOutcome; cost: bigint | null }[]) {
     let at = 0;
@@ -69,9 +75,10 @@ describe('administrator reading by an opted-in model (mocked)', () => {
       at += 1;
       await db().execute(sql`
         INSERT INTO support_ai_runs (id, tenant_id, operation, provider, model, attempt_index,
-                                     latency_ms, outcome, est_cost_micros, route, created_at)
+                                     latency_ms, outcome, est_cost_micros, price_id, route, created_at)
         VALUES (${c().ids.uuid()}, ${tenantA.tenantId}, ${input.operation}, 'OPENAI', ${MODEL}, 0, 5,
-                ${answer.outcome.outcome}, ${answer.cost === null ? null : answer.cost.toString()}, 'PRIMARY', now())`);
+                ${answer.outcome.outcome}, ${answer.cost === null ? null : answer.cost.toString()},
+                ${answer.cost === null ? null : await price()}, 'PRIMARY', now())`);
       return { outcome: answer.outcome, attempts: [] };
     }) as never);
   }
@@ -123,7 +130,7 @@ describe('administrator reading by an opted-in model (mocked)', () => {
       expectedVersion: view.version === 0 ? null : view.version,
       config: {
         ...view.config,
-        mode: 'ASSIST',
+        mode: 'ASSIST_ONLY',
         primary: { provider: 'OPENAI', model: MODEL },
       },
     } as never);
@@ -186,11 +193,10 @@ describe('administrator reading by an opted-in model (mocked)', () => {
     await setting('support.ops.admin_ai_enabled', true);
     const spy = model({ outcome: { outcome: 'TIMEOUT' }, cost: null });
     await ask();
+    const held = (await reserved()).reserved;
     await pass();
     expect(spy).toHaveBeenCalledTimes(1);
-    const timedOut = await reserved();
-    expect(timedOut.state).toBe('FAILED');
-    expect(timedOut.cost).toBe(timedOut.reserved);
+    expect(await reserved()).toEqual({ state: 'FAILED', reserved: '0', cost: held });
     vi.restoreAllMocks();
     model({ outcome: { outcome: 'AUTH_FAILED', quota: false, code: 'x' }, cost: null });
     await ask();
@@ -205,10 +211,10 @@ describe('administrator reading by an opted-in model (mocked)', () => {
     await db().execute(sql`
       UPDATE support_admin_interpretations
          SET state='RUNNING', attempts=1, claimed_until=now()-interval '1 minute'`);
+    const held = (await reserved()).reserved;
     await pass();
     expect(spy).not.toHaveBeenCalled();
-    const row = await reserved();
-    expect(row.cost).toBe(row.reserved);
+    expect((await reserved()).cost).toBe(held);
     expect(
       (await c().adminInterpretations.result(tenantA, KEY(owner), pending!))?.reply?.text,
     ).toContain('با قواعد ثابت بررسی شد');
@@ -216,7 +222,7 @@ describe('administrator reading by an opted-in model (mocked)', () => {
 
   it('stops at the daily ceiling before any call, and the chat keeps working', async () => {
     await setting('support.ops.admin_ai_enabled', true);
-    await setting('support.ops.admin_ai_daily_micros', 20_000);
+    await setting('support.ops.admin_ai_daily_micros', 25_000);
     const spy = model(ok([request()]));
     const replies = [];
     for (let i = 0; i < 4; i += 1) replies.push(await ask());
@@ -250,5 +256,53 @@ describe('administrator reading by an opted-in model (mocked)', () => {
     const reply = (await c().adminInterpretations.result(tenantA, KEY(owner), pending!))?.reply;
     expect(reply?.proposal).toBeUndefined();
     expect(reply?.text).toContain('دسترسی شما');
+  });
+
+  it('compares in the shadow without answering, proposing or acting', async () => {
+    await setting('support.ops.admin_ai_enabled', true);
+    await setting('support.ops.admin_ai_shadow_enabled', true);
+    const spy = model(
+      ok([request({ spans: ['آلمان قطعه'], include: { ...none, countries: ['DE'] } })]),
+      ok([
+        request({
+          spans: ['آلمان قطعه'],
+          include: { ...none, countries: ['DE'] },
+          kind: 'INCIDENT_RESOLVE',
+        }),
+      ]),
+    );
+    for (let i = 0; i < 2; i += 1) {
+      const reply = await ask('آلمان قطعه');
+      expect(reply.pending).toBeUndefined();
+      expect(reply.proposal).toBeDefined();
+      await pass();
+    }
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect((await c().adminInterpretations.budget(tenantA))?.shadow).toEqual({
+      compared: 2,
+      agreed: 1,
+    });
+    const [row] = await rows<{ id: string }>(sql`SELECT id FROM support_admin_interpretations`);
+    expect(await c().adminInterpretations.result(tenantA, KEY(owner), row!.id)).toBeNull();
+    expect(await rows(sql`SELECT id FROM support_proposals`)).toHaveLength(2);
+  });
+
+  it('tells the operations log once when a ceiling passes 80 %', async () => {
+    await setting('support.ops.admin_ai_enabled', true);
+    await ask();
+    const one = Number((await reserved()).reserved);
+    await db().execute(sql`DELETE FROM support_admin_interpretations`);
+    await setting('support.ops.admin_ai_daily_micros', one * 3);
+    for (let i = 0; i < 2; i += 1) {
+      await ask();
+      model({ ...ok([request()]), cost: BigInt(Math.round(one * 1.25)) });
+      await pass();
+      vi.restoreAllMocks();
+    }
+    expect(
+      await rows(
+        sql`SELECT occurrence_count FROM operational_events WHERE code='support_ops.admin_ai_budget_warning'`,
+      ),
+    ).toHaveLength(1);
   });
 });

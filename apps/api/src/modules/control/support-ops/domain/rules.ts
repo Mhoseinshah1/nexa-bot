@@ -86,7 +86,12 @@ const standsAlone = (q: string) => kindOf(q) !== null || healthy(q);
 /** «با چه برنامه‌ای کار می‌کنه» is a question to ask, not a report that something works. */
 const healthy = (q: string) => HEALTHY.test(q) && !SOLVED.test(q) && instructionKind(q) === null;
 
+/** «همون مشکل برگشت»، «#a1b2 را دوباره باز کن»: the same outage again, as a new record. */
+export const RECURS = /(?:^| )(?:برگشت|برگشته|عود کرد\S*|دوباره|reopen)(?= |$)/u;
+const REOPEN = /(?:^| )(?:reopen|دوباره بازش? کن|باز دوباره|از نو بازش? کن)(?= |$)/u;
+
 function kindOf(q: string): OpsRequestKind | null {
+  if (REOPEN.test(q)) return 'INCIDENT_REPORT';
   const asks =
     /[؟?]|(?:^| )(?:چه|چند|کدوم|کدام|چیا|ایا)(?= |$)|(?:نشون|نشان) بده|لیست|بگو (?:چند|چه|کدوم)/u.test(
       q,
@@ -266,6 +271,17 @@ function audienceOf(raw: string): string {
     /^(.*?)(?:^|\s)(?:بگو|بگید|بگین|اعلام کن|بنویس)(?:\s+(.*))?$/su.exec(raw) ?? [];
   return [before, /^(?:به|برای)\s+(?:\S+\s+){1,4}/u.exec(after)?.[0] ?? ''].join(' ');
 }
+/** Whom a rule is for: «به مشتری‌های X بگو …», «برای X دیگه … پیشنهاد نده». */
+function ruleFor(q: string, raw: string): string {
+  if (instructionKind(q) === 'SAY') return fold(audienceOf(raw)).replace(AUDIENCE, ' ');
+  const who =
+    /(?:^| )(?:برای|واسه) (.+?)(?= (?:دیگه|دیگر|اول|قبلش|همیشه|فعلا|اصلا|پیشنهاد|معرفی|توصیه|بیشتر|لحن|رسمی|کوتاه|بپرس|نگو)(?: |$)|$)/u.exec(
+      fold(raw),
+    )?.[1] ?? '';
+  return who.replace(AUDIENCE, ' ');
+}
+const AUDIENCE =
+  /(?<=^| )(?:به|مشتری\S*|اونا\S*|اون ها|اونهایی|کسایی|کسانی|هرکی|هر کی|منتظر\S*|دارن|دارند|گرفتن|پرسید\S*|میپرس\S*|نصب|تمدید|پرداخت|خرید|اتصال|ساب|لینک|اشتراک|برنامه|اپ|مشکل)(?= |$)/gu;
 const onlyHealthy = (r: OpsRequest) => !hasScope(r.include) && !r.names && hasScope(r.exclude);
 
 function instructionTopics(q: string): string[] {
@@ -386,7 +402,9 @@ export function interpretByRules(text: string, now: Date, zone: string): OpsInte
       ...blank(kind, source.raw),
       include,
       exclude,
-      names: kind === 'INSTRUCTION' ? '' : stripScope(nameWords(fold(inclusive))),
+      names: stripScope(
+        nameWords(kind === 'INSTRUCTION' ? ruleFor(q, inclusive) : fold(inclusive)),
+      ),
       excludedNames: exclusive ? stripScope(nameWords(fold(exclusive))) : '',
       reference: referenceOf(q),
       day: /دیروز|دیشب/u.test(q) ? 'YESTERDAY' : /امروز|امشب/u.test(q) ? 'TODAY' : null,
@@ -416,9 +434,7 @@ export function interpretByRules(text: string, now: Date, zone: string): OpsInte
           instruction.kind === 'AVOID' || instruction.kind === 'PREFER'
             ? { ...include, apps: [] }
             : include,
-        ...(instruction.kind === 'ASK_FIRST' || instruction.kind === 'AVOID'
-          ? { text: instructionTopics(q).join(',') }
-          : {}),
+        ...(instruction.kind === 'ASK_FIRST' ? { text: instructionTopics(q).join(',') } : {}),
       });
       continue;
     }
@@ -430,7 +446,7 @@ export function interpretByRules(text: string, now: Date, zone: string): OpsInte
       requests.push(request);
       continue;
     }
-    if (kind === 'INCIDENT_REPORT' && SAME.test(q) && /برگشت|عود|دوباره/u.test(q)) {
+    if (kind === 'INCIDENT_REPORT' && (SAME.test(q) || q.includes('#')) && RECURS.test(q)) {
       requests.push(request);
       continue;
     }
@@ -497,7 +513,11 @@ function splitExcept(raw: string): [string, string | null] {
   const words = after.trim().split(/\s+/u);
   let take = words.length;
   for (let i = 1; i <= words.length; i += 1) {
-    if (/^(?:همه|بقیه|تمام|مشکل|قطع|اختلال)/u.test(words[i - 1]!)) {
+    if (
+      /^(?:همه|بقیه|تمام|مشکل|قطع|اختلال|بگو|بگید|بگین|اعلام|بنویس|دیگه|دیگر|پیشنهاد|معرفی|توصیه)/u.test(
+        words[i - 1]!,
+      )
+    ) {
       take = i - 1;
       break;
     }

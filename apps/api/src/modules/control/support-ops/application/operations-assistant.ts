@@ -56,7 +56,8 @@ import {
   type OpsRequest,
   type OpsScopeWords,
 } from '../domain/interpretation.js';
-import { interpretByRules } from '../domain/rules.js';
+import { RECURS, interpretByRules } from '../domain/rules.js';
+import { ASSISTANT_TEXT_MAX, ASSISTANT_TOO_LONG } from '../domain/telegram-text.js';
 import { lifetimeIn, startOfDay } from '../domain/persian-time.js';
 import {
   entryLabel,
@@ -97,6 +98,9 @@ const AUTO_REPLY = 'support_ai.auto_reply';
 const ASSIST = 'support_ai.assist';
 const ADMIN_CHAT = 'support.ai.admin_chat_enabled';
 const minute = 60_000;
+/** Longer than one confirmation takes, so a second tap never runs beside the first. */
+const APPLY_LEASE_MS = 60_000;
+const APPLY_RESUME_MS = 15 * minute;
 
 /** One server-side answer to one question. The client returns only the option's token. */
 type Answer =
@@ -118,6 +122,8 @@ type Answer =
   | { readonly type: 'SEPARATE'; readonly at: number }
   | { readonly type: 'PLATFORM'; readonly at: number; readonly platform: string }
   | { readonly type: 'REPLACE'; readonly at: number; readonly id: string | null }
+  /** A ready sentence: pressing it is the same as writing it, with its own preview. */
+  | { readonly type: 'SENTENCE'; readonly text: string }
   | { readonly type: 'ALIAS'; readonly name: string; readonly targets: readonly SupportTarget[] };
 interface Choice {
   readonly expiresAt: string;
@@ -183,12 +189,15 @@ export interface AdminInterpreter {
       readonly telegram: { readonly botInstanceId: string; readonly chatId: string } | null;
     },
   ): Promise<string | null>;
+  /** Nothing waits for it and nothing follows from it. */
+  compare(scope: TenantContext, key: AdminKey, text: string): Promise<void>;
   budget(scope: TenantContext): Promise<{
     dayMicros: string;
     dayLimitMicros: string;
     monthMicros: string;
     monthLimitMicros: string;
     warning: boolean;
+    shadow: { compared: number; agreed: number } | null;
   } | null>;
 }
 
@@ -392,6 +401,8 @@ export class OperationsAssistant {
       const option = memory.choice?.options.find((o) => o.id === turn.choice);
       if (!memory.choice || !option || Date.parse(memory.choice.expiresAt) <= now.getTime())
         throw stale();
+      if (option.answer.type === 'SENTENCE')
+        return this.turn(scope, actor, { kind: 'ASK', text: option.answer.text }, telegram);
       if (option.answer.type === 'ALIAS')
         return this.propose(scope, actor, store, memory, {
           interpretation: { requests: [], unused: [], overflow: [], source: 'RULES' },
@@ -419,6 +430,12 @@ export class OperationsAssistant {
         store: store.name,
         text: 'گفت‌وگوی دستیار پایان یافت. با /assistant دوباره شروع کنید.',
       };
+    }
+    const editing = /^ویرایش رخداد #(\S+)$/u.exec(q)?.[1];
+    if (editing) {
+      const text = `بگویید چه چیزی عوض شود، مثلاً «#${editing} فقط روی ایرانسل» یا «#${editing} متن: …». پیش از ثبت، تفاوت را نشان می‌دهم.`;
+      await this.remember(scope, actor, { ...memory, choice: null }, turn.text, text, true);
+      return { store: store.name, text };
     }
     if (/^(?:انصراف|لغو|cancel)$/u.test(q)) {
       const pending = memory.draft?.proposalId;
@@ -469,7 +486,7 @@ export class OperationsAssistant {
         await this.remember(scope, actor, memory, turn.text, 'در حال بررسی…', true);
         return { store: store.name, text: 'پیام دریافت شد. در حال بررسی است…', pending: id };
       }
-    }
+    } else await this.deps.interpreter.compare(scope, key, turn.text);
     return this.propose(scope, actor, store, memory, {
       interpretation,
       answers: [],
@@ -591,6 +608,18 @@ export class OperationsAssistant {
       ...(plan.aliasOffer ? { aliasOffer: plan.aliasOffer } : {}),
     };
     const text = [notes, previewText(plan, payload)].filter(Boolean).join('\n\n');
+    if (actor.surface === 'TELEGRAM' && text.length > ASSISTANT_TEXT_MAX) {
+      // What cannot be read in full is not offered for approval, and no typed «تایید» finds it.
+      await this.remember(
+        scope,
+        actor,
+        { recent: memory.recent, choice: null, draft: null },
+        input.said,
+        ASSISTANT_TOO_LONG,
+        true,
+      );
+      return { store: store.name, text: ASSISTANT_TOO_LONG };
+    }
     await runAuthorizedMutation(
       this.deps,
       scope,
@@ -856,6 +885,17 @@ export class OperationsAssistant {
         if (narrowed.length) {
           targets = uniqueTargets(narrowed.flatMap((e) => e.targets));
           labels = narrowed.map(entryLabel);
+        } else if (!targets.every((t) => t.kind === 'PRODUCT')) {
+          const months = include.months.map((m) => `${String(m)} ماهه`).join('، ');
+          throw new Ask(
+            `پلن ${months} را نمی‌شود خودکار از «${chosen.label}» جدا کرد. دقیقاً کدام محصول؟`,
+            at,
+            this.productChoices(
+              c,
+              at,
+              (e) => e.months !== null && include.months.includes(e.months),
+            ),
+          );
         }
       }
       if (
@@ -896,6 +936,27 @@ export class OperationsAssistant {
         },
       })),
     );
+  }
+
+  private productChoices(
+    c: Context,
+    at: number,
+    keep: (e: CatalogueEntry) => boolean,
+    kind: CatalogueEntry['kind'] = 'PRODUCT',
+  ) {
+    return c.catalogue
+      .filter((e) => e.kind === kind && keep(e))
+      .slice(0, 8)
+      .map((e) => ({
+        label: entryLabel(e),
+        answer: {
+          type: 'TARGET' as const,
+          at,
+          targets: e.targets,
+          label: entryLabel(e),
+          typed: '',
+        },
+      }));
   }
 
   /** Inclusions minus exclusions, in the codes customers are matched by. */
@@ -985,7 +1046,8 @@ export class OperationsAssistant {
         confirmedAt: c.now.toISOString(),
         reviewAt: reviewAt.toISOString(),
       },
-      excluded: scopeLabels({ ...request.exclude, months: [], platforms: [] }),
+      // Places and plan lengths are taken off the targets, or asked about, by `withoutNamed`.
+      excluded: scopeLabels({ ...request.exclude, countries: [], months: [], platforms: [] }),
     };
   }
 
@@ -998,23 +1060,51 @@ export class OperationsAssistant {
     );
   }
 
+  /**
+   * Takes what the administrator called healthy off the targets. A customer is matched by any
+   * target, so a product cannot be taken out of a panel or a country out of a product: that is
+   * a question, and nothing is ever printed as excluded unless it really was.
+   */
   private withoutNamed(
     c: Context,
     plan: Plan,
     targets: readonly SupportTarget[],
-    excludedNames: string,
+    request: Pick<OpsRequest, 'excludedNames' | 'exclude'>,
+    at: number,
   ): { targets: readonly SupportTarget[]; excluded: string[] } {
-    const words = excludedNames
+    const words = request.excludedNames
       .replace(/(?:^| )(?:بقیه|سالمن|سالم|بقیش|باقی)(?= |$)/gu, ' ')
       .trim();
-    if (!words) return { targets, excluded: [] };
-    const found = resolveTargets(words, words, NO_SCOPE, c.catalogue);
+    const { countries, months } = request.exclude;
+    if (!words && !countries.length && !months.length) return { targets, excluded: [] };
+    const sentence = words || countries.join(' ');
+    const found = resolveTargets(sentence, words, { ...NO_SCOPE, countries, months }, c.catalogue);
+    const said = words || [...countries, ...months.map((m) => `${String(m)} ماهه`)].join('، ');
     if (found.kind !== 'FOUND') {
-      plan.unused.push(`استثنای «${words}» (مورد ثبت‌شده‌ای با این نام پیدا نشد)`);
-      return { targets, excluded: [] };
+      // A place this store does not sell cannot be inside a list of its other places.
+      if (!words && !months.length && targets.every((t) => t.kind === 'LOCATION')) {
+        plan.unused.push(`استثنای «${said}» (چنین موقعیتی ثبت نشده است)`);
+        return { targets, excluded: [] };
+      }
+      throw new Ask(
+        `استثنای «${said}» دقیقاً با یک مورد ثبت‌شده یکی نیست و بدون آن چیزی ثبت نمی‌کنم. بنویسید کدام سرویس‌ها مشکل دارند.`,
+        at,
+      );
     }
     const out = new Set(found.targets.map(targetKey));
-    return { targets: targets.filter((t) => !out.has(targetKey(t))), excluded: [...found.labels] };
+    const left = targets.filter((t) => !out.has(targetKey(t)));
+    const kinds = new Set(found.targets.map((t) => t.kind));
+    if (left.some((t) => t.kind !== 'GATEWAY' && !(kinds.size === 1 && kinds.has(t.kind)))) {
+      const [kind] = kinds;
+      throw new Ask(
+        `«${said}» را نمی‌شود خودکار از این محدوده جدا کرد، چون یک مشتری می‌تواند در هر دو باشد. کدام مورد دقیقاً مشکل دارد؟`,
+        at,
+        kind === 'PRODUCT' || kind === 'LOCATION'
+          ? this.productChoices(c, at, (e) => !e.targets.some((t) => out.has(targetKey(t))), kind)
+          : [],
+      );
+    }
+    return { targets: left, excluded: [...found.labels] };
   }
 
   private customText(plan: Plan, text: string | undefined): string | null {
@@ -1043,8 +1133,12 @@ export class OperationsAssistant {
     answers: readonly Answer[],
   ): Promise<void> {
     const sentence = request.spans.join(' ');
+    if (RECURS.test(fold(sentence)) && (request.reference?.same || request.reference?.code)) {
+      await this.planReopen(c, plan, request, at, mine);
+      return;
+    }
     const found = this.targetsOf(c, sentence, request.names, request.include, at, mine, plan);
-    const rest = this.withoutNamed(c, plan, found.targets, request.excludedNames);
+    const rest = this.withoutNamed(c, plan, found.targets, request, at);
     if (!rest.targets.length)
       throw new Ask('بعد از کنار گذاشتن موارد سالم چیزی باقی نماند. کدام مورد مشکل دارد؟', at);
     if (rest.targets.length > 50)
@@ -1060,7 +1154,21 @@ export class OperationsAssistant {
       /(?:^| )(?:جدید|جداگانه)(?= |$)/u.test(fold(sentence));
     const chosen = mine.find((a) => a.type === 'INCIDENT');
     if (chosen?.type === 'INCIDENT') {
-      await this.edit(c, plan, chosen.id, { ...request, kind: 'INCIDENT_NARROW' }, at, mine, rest);
+      await this.edit(
+        c,
+        plan,
+        chosen.id,
+        { ...request, kind: 'INCIDENT_NARROW', excludedNames: '', exclude: withoutPlaces(request) },
+        at,
+        mine,
+        rest,
+        (title) =>
+          this.linkedSentences(c, plan, interpretation, answers, {
+            id: chosen.id,
+            targets: rest.targets,
+            label: title,
+          }),
+      );
       return;
     }
     if (similar.length && !separate)
@@ -1072,34 +1180,16 @@ export class OperationsAssistant {
         { label: 'رخداد جداگانه ثبت کن', answer: { type: 'SEPARATE', at } },
       ]);
     const gateway = rest.targets.some((t) => t.kind === 'GATEWAY');
-    const names = found.labels.map((l) => /«(.+?)»/u.exec(l)?.[1] ?? l);
+    const shown = found.labels.filter((l) => !rest.excluded.includes(l));
+    const names = shown.map((l) => /«(.+?)»/u.exec(l)?.[1] ?? l);
     const title = ((gateway ? 'اختلال درگاه ' : 'اختلال اتصال ') + names.join('، ')).slice(0, 150);
     const id = this.deps.ids.uuid();
-    const linked: InstructionDraft[] = [];
-    const says: string[] = [];
-    for (const [n, other] of interpretation.requests.entries()) {
-      if (other.kind !== 'INSTRUCTION' || other.instruction?.kind !== 'SAY') continue;
-      const life = answers.find((a) => a.type === 'LIFETIME' && a.at === n);
-      const lifetime = life?.type === 'LIFETIME' ? life.lifetime : other.lifetime;
-      if (lifetime.kind !== 'INCIDENT') continue;
-      const text = this.customText(plan, other.instruction.text);
-      if (!text || !c.may.has(INSTRUCTIONS_MANAGE)) continue;
-      says.push(text);
-      linked.push({
-        id: this.deps.ids.uuid(),
-        kind: 'SAY',
-        body: text,
-        terms: [],
-        scope: this.instructionScope(other.include, rest.targets, other.text),
-        scopeLabel: names.join('، '),
-        lifetime: 'INCIDENT',
-        incidentId: id,
-        expiresAt: null,
-        replaces: null,
-      });
-      if (!other.instruction.polished)
-        plan.notes.push(`متن «${text}» را بازبینی کنید. برای اصلاح بنویسید «متن: …».`);
-    }
+    const linked = this.linkedSentences(c, plan, interpretation, answers, {
+      id,
+      targets: rest.targets,
+      label: names.join('، '),
+    });
+    const says = linked.map((d) => d.body);
     const message = gateway
       ? this.deps.incidentMessages.GATEWAY_PUBLIC_NOTICE
       : (this.customText(plan, request.text) ??
@@ -1122,7 +1212,7 @@ export class OperationsAssistant {
       op: 'INCIDENT_CREATE',
       id,
       fields,
-      labels: found.labels,
+      labels: shown,
       instructions: linked,
       similar: similar.map((i) => i.id),
     });
@@ -1131,7 +1221,7 @@ export class OperationsAssistant {
       section({
         title: 'ثبت ' + title,
         understood: request.spans.join('، '),
-        included: [...found.labels, ...audienceLabels(audience)],
+        included: [...shown, ...audienceLabels(audience)],
         excluded: [...rest.excluded, ...excluded],
         customerText: text,
         lifetime: 'تا ثبت رفع اختلال',
@@ -1150,6 +1240,138 @@ export class OperationsAssistant {
         ],
       }),
     );
+  }
+
+  /** «… به مشتری‌ها بگو X» beside an outage: stored with the incident and gone when it ends. */
+  private linkedSentences(
+    c: Context,
+    plan: Plan,
+    interpretation: OpsInterpretation,
+    answers: readonly Answer[],
+    incident: {
+      readonly id: string;
+      readonly targets: readonly SupportTarget[];
+      readonly label: string;
+    },
+  ): InstructionDraft[] {
+    const drafts: InstructionDraft[] = [];
+    for (const [n, other] of interpretation.requests.entries()) {
+      if (other.kind !== 'INSTRUCTION' || other.instruction?.kind !== 'SAY') continue;
+      const mine = answers.filter((a) => 'at' in a && a.at === n);
+      const life = mine.find((a) => a.type === 'LIFETIME');
+      const lifetime = life?.type === 'LIFETIME' ? life.lifetime : other.lifetime;
+      if (lifetime.kind !== 'INCIDENT') continue;
+      const text = this.customText(plan, other.instruction.text);
+      if (!text) continue;
+      if (!c.may.has(INSTRUCTIONS_MANAGE)) {
+        plan.unused.push(...other.spans);
+        continue;
+      }
+      const audience = this.ruleAudience(c, plan, other, n, mine);
+      drafts.push({
+        id: this.deps.ids.uuid(),
+        kind: 'SAY',
+        body: text,
+        terms: [],
+        scope: this.instructionScope(
+          audience.include,
+          audience.targets.length ? audience.targets : incident.targets,
+          other.text,
+        ),
+        scopeLabel: [incident.label, ...audience.labels].join('، ').slice(0, 300),
+        lifetime: 'INCIDENT',
+        incidentId: incident.id,
+        expiresAt: null,
+        replaces: null,
+      });
+      if (audience.labels.length)
+        plan.notes.push(
+          `«${text}» فقط برای این مشتری‌ها گفته می‌شود: ${audience.labels.join('، ')}`,
+        );
+      if (!other.instruction.polished)
+        plan.notes.push(`متن «${text}» را بازبینی کنید. برای اصلاح بنویسید «متن: …».`);
+    }
+    return drafts;
+  }
+
+  /**
+   * Whom a rule is for. An exclusion becomes the networks, apps or devices that remain; one
+   * that no rule can express is a question, so a rule never reaches more people than was said.
+   */
+  private ruleAudience(
+    c: Context,
+    plan: Plan,
+    request: OpsRequest,
+    at: number,
+    mine: readonly Answer[],
+  ): {
+    readonly include: OpsScopeWords;
+    readonly targets: readonly SupportTarget[];
+    readonly labels: readonly string[];
+  } {
+    const { include, exclude } = request;
+    const about = request.instruction?.kind === 'AVOID' || request.instruction?.kind === 'PREFER';
+    const words = request.excludedNames.trim();
+    if (
+      words ||
+      exclude.countries.length ||
+      exclude.months.length ||
+      (about && exclude.apps.length)
+    )
+      throw new Ask(
+        `استثنای «${[words, ...scopeLabels(exclude)].filter(Boolean).join('، ')}» را نمی‌شود برای این دستور ثبت کرد و بدون آن ثبتش نمی‌کنم. بنویسید دستور دقیقاً برای کدام سرویس، شبکه یا دستگاه باشد.`,
+        at,
+      );
+    const left = (all: readonly string[], now: readonly string[], minus: readonly string[]) =>
+      minus.length ? (now.length ? now : all).filter((v) => !minus.includes(v)) : [...now];
+    const scope: OpsScopeWords = {
+      ...include,
+      networks: left(ALL_NETWORKS, include.networks, exclude.networks),
+      apps: left(Object.keys(APP_LABELS), include.apps, exclude.apps),
+      platforms: left(Object.keys(PLATFORM_LABELS), include.platforms, exclude.platforms),
+    };
+    const chosen = mine.find((a) => a.type === 'TARGET');
+    const everyone = chosen?.type === 'TARGET' && !chosen.targets.length;
+    let named: { targets: readonly SupportTarget[]; labels: readonly string[] } = {
+      targets: [],
+      labels: [],
+    };
+    if (!everyone && (request.names || include.months.length)) {
+      const found = chosen
+        ? null
+        : resolveTargets(
+            request.names,
+            request.names,
+            { ...NO_SCOPE, months: include.months },
+            c.catalogue,
+          );
+      if (found?.kind === 'MISSING')
+        throw new Ask(
+          `«${found.typed}» در محصول‌ها، موقعیت‌ها و نام‌های ذخیره‌شده پیدا نشد. این دستور برای چه کسانی است؟`,
+          at,
+          [
+            {
+              label: 'برای همهٔ گفت‌وگوها',
+              answer: { type: 'TARGET', at, targets: [], label: 'همهٔ گفت‌وگوها', typed: '' },
+            },
+            ...this.productChoices(c, at, () => true).slice(0, 6),
+          ],
+        );
+      named = this.targetsOf(
+        c,
+        request.names,
+        request.names,
+        { ...NO_SCOPE, months: include.months },
+        at,
+        mine,
+        plan,
+      );
+    }
+    return {
+      include: scope,
+      targets: named.targets,
+      labels: [...named.labels, ...scopeLabels({ ...scope, months: [] })],
+    };
   }
 
   /** Finds the one open incident a sentence refers to, or asks which one. */
@@ -1190,6 +1412,16 @@ export class OperationsAssistant {
           request.include.countries.some((n) => r.supportAudience?.countries.includes(n)),
       );
       if (named.length) candidates = named;
+      // Something real was named and it is not one of these. One open record is not «that one».
+      else if (candidates.length && (found.kind !== 'MISSING' || request.include.countries.length))
+        throw new Ask(
+          'برای چیزی که نوشتید رخدادی در این فهرست نیست. منظورتان کدام است؟',
+          at,
+          candidates.slice(0, 9).map((r) => ({
+            label: `${r.title} ${reference(r.id)} · ${this.time(c, r.startedAt ?? r.createdAt)}`,
+            answer: { type: 'INCIDENT', at, id: r.id },
+          })),
+        );
     }
     const hours = request.reference?.hoursAgo;
     if (hours != null && candidates.length > 1) {
@@ -1247,6 +1479,7 @@ export class OperationsAssistant {
     at: number,
     mine: readonly Answer[],
     resolved: { readonly targets: readonly SupportTarget[] } | null,
+    sentences: (title: string) => readonly InstructionDraft[] = () => [],
   ): Promise<void> {
     const old = c.active.find((i) => i.id === id && i.status === 'ACTIVE');
     if (!old) throw stale();
@@ -1269,9 +1502,28 @@ export class OperationsAssistant {
       // A correction narrows inside the incident. Products of a location it names are inside it.
       const own = new Set(before.map(targetKey));
       const inside = found.targets.filter((t) => own.has(targetKey(t)));
-      targets = inside.length ? inside : found.targets;
+      if (inside.length) targets = inside;
+      else if (mine.some((a) => a.type === 'TARGET')) targets = found.targets;
+      else
+        throw new Ask(
+          `«${found.labels.slice(0, 3).join('، ')}» بخش مشخصی از «${old.title}» نیست و انتخابش می‌تواند مشتری‌های دیگری را هم وارد کند. محدودهٔ رخداد دقیقاً همین شود؟`,
+          at,
+          [
+            {
+              label: 'بله، محدوده را به همین تغییر بده',
+              answer: {
+                type: 'TARGET',
+                at,
+                targets: found.targets,
+                label: found.labels.slice(0, 3).join('، '),
+                typed: '',
+              },
+            },
+          ],
+        );
     }
-    targets = this.withoutNamed(c, plan, targets, request.excludedNames).targets;
+    const kept = this.withoutNamed(c, plan, targets, request, at);
+    targets = kept.targets;
     if (!targets.length)
       throw new Ask('بعد از این تغییر موردی باقی نمی‌ماند. کدام بخش هنوز مشکل دارد؟', at);
     const reviewAt = this.reviewTime(c, request);
@@ -1280,7 +1532,9 @@ export class OperationsAssistant {
     const text = this.customText(plan, request.text);
     const message =
       text ?? old.customerMessage ?? this.deps.incidentMessages.DEFAULT_INCIDENT_MESSAGE;
+    const linked = sentences(old.title);
     const unchanged =
+      !linked.length &&
       same(targets.map(targetKey), before.map(targetKey)) &&
       same(audience.networks, prior?.networks ?? []) &&
       same(audience.apps, prior?.apps ?? []) &&
@@ -1315,15 +1569,15 @@ export class OperationsAssistant {
       version: old.version,
       fields,
       labels,
-      instructions: [],
+      instructions: linked,
     });
     plan.preview.push(
       section({
         title: `به‌روزرسانی ${old.title} ${reference(id)}`,
         understood: request.spans.join('، '),
         included: [...labels, ...audienceLabels(audience)],
-        excluded,
-        customerText: message,
+        excluded: [...kept.excluded, ...excluded],
+        customerText: [message, ...linked.map((d) => d.body)].join(' '),
         lifetime: 'تا ثبت رفع اختلال',
         reviewAt: this.time(c, reviewAt),
         services: reach?.services ?? null,
@@ -1425,6 +1679,81 @@ export class OperationsAssistant {
     );
   }
 
+  /** «همون مشکل برگشت»: a resolved record stays as it was, and a new one opens like it. */
+  private async planReopen(
+    c: Context,
+    plan: Plan,
+    request: OpsRequest,
+    at: number,
+    mine: readonly Answer[],
+  ): Promise<void> {
+    const since = c.now.getTime() - 7 * 24 * 60 * minute;
+    const solved = (await this.deps.incidentRepository.assistantHistory(c.scope, true)).filter(
+      (i) => i.status === 'RESOLVED' && (i.resolvedAt?.getTime() ?? 0) > since,
+    );
+    const old = this.incidentFor(c, request, at, mine, solved);
+    if (!old) {
+      plan.notes.push('در هفت روز گذشته رخداد رفع‌شده‌ای نیست. اختلال را از نو توضیح دهید.');
+      plan.unused.push(...request.spans);
+      return;
+    }
+    const targets = old.targets as readonly SupportTarget[];
+    const names = await this.deps.repository.targetLabels(c.scope, targets);
+    if (!targets.every((t) => names.has(targetKey(t)))) {
+      plan.notes.push('بعضی از موارد آن رخداد دیگر وجود ندارند. اختلال را از نو توضیح دهید.');
+      plan.unused.push(...request.spans);
+      return;
+    }
+    const overlapping = await this.deps.repository.overlapping(c.scope, targets);
+    const similar = c.active.filter((i) => overlapping.includes(i.id));
+    const reviewAt = this.reviewTime(c, request);
+    const audience: AssistantAudience = {
+      ...(old.supportAudience ?? { countries: [], networks: [], apps: [], platform: null }),
+      confirmedAt: c.now.toISOString(),
+      reviewAt: reviewAt.toISOString(),
+    };
+    const id = this.deps.ids.uuid();
+    const labels = targets.map((t) => names.get(targetKey(t))!);
+    const message = old.customerMessage ?? this.deps.incidentMessages.DEFAULT_INCIDENT_MESSAGE;
+    plan.operations.push({
+      op: 'INCIDENT_CREATE',
+      id,
+      fields: {
+        kind: 'INCIDENT',
+        severity: old.severity,
+        title: old.title,
+        description: `برگشت رخداد ${reference(old.id)}`,
+        customerMessage: message,
+        stopSales: false,
+        adminBanner: true,
+        targets: targets.map((t) => ({ ...t })),
+        scheduledStartAt: null,
+        scheduledEndAt: null,
+        supportAudience: audience,
+      },
+      labels,
+      instructions: [],
+      similar: similar.map((i) => i.id),
+    });
+    const reach = await this.deps.repository.reach(c.scope, targets, audience.countries);
+    plan.preview.push(
+      section({
+        title: `بازشدن دوبارهٔ ${old.title} ${reference(old.id)}`,
+        understood: request.spans.join('، '),
+        included: [...labels, ...audienceLabels(audience)],
+        customerText: message,
+        lifetime: 'تا ثبت رفع اختلال',
+        reviewAt: this.time(c, reviewAt),
+        services: reach?.services ?? null,
+        conversations: reach?.conversations ?? null,
+        conflicts: [
+          'یک رخداد تازه با همین محدوده ثبت می‌شود و سابقهٔ قبلی دست نمی‌خورد. دستورهای پایان‌یافته برنمی‌گردند.',
+          ...similar.map((i) => `رخداد مشابه باز است: ${i.title} ${reference(i.id)}`),
+        ],
+      }),
+    );
+  }
+
   private async planReview(
     c: Context,
     plan: Plan,
@@ -1454,6 +1783,7 @@ export class OperationsAssistant {
       version: old.version,
       action: snooze ? 'SNOOZE' : 'STILL_ACTIVE',
       minutes,
+      at: c.now.toISOString(),
     });
     const next = new Date(c.now.getTime() + minutes * minute);
     plan.preview.push(
@@ -1479,7 +1809,7 @@ export class OperationsAssistant {
     const solved = history.filter(
       (i) => i.status === 'RESOLVED' && (i.resolvedAt?.getTime() ?? 0) > since,
     );
-    return this.incidentFor(c, { ...request, names: '' }, at, mine, solved);
+    return this.incidentFor(c, request, at, mine, solved);
   }
 
   // --- instructions ------------------------------------------------------------------------------
@@ -1592,16 +1922,11 @@ export class OperationsAssistant {
     }
     if ((rule.kind === 'AVOID' || rule.kind === 'PREFER') && !rule.terms.length)
       throw new Ask('این قانون دربارهٔ کدام برنامه است؟ نامش را بنویسید، مثلاً «هیدیفای».', at);
-    const named = request.names
-      ? this.targetsOf(c, request.spans.join(' '), request.names, request.include, at, mine, plan)
-      : null;
-    const scope = this.instructionScope(request.include, named?.targets ?? [], request.text);
+    const audience = this.ruleAudience(c, plan, request, at, mine);
+    const scope = this.instructionScope(audience.include, audience.targets, request.text);
     const scopeLabel =
-      [
-        ...(named?.labels ?? []),
-        ...scopeLabels(request.include),
-        ...scope.topics.map((t) => TOPIC_LABELS[t] ?? t),
-      ].join('، ') || (incident ? incident.title : 'همهٔ گفت‌وگوها');
+      [...audience.labels, ...scope.topics.map((t) => TOPIC_LABELS[t] ?? t)].join('، ') ||
+      (incident ? incident.title : 'همهٔ گفت‌وگوها');
     const existing = (await this.deps.repository.instructions(c.scope, { activeAt: c.now })).filter(
       (r) => r.incidentId === null || r.incidentId === incident?.id,
     );
@@ -2055,6 +2380,23 @@ export class OperationsAssistant {
             .join('\n') + (rows.length > limit ? '\nبقیه در صفحهٔ رخدادهاست.' : '')
         : 'مورد بازی وجود ندارد.',
     );
+    const late = c.active.find(
+      (r) => r.status === 'ACTIVE' && (this.deadline(r)?.getTime() ?? Infinity) <= c.now.getTime(),
+    );
+    if (late && !history && c.may.has(INCIDENTS_MANAGE)) {
+      const say = (label: string, text: string) => ({
+        label,
+        answer: { type: 'SENTENCE' as const, text: `${text} ${reference(late.id)}` },
+      });
+      throw new Ask(`موعد بازبینی «${late.title}» گذشته است. الان چه وضعی دارد؟`, at, [
+        say('هنوز برقرار است', 'هنوز برقرار است'),
+        say('حل شد', 'حل شد'),
+        say('ویرایش اطلاعات', 'ویرایش رخداد'),
+        say('۳۰ دقیقه دیگر بررسی می‌کنم', '30 دقیقه دیگه یادآوری کن'),
+        say('یک ساعت دیگر بررسی می‌کنم', '1 ساعت دیگه یادآوری کن'),
+        say('سه ساعت دیگر بررسی می‌کنم', '3 ساعت دیگه یادآوری کن'),
+      ]);
+    }
   }
 
   private ruleLine(c: Context, r: InstructionRecord): string {
@@ -2162,6 +2504,18 @@ export class OperationsAssistant {
     // this token, so the same person may finish it, and nobody else can.
     if (row.state !== 'PENDING' && row.state !== 'APPLYING') throw stale();
     if (row.state === 'PENDING' && row.expiresAt <= now) throw stale();
+    // Two taps are one confirmation. Only a process that died may be continued, and not for long.
+    const resumed = row.state === 'APPLYING';
+    if (resumed) {
+      const since = now.getTime() - (row.decidedAt?.getTime() ?? 0);
+      if (since < APPLY_LEASE_MS) return { store: store.name, text: 'همین تأیید در حال ثبت است.' };
+      if (since > APPLY_RESUME_MS) throw stale();
+      const mine = await this.deps.uow.run(scope, async (tx) => {
+        await this.allowed(scope, actor, tx);
+        return this.deps.repository.resumeProposal(scope, token, row.decidedAt!, now, tx);
+      });
+      if (!mine) return { store: store.name, text: 'همین تأیید در حال ثبت است.' };
+    }
     if (row.state === 'PENDING') {
       const claimed = await this.deps.uow.run(scope, async (tx) => {
         await this.allowed(scope, actor, tx);
@@ -2185,6 +2539,7 @@ export class OperationsAssistant {
           actor,
           operation,
           `support-ops:${token}:${String(n)}`,
+          resumed,
         );
         done.push(applied.text);
         if (applied.subject) subjects.push(applied.subject);
@@ -2302,6 +2657,7 @@ export class OperationsAssistant {
     actor: ActorContext,
     operation: OpsOperation,
     key: string,
+    resumed: boolean,
   ): Promise<{ text: string; subject?: SessionSubject; again?: FollowupView }> {
     const now = this.deps.clock.now();
     switch (operation.op) {
@@ -2318,7 +2674,9 @@ export class OperationsAssistant {
               operation.fields.targets as SupportTarget[],
               tx,
             );
-            const fresh = overlapping.filter((id) => !operation.similar.includes(id));
+            const fresh = overlapping.filter(
+              (id) => id !== operation.id && !operation.similar.includes(id),
+            );
             if (fresh.length) {
               const rows = await Promise.all(
                 fresh.map((id) => this.deps.incidentRepository.find(scope, id, tx)),
@@ -2353,6 +2711,10 @@ export class OperationsAssistant {
             await this.recheck(scope, actor, INCIDENTS_MANAGE, tx);
             await this.targetsStillExist(scope, operation.fields.targets as SupportTarget[], tx);
           },
+          {
+            alongside: (tx, _id, at) =>
+              this.writeInstructions(scope, actor, operation.instructions, at, tx),
+          },
         );
         return {
           text: `${view.incident.title} ${reference(operation.id)} به‌روزرسانی شد.`,
@@ -2378,6 +2740,7 @@ export class OperationsAssistant {
           expectedVersion: operation.version,
           action: operation.action,
           minutes: operation.minutes,
+          at: new Date(operation.at),
         });
         return {
           text:
@@ -2400,6 +2763,8 @@ export class OperationsAssistant {
           },
           async (tx) => {
             await this.recheck(scope, actor, INSTRUCTIONS_MANAGE, tx);
+            // Stored by the attempt that died before it could say so.
+            if (resumed && (await this.instruction(scope, operation.draft.id, tx))) return;
             await this.writeInstructions(
               scope,
               actor,
@@ -2415,7 +2780,8 @@ export class OperationsAssistant {
         };
       }
       case 'INSTRUCTION_WITHDRAW':
-        await this.withdraw(scope, actor, operation.id, operation.version);
+        if (!resumed || (await this.instruction(scope, operation.id))?.state === 'ACTIVE')
+          await this.withdraw(scope, actor, operation.id, operation.version);
         return { text: 'دستور لغو شد.' };
       case 'KNOWLEDGE_CREATE': {
         const { title, body, category, tags } = operation;
@@ -2453,7 +2819,8 @@ export class OperationsAssistant {
         });
         return { text: 'آموزش کنار گذاشته شد.' };
       case 'ALIAS_SAVE':
-        await this.saveAlias(scope, actor, operation.name, operation.targets);
+        if (!resumed || !(await this.aliasIs(scope, operation.name, operation.targets)))
+          await this.saveAlias(scope, actor, operation.name, operation.targets);
         return { text: `نام «${operation.name}» ذخیره شد.` };
       case 'AUTOMATION': {
         const current = await this.deps.settingsService.get(
@@ -2486,6 +2853,22 @@ export class OperationsAssistant {
         };
       }
     }
+  }
+
+  private async instruction(scope: TenantContext, id: string, tx?: TransactionScope) {
+    return (await this.deps.repository.instructions(scope, { limit: 500 }, tx)).find(
+      (r) => r.id === id,
+    );
+  }
+
+  private async aliasIs(scope: TenantContext, name: string, targets: readonly SupportTarget[]) {
+    const known = (await this.deps.repository.aliases(scope)).find(
+      (a) => compact(a.name) === compact(name),
+    );
+    return (
+      known !== undefined &&
+      same((known.targets as readonly SupportTarget[]).map(targetKey), targets.map(targetKey))
+    );
   }
 
   private async recheck(
@@ -3083,6 +3466,12 @@ function subject(
 ): SessionSubject {
   return { kind, id, label: label.slice(0, 120), at: now.toISOString() };
 }
+/** What is left of an exclusion once its products and places came off the targets. */
+const withoutPlaces = (request: OpsRequest): OpsScopeWords => ({
+  ...request.exclude,
+  countries: [],
+  months: [],
+});
 /** Two audiences can describe the same customer unless one dimension is disjoint. */
 function meets(a: AssistantAudience | null, b: AssistantAudience | null): boolean {
   if (!a || !b) return true;

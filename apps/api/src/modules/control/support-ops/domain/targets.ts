@@ -2,7 +2,7 @@ import type { SupportTarget } from '@nexa/contracts';
 import { answerScope } from '../../../commerce/support-context/domain/answer-scope.js';
 import { incidentFilter } from '../../../commerce/support-context/domain/incident-evidence.js';
 import type { OpsScopeWords } from './interpretation.js';
-import { compact, fold } from './words.js';
+import { compact, fold, scopeWords } from './words.js';
 
 export type CatalogueKind = 'PRODUCT' | 'CATEGORY' | 'LOCATION' | 'PANEL' | 'GATEWAY' | 'ALIAS';
 export interface CatalogueEntry {
@@ -128,6 +128,12 @@ export function resolveTargets(
       const allowed = new Set(exact.flatMap((e) => e.targets).map((t) => t.ref));
       const narrowed = byMonths(services).filter((e) => allowed.has(e.id));
       if (narrowed.length) return foundOf(narrowed);
+      // «سه ماهه آلمان» where nothing links the plan to the place: the length is never dropped.
+      if (!exact.every((e) => e.months === null && mentionsMonths(e.label, include.months))) {
+        const plans = byMonths(services);
+        const typed = [exact[0]!.label, ...monthLabels(include.months)].join(' ');
+        return plans.length ? chooseOf(plans, typed, false) : { kind: 'MISSING', typed };
+      }
     }
     const distinct = new Set(exact.map((e) => JSON.stringify(e.targets)));
     // One name on two records («آلمان» the product and «آلمان» the location) is a question.
@@ -151,7 +157,7 @@ export function resolveTargets(
     const found = byMonths(services);
     return found.length
       ? foundOf(found)
-      : { kind: 'MISSING', typed: include.months.map((m) => `${String(m)} ماهه`).join('، ') };
+      : { kind: 'MISSING', typed: monthLabels(include.months).join('، ') };
   }
   if (words) {
     const scored = services
@@ -167,6 +173,10 @@ export function resolveTargets(
   void subject;
   return { kind: 'MISSING', typed: '' };
 }
+
+const monthLabels = (months: readonly number[]) => months.map((m) => `${String(m)} ماهه`);
+const mentionsMonths = (label: string, months: readonly number[]) =>
+  scopeWords(label).months.some((m) => months.includes(m));
 
 function foundOf(rows: readonly CatalogueEntry[]): TargetResolution {
   return {

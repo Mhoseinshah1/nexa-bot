@@ -3,9 +3,8 @@ import type {
   CustomerButton,
   CustomerMessenger,
 } from '../../../commerce/messaging/application/ports.js';
+import { assistantText } from '../domain/telegram-text.js';
 import type { InterpretationDelivery } from '../application/admin-interpretation.service.js';
-
-const TEXT_MAX = 3_500;
 
 /** Puts a finished reading into the administrator's private chat, in place of «در حال بررسی». */
 export class TelegramInterpretationDelivery implements InterpretationDelivery {
@@ -21,11 +20,6 @@ export class TelegramInterpretationDelivery implements InterpretationDelivery {
     },
   ): Promise<void> {
     const { reply } = input;
-    const unused =
-      reply.unused?.length && !reply.text.includes('استفاده نشد')
-        ? '\n\nاستفاده نشد:\n' + reply.unused.map((u) => `• ${u}`).join('\n')
-        : '';
-    const full = reply.text + unused;
     const buttons: CustomerButton[] = [
       ...(reply.choices ?? []).map((choice) => ({
         label: { kind: 'TEXT' as const, text: choice.label.slice(0, 60) },
@@ -50,7 +44,7 @@ export class TelegramInterpretationDelivery implements InterpretationDelivery {
       templateKey: 'bot.admin.assistant' as const,
       values: {
         title: reply.store,
-        message: full.length <= TEXT_MAX ? full : full.slice(0, TEXT_MAX) + '\n…',
+        message: assistantText(reply),
       },
       buttons,
     };

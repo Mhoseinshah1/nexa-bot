@@ -164,6 +164,7 @@ export class RickpanelSyncService {
         return (
           row === undefined ||
           row.ticket.status === 'unavailable' ||
+          row.uncertain ||
           row.ticket.syncedUpdatedAt?.getTime() !== ticket.updated_at.getTime() ||
           // Two messages inside one second leave `updated_at` where it was.
           (ticket.message_count !== undefined && ticket.message_count !== row.messages)
@@ -302,6 +303,13 @@ export class RickpanelSyncService {
           );
       if (person) {
         await this.deps.repository.dropAssistantReplies(scope, ticket.id, 'HUMAN_REPLIED', now, tx);
+        if (ticket.ticketId === null)
+          await this.deps.repository.patchTicket(
+            scope,
+            ticket.id,
+            { personSince: now, updatedAt: now },
+            tx,
+          );
         if (ticket.ticketId !== null)
           await this.deps.humanTookOver(scope, ticket.ticketId, now, tx);
       }
@@ -401,6 +409,11 @@ export class RickpanelSyncService {
     if (identity.state !== 'VERIFIED' || identity.customerId === null)
       return { done: true, error: null };
     let ticketId = same ? ticket.ticketId : null;
+    // Someone answered before a NEXA ticket existed. The first one opens in that person's hands.
+    const person =
+      ticketId === null &&
+      (((await this.deps.repository.ticket(scope, ticket.id))?.personSince ?? null) !== null ||
+        (await this.deps.repository.messages(scope, ticket.id)).some((m) => m.sender === 'STAFF'));
     for (const message of waiting) {
       const text = message.body.trim();
       if (text === '') {
@@ -425,7 +438,7 @@ export class RickpanelSyncService {
           { ticketId: posted.ticketId, updatedAt: now },
           tx,
         );
-        if (message.attachments.length > 0)
+        if (person || message.attachments.length > 0)
           await this.deps.humanTookOver(scope, posted.ticketId, now, tx);
       });
     }
@@ -545,6 +558,9 @@ export class RickpanelSyncService {
       updatedAt: now,
     };
     await this.deps.repository.patchTicket(scope, ticket.id, set, tx);
+    // An answer written from the previous owner's facts is never delivered to the new one.
+    if (ticket.customerId !== service.customerId || ticket.serviceId !== service.id)
+      await this.deps.repository.dropAssistantReplies(scope, ticket.id, 'IDENTITY', now, tx);
     return { ...ticket, ...set };
   }
 }

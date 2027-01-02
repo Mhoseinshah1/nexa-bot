@@ -38,6 +38,8 @@ import type { RickpanelConnector } from './rickpanel-connector.js';
 const PERMISSION = 'services.emergency_recharge' satisfies PermissionKey;
 /** A call is bounded far below this. After it, an open request is one whose process died. */
 const IN_FLIGHT_MS = 3 * 60_000;
+/** After a day the sentence is old news, and the account itself says what happened. */
+const UNTOLD_MS = 24 * 3_600_000;
 
 /**
  * The period a one-time grant belongs to, in the panel's own numbers. A renewal or a reset
@@ -123,6 +125,13 @@ export class EmergencyRechargeService {
       readonly threadId: string;
     },
   ): Promise<EmergencyGrantResult | null> {
+    // The panel was already changed for them, and a newer message or a restart kept the answer.
+    const untold = await this.deps.repository.untoldGrant(scope, {
+      customerId: input.customerId,
+      threadId: input.threadId,
+      since: new Date(this.deps.clock.now().getTime() - UNTOLD_MS),
+    });
+    if (untold !== null) return this.result(scope, 'CONFIRMED', 'GRANTED');
     if (!reportsDisconnection(input.text)) return null;
     const services = await this.deps.repository.automaticEmergencyServices(scope, input.customerId);
     if (services.length === 0) return null;
@@ -139,6 +148,16 @@ export class EmergencyRechargeService {
           ? services[0].id
           : null;
     return serviceId === null ? null : this.automatic(scope, { ...input, serviceId });
+  }
+
+  /** Called once the sentence is stored for delivery, and never before. */
+  async told(
+    scope: TenantContext,
+    input: { readonly customerId: string; readonly threadId: string },
+  ): Promise<void> {
+    await this.deps.uow.run(scope, (tx) =>
+      this.deps.repository.grantTold(scope, input, this.deps.clock.now(), tx),
+    );
   }
 
   private async automatic(

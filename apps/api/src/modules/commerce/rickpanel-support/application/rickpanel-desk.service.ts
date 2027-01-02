@@ -395,11 +395,24 @@ export class RickpanelDeskService implements TicketExternalChannel {
       if (action === 'TAKE_OVER' || action === 'CLOSE') {
         await this.deps.repository.dropAssistantReplies(scope, id, 'HUMAN_OWNED', now, tx);
         if (row.ticketId !== null) await this.deps.control.takeOver(scope, row.ticketId, now, tx);
+        else if (action === 'TAKE_OVER')
+          await this.deps.repository.patchTicket(
+            scope,
+            id,
+            { personSince: now, updatedAt: now },
+            tx,
+          );
       }
       if (action === 'RETURN_TO_AI') {
         if (row.ticketId === null)
           throw errors.conflict(RICKPANEL_SUPPORT_ERRORS.UNLINKED, 'Verify the service first.');
         await this.deps.control.returnToAssistant(scope, row.ticketId, now, tx);
+        await this.deps.repository.patchTicket(
+          scope,
+          id,
+          { personSince: null, updatedAt: now },
+          tx,
+        );
       }
       await this.deps.repository.patchTicket(
         scope,

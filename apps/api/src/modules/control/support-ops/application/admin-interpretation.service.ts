@@ -6,6 +6,7 @@ import {
   type CorrelationId,
   type IdGenerator,
   type Logger,
+  type OperationalEventRecorder,
   type OpsReply,
   type SupportAiProviderStep,
   type TenantContext,
@@ -26,6 +27,7 @@ import type {
   InterpretationRow,
 } from '../infrastructure/drizzle-support-ops.repository.js';
 import { startOfDay } from '../domain/persian-time.js';
+import type { OpsInterpretation } from '../domain/interpretation.js';
 import { interpretByRules } from '../domain/rules.js';
 import {
   MODEL_READING_JSON_SCHEMA,
@@ -77,6 +79,7 @@ export class AdminInterpretationService implements AdminInterpreter {
       readonly scopeActivity: ScopeActivityReader;
       readonly clock: Clock;
       readonly ids: IdGenerator;
+      readonly opsLog: OperationalEventRecorder;
       readonly logger: Pick<Logger, 'warn'>;
     },
   ) {}
@@ -105,15 +108,17 @@ export class AdminInterpretationService implements AdminInterpreter {
   async budget(scope: TenantContext) {
     const l = await this.limits(scope);
     if (!l.on) return null;
-    const [day, month] = await Promise.all([
+    const [day, month, comparing] = await Promise.all([
       this.deps.repository.spentSince(scope, l.dayFrom),
       this.deps.repository.spentSince(scope, l.monthFrom),
+      this.deps.settings.valueOf<boolean>(scope, SUPPORT_OPS_SETTING_KEYS.adminAiShadow),
     ]);
     return {
       dayMicros: day.toString(),
       dayLimitMicros: l.day.toString(),
       monthMicros: month.toString(),
       monthLimitMicros: l.month.toString(),
+      shadow: comparing ? await this.deps.repository.shadowCounts(scope, l.monthFrom) : null,
       warning: day * 100n >= l.day * WARNING_PERCENT || month * 100n >= l.month * WARNING_PERCENT,
     };
   }
@@ -148,6 +153,7 @@ export class AdminInterpretationService implements AdminInterpreter {
       readonly text: string;
       readonly telegram: { readonly botInstanceId: string; readonly chatId: string } | null;
     },
+    shadow = false,
   ): Promise<string | null> {
     const limits = await this.limits(scope);
     if (!limits.on) return null;
@@ -172,6 +178,7 @@ export class AdminInterpretationService implements AdminInterpreter {
           channel: key.channel,
           body: input.text,
           state: 'QUEUED',
+          shadow,
           reservedMicros: reserve,
           botInstanceId: input.telegram?.botInstanceId ?? null,
           chatId: input.telegram?.chatId ?? null,
@@ -181,6 +188,12 @@ export class AdminInterpretationService implements AdminInterpreter {
       );
       return id;
     });
+  }
+
+  async compare(scope: TenantContext, key: AdminKey, text: string): Promise<void> {
+    if (!(await this.deps.settings.valueOf<boolean>(scope, SUPPORT_OPS_SETTING_KEYS.adminAiShadow)))
+      return;
+    await this.queue(scope, key, { text, telegram: null }, true);
   }
 
   /** Which message shows «در حال بررسی», so the answer replaces it. */
@@ -197,7 +210,8 @@ export class AdminInterpretationService implements AdminInterpreter {
     id: string,
   ): Promise<{ readonly done: boolean; readonly reply: OpsReply | null } | null> {
     const row = await this.deps.repository.interpretation(scope, id);
-    if (!row || row.adminId !== key.adminId || row.channel !== key.channel) return null;
+    if (!row || row.shadow || row.adminId !== key.adminId || row.channel !== key.channel)
+      return null;
     return {
       done: row.state === 'DONE' || row.state === 'FAILED',
       reply: (row.reply as OpsReply | null) ?? null,
@@ -228,29 +242,32 @@ export class AdminInterpretationService implements AdminInterpreter {
         );
       }
     }
-    const interpretation = reading ?? interpretByRules(row.body, this.deps.clock.now(), zone);
-    let reply: OpsReply;
-    try {
-      reply = await this.deps.assistant().continueWith(scope, actor, interpretation, row.body);
-      if (reading === null)
+    const byRules = interpretByRules(row.body, row.createdAt, zone);
+    const interpretation = reading ?? byRules;
+    let reply: OpsReply | { readonly agreed: boolean };
+    if (row.shadow) reply = { agreed: reading !== null && sameReading(reading, byRules) };
+    else
+      try {
+        reply = await this.deps.assistant().continueWith(scope, actor, interpretation, row.body);
+        if (reading === null)
+          reply = {
+            ...reply,
+            text: 'خواندن هوشمند در دسترس نبود و متن با قواعد ثابت بررسی شد.\n\n' + reply.text,
+          };
+      } catch (error) {
         reply = {
-          ...reply,
-          text: 'خواندن هوشمند در دسترس نبود و متن با قواعد ثابت بررسی شد.\n\n' + reply.text,
+          store: store?.name ?? '',
+          text:
+            isNexaError(error) && error.kind === 'PERMISSION_DENIED'
+              ? 'دسترسی شما در این فاصله تغییر کرده است. چیزی ثبت نشد.'
+              : 'پاسخ آماده نشد و چیزی ثبت نشد. لطفاً دوباره بنویسید.',
         };
-    } catch (error) {
-      reply = {
-        store: store?.name ?? '',
-        text:
-          isNexaError(error) && error.kind === 'PERMISSION_DENIED'
-            ? 'دسترسی شما در این فاصله تغییر کرده است. چیزی ثبت نشد.'
-            : 'پاسخ آماده نشد و چیزی ثبت نشد. لطفاً دوباره بنویسید.',
-      };
-      if (!isNexaError(error))
-        this.deps.logger.warn(
-          { err: error, interpretationId: row.id },
-          'administrator plan failed',
-        );
-    }
+        if (!isNexaError(error))
+          this.deps.logger.warn(
+            { err: error, interpretationId: row.id },
+            'administrator plan failed',
+          );
+      }
     // A call that may have been billed without a measured price, and a process that died during
     // one, count as the whole reservation: the ceiling may close early, never late.
     const measured =
@@ -258,8 +275,8 @@ export class AdminInterpretationService implements AdminInterpreter {
         ? await this.deps.runs.operationCostSince(scope, 'ADMIN_INTERPRET', claimedAt)
         : null;
     const cost = measured ?? row.reservedMicros;
-    const settled = await this.deps.uow.run(scope, (tx) =>
-      this.deps.repository.settleInterpretation(
+    const settled = await this.deps.uow.run(scope, async (tx) => {
+      const done = await this.deps.repository.settleInterpretation(
         scope,
         row,
         {
@@ -269,9 +286,11 @@ export class AdminInterpretationService implements AdminInterpreter {
           now: this.deps.clock.now(),
         },
         tx,
-      ),
-    );
-    if (settled && row.botInstanceId && row.chatId) {
+      );
+      if (done) await this.warn(scope, cost, tx);
+      return done;
+    });
+    if (settled && 'text' in reply && row.botInstanceId && row.chatId) {
       const fresh = await this.deps.repository.interpretation(scope, row.id);
       await this.deps.delivery.telegram(scope, {
         botInstanceId: row.botInstanceId,
@@ -281,6 +300,30 @@ export class AdminInterpretationService implements AdminInterpreter {
       });
     }
     return true;
+  }
+
+  /** One operations entry when a ceiling passes 80 %, in the write that passed it. */
+  private async warn(scope: TenantContext, cost: bigint, tx: TransactionScope): Promise<void> {
+    const l = await this.limits(scope, tx);
+    for (const [name, limit, from] of [
+      ['day', l.day, l.dayFrom],
+      ['month', l.month, l.monthFrom],
+    ] as const) {
+      const spent = await this.deps.repository.spentSince(scope, from, tx);
+      const edge = limit * WARNING_PERCENT;
+      if (limit > 0n && spent * 100n >= edge && (spent - cost) * 100n < edge)
+        await this.deps.opsLog.record(
+          scope,
+          {
+            code: 'support_ops.admin_ai_budget_warning',
+            severity: 'WARN',
+            message: `Administrator interpretation has used 80% of its ${name === 'day' ? 'daily' : '30-day'} ceiling.`,
+            context: { period: name, spentMicros: spent.toString(), limitMicros: limit.toString() },
+            dedupeKey: `admin-ai-budget:${name}:${from.toISOString().slice(0, 10)}`,
+          },
+          tx,
+        );
+    }
   }
 
   private async read(scope: TenantContext, sentence: string, zone: string) {
@@ -323,4 +366,20 @@ function actorOf(row: InterpretationRow): ActorContext {
     surface: telegram ? 'TELEGRAM' : 'WEB',
     correlationId: row.id as CorrelationId,
   };
+}
+
+/** Alike: the same requests in the same order, about the same things. Wording does not count. */
+export function sameReading(a: OpsInterpretation, b: OpsInterpretation): boolean {
+  const shape = (i: OpsInterpretation) =>
+    JSON.stringify(
+      i.requests.map((r) => [
+        r.kind,
+        r.instruction?.kind ?? null,
+        r.lifetime.kind,
+        ...[r.include, r.exclude].flatMap((s) =>
+          [s.countries, s.networks, s.apps, s.platforms, s.months].map((v) => [...v].sort()),
+        ),
+      ]),
+    );
+  return shape(a) === shape(b);
 }

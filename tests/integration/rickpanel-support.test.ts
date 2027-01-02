@@ -657,6 +657,31 @@ describe('RickPanel support', () => {
       await deliver();
       expect(outbound(complaint).at(-1)).toContain('شارژ اضطراری سرویس شما فعال شد');
 
+      // Spent, and a restart lost the sentence: the next turn says it and spends nothing.
+      const lost = await eligible('900056');
+      const silent = desk.open(lost.username, 'سلام');
+      await configure({ autoReplyEnabled: false });
+      await sync();
+      await configure({ autoReplyEnabled: true });
+      const thread = (await inbox()).find((t) => t.remoteId === silent)!;
+      const [mirror] = await rows<{ id: string }>(
+        sql`SELECT ticket_id AS id FROM rickpanel_tickets WHERE id=${thread.id}`,
+      );
+      await c().emergencyRecharge.forComplaint(tenantA, {
+        customerId: lost.customerId,
+        channel: 'TICKET',
+        threadId: mirror!.id,
+        text: 'وصل نمیشه',
+      });
+      expect(desk.emergencies).toHaveLength(2);
+      desk.say(silent, 'user', 'چی شد؟');
+      await sync();
+      await assistant();
+      await deliver();
+      expect(desk.emergencies).toHaveLength(2);
+      expect(outbound(silent).at(-1)).toContain('شارژ اضطراری سرویس شما فعال شد');
+      expect(await rows(sql`SELECT 1 FROM emergency_grants WHERE told_at IS NULL`)).toEqual([]);
+
       // An ordinary bot ticket reaches the same rule, and two services are too many to guess.
       const native = async (buyer: { customerId: string }, text: string) => {
         const [category] = await c().ticketCategories.activeForCustomer(tenantA);
@@ -672,15 +697,12 @@ describe('RickPanel support', () => {
       const inBot = await eligible('900053');
       await native(inBot, 'وصل نمیشه');
       await assistant();
-      expect(desk.emergencies).toHaveLength(2);
+      expect(desk.emergencies).toHaveLength(3);
       const two = await eligible('900054');
-      const other = await eligible('900055');
-      await db().execute(
-        sql`UPDATE services SET customer_id=${two.customerId} WHERE id=${other.serviceId}`,
-      );
+      await eligible('900054');
       await native(two, 'وصل نمیشه');
       await assistant();
-      expect(desk.emergencies).toHaveLength(2);
+      expect(desk.emergencies).toHaveLength(3);
 
       // A person owns this one: the same words spend nothing.
       const owned = await eligible('900051');
@@ -691,8 +713,42 @@ describe('RickPanel support', () => {
       desk.say(second, 'user', 'وصل نمیشه');
       await sync();
       await assistant();
-      expect(desk.emergencies).toHaveLength(2);
+      expect(desk.emergencies).toHaveLength(3);
     });
+  });
+
+  it('the first NEXA ticket opens in the hands of the person who already answered', async () => {
+    const buyer = await customer('900081');
+    await configure(ON);
+    const remote = desk.open(buyer.username, 'وصل نمیشه');
+    desk.say(remote, 'admin', 'سلام، بررسی می‌کنم');
+    desk.say(remote, 'user', 'ممنون، هنوز وصل نمیشه');
+    await sync();
+    await assistant();
+    await deliver();
+    expect(outbound(remote)).toEqual(['سلام، بررسی می‌کنم']);
+    const [hold] = await rows<{ state: string }>(sql`SELECT state FROM support_ai_ticket_holds`);
+    expect(hold?.state).toBe('HANDOFF_REQUIRED');
+  });
+
+  it('a send the panel never received is settled without waiting for a new message', async () => {
+    const buyer = await customer('900082');
+    await configure({ ...ON, autoReplyEnabled: false });
+    desk.open(buyer.username, 'سلام');
+    await sync();
+    const [ticket] = await inbox();
+    await c().rickpanelDesk.reply(tenantA, support, ticket!.id, {
+      body: 'گم شد',
+      idempotencyKey: 'lost',
+    });
+    await db().execute(sql`UPDATE rickpanel_ticket_messages
+      SET state='UNKNOWN', updated_at=now()-interval '1 minute' WHERE body='گم شد'`);
+    await sync();
+    expect(
+      await rows(
+        sql`SELECT state, failure_code AS code FROM rickpanel_ticket_messages WHERE body='گم شد'`,
+      ),
+    ).toEqual([{ state: 'FAILED', code: 'NOT_RECEIVED' }]);
   });
 
   describe('a draft for a person to send', () => {

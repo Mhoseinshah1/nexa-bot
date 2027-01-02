@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   INCIDENT_SNOOZE_MINUTES,
@@ -33,7 +33,7 @@ import {
   withdrawInstruction,
 } from '../api/client';
 import { confirmedCount } from '../digits';
-import { formatTimestamp } from '../format';
+import { formatNumber, formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { navigate, useLinkHandler } from '../router';
 import { useSubmissionKey } from '../submission-key';
@@ -205,6 +205,16 @@ export function BudgetCard({ budget }: { budget: OpsOverview['budget'] }) {
               {dollars(budget.monthMicros)} / {dollars(budget.monthLimitMicros)}
             </bdi>,
           ],
+          ...(budget.shadow === null
+            ? []
+            : [
+                [
+                  t('web.ops_shadow'),
+                  <bdi key="s" dir="ltr">
+                    {formatNumber(budget.shadow.agreed)} / {formatNumber(budget.shadow.compared)}
+                  </bdi>,
+                ] satisfies [ReactNode, ReactNode],
+              ]),
         ]}
       />
     </div>
@@ -409,7 +419,8 @@ export function Followup({ incidentId }: { incidentId: string }) {
     enabled: view?.state === 'RUNNING',
     refetchInterval: 4_000,
   });
-  const shown = live.data ?? view;
+  // A cancellation answers at once. The cached progress of a running batch is older than it.
+  const shown = view !== null && view.state !== 'RUNNING' ? view : (live.data ?? view);
   const fail = (error: unknown) => {
     key.settleOn(error);
     setFault(messageFor(error));

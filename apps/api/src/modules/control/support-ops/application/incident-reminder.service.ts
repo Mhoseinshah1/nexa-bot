@@ -89,7 +89,6 @@ export class IncidentReminderService {
               incidentId: row.id,
               dueAt: at.toISOString(),
               repeat: same,
-              ...(digest ? { overdue: due.length } : {}),
             },
           },
           tx,
@@ -97,6 +96,17 @@ export class IncidentReminderService {
         return true;
       });
       if (done) sent += 1;
+    }
+    // Every open incident past its time, once a day, beside the reminder of each one.
+    if (sent && digest) {
+      const overdue = await this.deps.repository.overdueCount(scope, now);
+      await this.deps.opsLog.record(scope, {
+        code: incidentOpsCode('INCIDENT', 'review_digest'),
+        severity: 'WARN',
+        message: `${String(overdue)} open incident(s) are past their review time.`,
+        context: { overdue },
+        dedupeKey: `incident-digest:${now.toISOString().slice(0, 10)}`,
+      });
     }
     return sent;
   }
@@ -114,13 +124,14 @@ export class IncidentReminderService {
       readonly expectedVersion: number;
       readonly action: 'STILL_ACTIVE' | 'SNOOZE';
       readonly minutes?: number | undefined;
+      readonly at?: Date;
     },
   ): Promise<string> {
     await this.deps.guard.check(scope, actor, INCIDENTS_MANAGE);
     const incident = await this.deps.incidentRepository.find(scope, id);
     if (!incident)
       throw errors.notFound(INCIDENT_ERROR_CODES.NOT_FOUND, 'The incident does not exist.');
-    const now = this.deps.clock.now();
+    const now = input.at ?? this.deps.clock.now();
     if (input.action === 'STILL_ACTIVE') {
       const minutes = Math.min(24 * 60, Math.max(5, input.minutes ?? 60));
       await this.deps.incidents.update(scope, actor, id, {

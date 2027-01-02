@@ -344,6 +344,13 @@ export class IncidentFollowupService {
           throw changed();
         if (!row.recipientCount) throw changed();
         if (row.recipientCount > limit && input.count !== row.recipientCount) return true;
+        // One batch per incident at a time; the second approval says so instead of failing raw.
+        if (
+          (await this.deps.repository.followupsOf(scope, row.incidentId, tx)).some(
+            (other) => other.state === 'RUNNING',
+          )
+        )
+          throw changed();
         const moved = await this.deps.repository.moveFollowup(
           scope,
           id,
@@ -422,6 +429,10 @@ export class IncidentFollowupService {
 
   /** A few recipients per store and pass. Restarting continues from the rows. */
   async pass(scope: TenantContext): Promise<number> {
+    for (const id of await this.deps.repository.endedUnsettled(scope))
+      await this.deps.uow.run(scope, (tx) =>
+        this.deps.repository.settleDelivered(scope, id, this.deps.clock.now(), tx),
+      );
     const rows = await this.deps.repository.running(scope);
     let queued = 0;
     for (const row of rows) {

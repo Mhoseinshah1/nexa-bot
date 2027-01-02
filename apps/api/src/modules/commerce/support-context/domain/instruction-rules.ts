@@ -105,38 +105,35 @@ interface GuideText {
 export function allowedByRules(
   entry: GuideText,
   rules: readonly ActiveRule[],
-  customerText: string,
+  subject: RuleSubject,
 ): boolean {
   return !rules.some((rule) => {
-    if (rule.kind !== 'AVOID') return false;
+    if (rule.kind !== 'AVOID' || !inForce(rule, subject)) return false;
     const text = entry.question + ' ' + entry.answer;
     if (!names(text, rule.terms)) return false;
-    if (!rule.scope.platforms.length) return ruleScopeOpen(rule, customerText);
+    if (!rule.scope.platforms.length) return true;
     const about = knowledgePlatformInText(text);
     if (about) return rule.scope.platforms.includes(about);
-    const customer = knowledgePlatformInText(customerText);
+    const customer = knowledgePlatformInText(subject.text);
     return customer !== undefined && rule.scope.platforms.includes(customer);
   });
 }
-function ruleScopeOpen(rule: ActiveRule, customerText: string): boolean {
-  const scope = answerScope(customerText);
-  return (
-    (!rule.scope.networks.length || scope.networks.some((n) => rule.scope.networks.includes(n))) &&
-    (!rule.scope.countries.length || scope.countries.some((n) => rule.scope.countries.includes(n)))
-  );
-}
+/** Every dimension but the device, which a guide or a reply may name by itself. */
+const inForce = (rule: ActiveRule, subject: RuleSubject) =>
+  ruleApplies({ ...rule, scope: { ...rule.scope, platforms: [] } }, subject);
 
 /** The finished reply is checked again: a rule is a fact about what may be sent, not a hint. */
 export function violatedRule(
   reply: string,
   rules: readonly ActiveRule[],
-  customerText: string,
+  subject: RuleSubject,
 ): ActiveRule | null {
   return (
     rules.find((rule) => {
-      if (rule.kind !== 'AVOID' || !names(reply, rule.terms)) return false;
-      if (!rule.scope.platforms.length) return ruleScopeOpen(rule, customerText);
-      const named = knowledgePlatformInText(reply) ?? knowledgePlatformInText(customerText);
+      if (rule.kind !== 'AVOID' || !names(reply, rule.terms) || !inForce(rule, subject))
+        return false;
+      if (!rule.scope.platforms.length) return true;
+      const named = knowledgePlatformInText(reply) ?? knowledgePlatformInText(subject.text);
       return named !== undefined && rule.scope.platforms.includes(named);
     }) ?? null
   );
@@ -189,7 +186,7 @@ export function sayLines(rules: readonly ActiveRule[], subject: RuleSubject): st
 /** Lines for the model. Preferences are labelled soft; nothing here is a fact to quote. */
 export function ruleBriefing(rules: readonly ActiveRule[], subject: RuleSubject): string[] {
   return orderRules(rules)
-    .filter((r) => r.kind === 'AVOID' || ruleApplies(r, subject))
+    .filter((r) => (r.kind === 'AVOID' ? inForce(r, subject) : ruleApplies(r, subject)))
     .slice(0, 12)
     .map((r) => {
       const where = [

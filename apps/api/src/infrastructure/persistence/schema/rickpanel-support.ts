@@ -120,6 +120,8 @@ export const rickpanelTickets = pgTable(
     lastSender: text('last_sender'),
     remoteUpdatedAt: timestamptz('remote_updated_at').notNull(),
     syncedUpdatedAt: timestamptz('synced_updated_at'),
+    /** A person answered or took this over. Kept here because no NEXA ticket may exist yet. */
+    personSince: timestamptz('person_since'),
     syncError: text('sync_error'),
     missingSince: timestamptz('missing_since'),
     createdAt: timestamptz('created_at').notNull(),
@@ -241,6 +243,8 @@ export const emergencyGrants = pgTable(
     threadId: uuid('thread_id'),
     requestedAt: timestamptz('requested_at').notNull(),
     settledAt: timestamptz('settled_at'),
+    /** When the customer was told. A confirmed grant nobody heard of is said on the next turn. */
+    toldAt: timestamptz('told_at'),
   },
   (table) => [
     isolated(),

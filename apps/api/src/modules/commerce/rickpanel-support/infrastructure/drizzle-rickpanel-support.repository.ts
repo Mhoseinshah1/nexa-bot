@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import type {
   RickpanelAttachment,
   RickpanelReplyState,
@@ -186,6 +186,10 @@ export class DrizzleRickpanelSupportRepository {
         ticket: rickpanelTickets,
         messages: sql<number>`(SELECT count(*)::int FROM rickpanel_ticket_messages m
           WHERE m.tenant_id=${rickpanelTickets.tenantId} AND m.rickpanel_ticket_id=${rickpanelTickets.id} AND m.remote_id IS NOT NULL)`,
+        /** A send whose answer was lost is settled by reading the ticket, for an hour at most. */
+        uncertain: sql<boolean>`EXISTS (SELECT 1 FROM rickpanel_ticket_messages m
+          WHERE m.tenant_id=${rickpanelTickets.tenantId} AND m.rickpanel_ticket_id=${rickpanelTickets.id}
+            AND m.state='UNKNOWN' AND m.updated_at > now() - interval '1 hour')`,
       })
       .from(rickpanelTickets)
       .where(
@@ -818,7 +822,7 @@ export class DrizzleRickpanelSupportRepository {
           emergencyGrants.serviceId,
           emergencyGrants.entitlementKey,
         ],
-        set: { ...input, state: 'REQUESTED', resultCode: null, settledAt: null },
+        set: { ...input, state: 'REQUESTED', resultCode: null, settledAt: null, toldAt: null },
         setWhere: sql`${emergencyGrants.state}='DENIED' AND ${emergencyGrants.resultCode} IN ('RATE_LIMITED','UNAVAILABLE','REFUSED')`,
       })
       .returning({ id: emergencyGrants.id });
@@ -841,6 +845,50 @@ export class DrizzleRickpanelSupportRepository {
           eq(emergencyGrants.tenantId, requireTenantId(scope)),
           eq(emergencyGrants.id, id),
           inArray(emergencyGrants.state, ['REQUESTED', 'UNCERTAIN']),
+        ),
+      );
+  }
+
+  /** A grant the assistant spent in this conversation and never managed to say. */
+  async untoldGrant(
+    scope: TenantContext,
+    input: { readonly customerId: string; readonly threadId: string; readonly since: Date },
+  ): Promise<{ readonly id: string } | null> {
+    const [row] = await this.exec()
+      .select({ id: emergencyGrants.id })
+      .from(emergencyGrants)
+      .where(
+        and(
+          eq(emergencyGrants.tenantId, requireTenantId(scope)),
+          eq(emergencyGrants.customerId, input.customerId),
+          eq(emergencyGrants.threadId, input.threadId),
+          eq(emergencyGrants.actorKind, 'SYSTEM'),
+          eq(emergencyGrants.state, 'CONFIRMED'),
+          isNull(emergencyGrants.toldAt),
+          gt(emergencyGrants.settledAt, input.since),
+        ),
+      )
+      .orderBy(desc(emergencyGrants.requestedAt))
+      .limit(1);
+    return row ?? null;
+  }
+
+  async grantTold(
+    scope: TenantContext,
+    input: { readonly customerId: string; readonly threadId: string },
+    now: Date,
+    tx?: unknown,
+  ): Promise<void> {
+    await this.exec(tx)
+      .update(emergencyGrants)
+      .set({ toldAt: now })
+      .where(
+        and(
+          eq(emergencyGrants.tenantId, requireTenantId(scope)),
+          eq(emergencyGrants.customerId, input.customerId),
+          eq(emergencyGrants.threadId, input.threadId),
+          eq(emergencyGrants.state, 'CONFIRMED'),
+          isNull(emergencyGrants.toldAt),
         ),
       );
   }

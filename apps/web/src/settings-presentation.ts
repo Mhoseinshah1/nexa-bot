@@ -771,6 +771,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     group: 'support',
     control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
   },
+  'support.ops.admin_ai_shadow_enabled': {
+    title: 'web.setting_ops_support_admin_ai_shadow_enabled',
+    description: 'web.setting_ops_support_admin_ai_shadow_enabled_desc',
+    group: 'support',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
+  },
   'support.ops.admin_ai_daily_micros': {
     title: 'web.setting_ops_support_admin_ai_daily_micros',
     description: 'web.setting_ops_support_admin_ai_daily_micros_desc',

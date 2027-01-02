@@ -218,6 +218,8 @@ export const supportAdminInterpretations = pgTable(
     chatId: text('chat_id'),
     messageId: bigint('message_id', { mode: 'number' }),
     attempts: integer('attempts').notNull().default(0),
+    /** Read only to compare with the fixed rules. It is never answered and never acted on. */
+    shadow: boolean('shadow').notNull().default(false),
     costMicros: bigint('cost_micros', { mode: 'bigint' })
       .notNull()
       .default(sql`0`),

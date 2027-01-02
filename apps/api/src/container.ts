@@ -10259,7 +10259,10 @@ export function createContainer(
   });
   const supportAutoReply = new SupportAutoReplyService({
     // Built below, with the rest of RickPanel.
-    emergency: { forComplaint: (scope, input) => emergencyRecharge.forComplaint(scope, input) },
+    emergency: {
+      forComplaint: (scope, input) => emergencyRecharge.forComplaint(scope, input),
+      told: (scope, input) => emergencyRecharge.told(scope, input),
+    },
     care: incidentCare,
     troubleshooting: troubleshootingObserver,
     reviewedImages: supportImageReview,
@@ -10629,6 +10632,7 @@ export function createContainer(
     assistant: () => operationsAssistant,
     stores: incidentRepository,
     delivery: new TelegramInterpretationDelivery(customerMessenger),
+    opsLog,
     uow,
     scopeActivity: tenants,
     clock,
@@ -10893,7 +10897,7 @@ export function createContainer(
           // An overdue-incident notice is sent only while that incident is still unconfirmed.
           return incidentCareRepository.intakeStillOpen(
             scope,
-            { conversationId: row.conversationId },
+            { conversationId: row.conversationId, since: dispatch.updatedAt },
             tx,
           );
         return (

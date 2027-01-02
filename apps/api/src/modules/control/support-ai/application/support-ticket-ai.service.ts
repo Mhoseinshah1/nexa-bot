@@ -168,7 +168,7 @@ export interface SupportTicketAiServiceDeps {
   /** Records who an incident reached and hands an overdue one to staff. */
   readonly care?: IncidentCareService;
   /** The owner's automatic emergency recharge. Absent, or off for the panel: never asked. */
-  readonly emergency?: Pick<EmergencyRechargeService, 'forComplaint'>;
+  readonly emergency?: Pick<EmergencyRechargeService, 'forComplaint' | 'told'>;
   readonly reviewedImages?: Pick<
     SupportImageReviewService,
     'loadApproved' | 'sourceStillCurrent' | 'referenceForReuse' | 'retryAtForReview'
@@ -638,8 +638,8 @@ export class SupportTicketAiService {
           null,
           null,
         );
-      if (grant?.state === 'CONFIRMED' && grant.customerText !== null)
-        return this.reply(
+      if (grant?.state === 'CONFIRMED' && grant.customerText !== null) {
+        const result = await this.reply(
           scope,
           job,
           ticket,
@@ -651,6 +651,9 @@ export class SupportTicketAiService {
           null,
           [],
         );
+        if (result === 'sent') await this.deps.emergency.told(scope, thread);
+        return result;
+      }
     }
     // The subscription's own state first: an expired service is never answered with an outage.
     if (care?.account && !newest.hasAttachment && !asksPaymentStatus) {

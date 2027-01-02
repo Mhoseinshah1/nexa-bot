@@ -3410,6 +3410,13 @@
       "when": 1798840777243,
       "tag": "0486_support_operations_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 487,
+      "version": "7",
+      "when": 1798843025902,
+      "tag": "0487_support_operations_followthrough",
+      "breakpoints": true
     }
   ]
 }

@@ -60,6 +60,7 @@ export interface ProposalRecord {
   readonly state: SupportProposalState;
   readonly result: unknown;
   readonly expiresAt: Date;
+  readonly decidedAt: Date | null;
 }
 export type InterpretationRow = typeof supportAdminInterpretations.$inferSelect;
 export interface AdminKey {
@@ -424,6 +425,29 @@ export class DrizzleSupportOpsRepository {
     return rows.length > 0;
   }
 
+  /** Takes over a confirmation whose process died. Of two people pressing at once, one gets it. */
+  async resumeProposal(
+    scope: TenantContext,
+    id: string,
+    decidedAt: Date,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const rows = await this.exec(tx)
+      .update(supportProposals)
+      .set({ decidedAt: now })
+      .where(
+        and(
+          eq(supportProposals.tenantId, requireTenantId(scope)),
+          eq(supportProposals.id, id),
+          eq(supportProposals.state, 'APPLYING'),
+          eq(supportProposals.decidedAt, decidedAt),
+        ),
+      )
+      .returning({ id: supportProposals.id });
+    return rows.length > 0;
+  }
+
   // --- instructions -----------------------------------------------------------------------
 
   async instructions(
@@ -759,6 +783,23 @@ export class DrizzleSupportOpsRepository {
       nextAt: r.nextAt === null ? null : new Date(r.nextAt),
       knownDeadline: r.knownDeadline === null ? null : new Date(r.knownDeadline),
     }));
+  }
+
+  async overdueCount(scope: TenantContext, now: Date): Promise<number> {
+    const result = await this.db.execute(sql`
+      SELECT count(*)::int AS n FROM incidents i
+       WHERE i.tenant_id=${requireTenantId(scope)} AND i.status='ACTIVE' AND i.customer_message IS NOT NULL
+         AND coalesce((i.support_audience->>'reviewAt')::timestamptz, i.updated_at + interval '24 hours') <= ${now}`);
+    return (result.rows[0] as { n: number }).n;
+  }
+
+  /** How often the model and the fixed rules read the same sentence alike, in thirty days. */
+  async shadowCounts(scope: TenantContext, since: Date) {
+    const result = await this.db.execute(sql`
+      SELECT count(*)::int AS compared, count(*) FILTER (WHERE reply->>'agreed'='true')::int AS agreed
+        FROM support_admin_interpretations
+       WHERE tenant_id=${requireTenantId(scope)} AND shadow AND state='DONE' AND created_at >= ${since}`);
+    return result.rows[0] as { compared: number; agreed: number };
   }
 
   /** The instant an open incident needs a fresh look, by the same rule `dueReminders` uses. */
