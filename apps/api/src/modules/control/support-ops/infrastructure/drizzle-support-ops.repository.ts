@@ -452,7 +452,7 @@ export class DrizzleSupportOpsRepository {
 
   async instructions(
     scope: TenantContext,
-    filter: { readonly activeAt?: Date; readonly limit?: number },
+    filter: { readonly id?: string; readonly activeAt?: Date; readonly limit?: number },
     tx?: unknown,
   ): Promise<readonly InstructionRecord[]> {
     const tenantId = requireTenantId(scope);
@@ -465,6 +465,7 @@ export class DrizzleSupportOpsRepository {
         FROM support_instructions i
         LEFT JOIN incidents n ON n.tenant_id=i.tenant_id AND n.id=i.incident_id
        WHERE i.tenant_id=${tenantId}
+         ${filter.id === undefined ? sql`` : sql`AND i.id=${filter.id}`}
          ${
            active === undefined
              ? sql``

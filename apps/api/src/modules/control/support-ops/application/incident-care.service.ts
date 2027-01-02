@@ -75,7 +75,20 @@ export class IncidentCareService {
     tx: TransactionScope,
   ): Promise<void> {
     if (notice.resolved) {
-      await this.repository.recoveryTold(scope, notice.incidentId, thread.customerId, now, tx);
+      const messageId =
+        thread.channel === 'BUSINESS' ? message.outboundId : message.ticketMessageId;
+      if (!messageId) throw new Error('Missing recovery delivery reference.');
+      await this.repository.recordRecovery(
+        scope,
+        {
+          incidentId: notice.incidentId,
+          customerId: thread.customerId,
+          channel: thread.channel,
+          messageId,
+          createdAt: now,
+        },
+        tx,
+      );
       return;
     }
     await this.repository.record(

@@ -2,6 +2,7 @@ import {
   SUPPORT_OPS_SETTING_KEYS,
   errors,
   type ActorContext,
+  type AffectedList,
   type CorrelationId,
   type FollowupView,
   type IdGenerator,
@@ -26,10 +27,16 @@ import type { ScopeActivityReader } from '../../../platform/system/application/r
 import type { SettingsResolver } from '../../settings/application/settings-resolver.js';
 import { detectSensitive } from '../../support-knowledge/domain/scrubber.js';
 import type { SupportTarget } from '@nexa/contracts';
-import { exclusionOf, wasInformed, type FollowupGate } from '../domain/followup-eligibility.js';
+import {
+  exclusionOf,
+  wasInformed,
+  recoveryDelivery,
+  type FollowupGate,
+} from '../domain/followup-eligibility.js';
 import type {
   DrizzleIncidentCareRepository,
   FollowupRow,
+  FrozenRecipient,
   RecipientRow,
 } from '../infrastructure/drizzle-incident-care.repository.js';
 import type { DrizzleSupportOpsRepository } from '../infrastructure/drizzle-support-ops.repository.js';
@@ -107,40 +114,60 @@ export class IncidentFollowupService {
     return counts;
   }
 
+  /** A page bounds one query, never the number of people considered for a preview. */
+  private async *candidates(scope: TenantContext, incidentId: string, tx?: TransactionScope) {
+    const pageSize = 500;
+    let after: string | undefined;
+    for (;;) {
+      const page = await this.deps.repository.candidates(scope, incidentId, null, tx, {
+        pageSize,
+        ...(after === undefined ? {} : { after }),
+      });
+      yield* page;
+      if (page.length < pageSize) return;
+      after = page[page.length - 1]!.customerId;
+    }
+  }
+
   async affected(scope: TenantContext, actor: ActorContext, incidentId: string) {
     await this.deps.guard.check(scope, actor, INCIDENTS_VIEW);
-    const rows = await this.deps.repository.candidates(scope, incidentId, null);
     const automation = await this.deps.channels.automation(scope);
     const gate = this.gate(automation);
-    const customers = rows.map((r) => {
+    const customers: AffectedList['customers'] = [];
+    for await (const r of this.candidates(scope, incidentId)) {
       const exclusion = exclusionOf(r, gate);
+      const recovery = recoveryDelivery(r.recoveryDeliveries);
       const state =
         r.state === 'RECOVERED' || r.state === 'POSSIBLE'
           ? r.state
-          : r.delivery === 'FAILED'
-            ? 'FAILED'
-            : r.delivery === 'UNCONFIRMED' || r.delivery === 'UNKNOWN'
-              ? 'UNKNOWN'
-              : r.optedOut
-                ? 'OPTED_OUT'
-                : r.human || r.state === 'HUMAN_OWNED'
-                  ? 'HUMAN_OWNED'
-                  : !wasInformed(r)
-                    ? 'PENDING'
-                    : exclusion === 'CHANNEL_UNAVAILABLE' ||
-                        exclusion === 'WINDOW_CLOSED' ||
-                        exclusion === 'THREAD_CLOSED' ||
-                        exclusion === 'BLOCKED'
-                      ? 'UNAVAILABLE'
-                      : 'WAITING';
-      return {
+          : recovery === 'SENT'
+            ? 'NOTIFIED'
+            : recovery !== null
+              ? recovery
+              : r.delivery === 'FAILED'
+                ? 'FAILED'
+                : r.delivery === 'UNCONFIRMED' || r.delivery === 'UNKNOWN'
+                  ? 'UNKNOWN'
+                  : r.optedOut
+                    ? 'OPTED_OUT'
+                    : r.human || r.state === 'HUMAN_OWNED'
+                      ? 'HUMAN_OWNED'
+                      : !wasInformed(r)
+                        ? 'PENDING'
+                        : exclusion === 'CHANNEL_UNAVAILABLE' ||
+                            exclusion === 'WINDOW_CLOSED' ||
+                            exclusion === 'THREAD_CLOSED' ||
+                            exclusion === 'BLOCKED'
+                          ? 'UNAVAILABLE'
+                          : 'WAITING';
+      customers.push({
         customerId: r.customerId,
         label: r.label,
         channel: r.channel,
-        state: state as 'WAITING',
+        state,
         informedAt: wasInformed(r) ? r.updatedAt.toISOString() : null,
-      };
-    });
+      });
+    }
     const counts: Record<string, number> = {};
     for (const c of customers) counts[c.state] = (counts[c.state] ?? 0) + 1;
     return {
@@ -237,13 +264,23 @@ export class IncidentFollowupService {
           tx,
         );
         const gate = this.gate(await this.deps.channels.automation(scope, tx));
-        const rows = await this.deps.repository.candidates(scope, incidentId, null, tx);
         const excluded: Partial<Record<IncidentFollowupExclusion, number>> = {};
-        const chosen = rows.filter((r) => {
+        const chosen: FrozenRecipient[] = [];
+        for await (const r of this.candidates(scope, incidentId, tx)) {
           const reason = overlap.length ? 'OTHER_INCIDENT' : exclusionOf(r, gate);
-          if (reason !== null) excluded[reason] = (excluded[reason] ?? 0) + 1;
-          return reason === null;
-        });
+          if (reason !== null) {
+            excluded[reason] = (excluded[reason] ?? 0) + 1;
+            continue;
+          }
+          chosen.push({
+            id: this.deps.ids.uuid(),
+            customerId: r.customerId,
+            channel: r.channel,
+            threadId: r.threadId,
+            newestInboundId: r.newestInboundId,
+            updatedAt: gate.now,
+          });
+        }
         const now = this.deps.clock.now();
         await this.deps.repository.insertFollowup(
           scope,
@@ -261,14 +298,7 @@ export class IncidentFollowupService {
             createdAt: now,
             expiresAt: new Date(now.getTime() + PREVIEW_TTL_MS),
           },
-          chosen.map((r) => ({
-            id: this.deps.ids.uuid(),
-            customerId: r.customerId,
-            channel: r.channel,
-            threadId: r.threadId,
-            newestInboundId: r.newestInboundId,
-            updatedAt: now,
-          })),
+          chosen,
           tx,
         );
       },
@@ -304,7 +334,7 @@ export class IncidentFollowupService {
 
   /**
    * Approval freezes the people, the channel, the words and the incident version. The list is
-   * checked again here and can only shrink. Above the store's limit the count is asked twice.
+   * checked again here and can only shrink. At or above the store's limit the count must be typed.
    */
   async approve(
     scope: TenantContext,
@@ -343,7 +373,7 @@ export class IncidentFollowupService {
         )
           throw changed();
         if (!row.recipientCount) throw changed();
-        if (row.recipientCount > limit && input.count !== row.recipientCount) return true;
+        if (row.recipientCount >= limit && input.count !== row.recipientCount) return true;
         // One batch per incident at a time; the second approval says so instead of failing raw.
         if (
           (await this.deps.repository.followupsOf(scope, row.incidentId, tx)).some(
@@ -553,16 +583,14 @@ export class IncidentFollowupService {
       recipient.incidentId,
       recipient.customerId,
       tx,
+      queued ? { skipRecipient: recipient.id } : {},
     );
     if (!row) return 'NOT_INFORMED';
     // The approved channel and thread only. A customer who moved is never followed elsewhere.
     if (row.channel !== recipient.channel || row.threadId !== recipient.threadId)
       return 'CHANNEL_UNAVAILABLE';
     if (row.newestInboundId !== recipient.newestInboundId) return 'NEW_MESSAGE';
-    return exclusionOf(
-      queued ? { ...row, told: false } : row,
-      this.gate(await this.deps.channels.automation(scope, tx)),
-    );
+    return exclusionOf(row, this.gate(await this.deps.channels.automation(scope, tx)));
   }
 
   private async approverStillAllowed(
@@ -643,7 +671,7 @@ export class IncidentFollowupService {
         reason: reason as IncidentFollowupExclusion,
         count,
       })),
-      secondCount: row.recipientCount > limit,
+      secondCount: row.recipientCount >= limit,
       startBy: row.startBy?.toISOString() ?? null,
       expiresAt: row.expiresAt.toISOString(),
       results: totals,

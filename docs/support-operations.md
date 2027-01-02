@@ -5,7 +5,7 @@ bot. NEXA says what it understood, shows the exact change and its reach, and app
 after a confirmation. Customer replies, incidents and knowledge keep their existing services;
 the assistant calls them and adds nothing that can write on its own.
 
-Code: `apps/api/src/modules/control/support-ops`. Tables: migrations `0484`–`0486`.
+Code: `apps/api/src/modules/control/support-ops`. Tables: migrations `0484`–`0488`.
 RickPanel's desk is described in [rickpanel-support.md](rickpanel-support.md).
 
 ## One turn
@@ -60,9 +60,17 @@ the last seven days. The old record and its history stay as they were.
 Resolving an incident sends nothing. «به منتظرها خبر بده» makes a frozen list of customers who
 were really told about that incident, with the reason each other customer is left out. A
 second approval starts it; at `incident_followup_second_count` recipients or more the count must
-be typed. Each customer is checked again right before their message: a newer message, a person
+be typed. In private chat, type «تأیید» followed by a space and the exact count. In Web Admin,
+enter the number in the count field. A plain confirmation keeps this step pending.
+Each customer is checked again right before their message: a newer message, a person
 in the conversation, a closed Telegram window or another open incident drops them. The queue is
 unique per incident and customer, so a restart or a second click cannot send twice.
+
+The preview reads the complete waiting list in pages of 500. A successfully delivered recovery
+reply is displayed as notified. A queued or uncertain delivery holds follow-up until its status
+is known. A confirmed failure allows a fresh eligibility check before another approved send.
+A temporary instruction that would replace a permanent one is refused. Choose a separate scope
+or have an authorized administrator review the permanent rule first.
 
 ## Reports and «چرا این پاسخ؟»
 

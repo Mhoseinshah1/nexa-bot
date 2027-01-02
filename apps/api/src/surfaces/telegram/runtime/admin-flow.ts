@@ -272,13 +272,17 @@ export async function adminTurn(
             })),
             ...(result.proposal
               ? [
-                  {
-                    label: {
-                      kind: 'TEMPLATE' as const,
-                      key: 'bot.admin.assistant_confirm' as const,
-                    },
-                    data: ADMIN_ASSISTANT_CALLBACKS.confirm + result.proposal.token,
-                  },
+                  ...(result.proposal.needsCount === undefined
+                    ? [
+                        {
+                          label: {
+                            kind: 'TEMPLATE' as const,
+                            key: 'bot.admin.assistant_confirm' as const,
+                          },
+                          data: ADMIN_ASSISTANT_CALLBACKS.confirm + result.proposal.token,
+                        },
+                      ]
+                    : []),
                   {
                     label: {
                       kind: 'TEMPLATE' as const,

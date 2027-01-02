@@ -73,6 +73,7 @@ export const WEB_FA_SUPPORT_AI = {
   'web.ops_state_PENDING': 'هنوز خبر نگرفته',
   'web.ops_state_POSSIBLE': 'شاید مرتبط',
   'web.ops_state_WAITING': 'منتظر',
+  'web.ops_state_NOTIFIED': 'خبر رفع تحویل شد',
   'web.ops_state_RECOVERED': 'وصل شده',
   'web.ops_state_HUMAN_OWNED': 'با پشتیبان',
   'web.ops_state_OPTED_OUT': 'پیگیری نمی‌خواهد',

@@ -169,6 +169,7 @@ function Conversation({
   const editor = useRef<HTMLTextAreaElement>(null);
   const latest = messages.at(-1);
   const pending = active ? latest?.reply.proposal : undefined;
+  const typedCount = confirmedCount(count, pending?.needsCount);
   const reading = latest?.reply.pending;
   const busy = useRef(false);
   const answer = (reply: OpsReply) =>
@@ -327,17 +328,12 @@ function Conversation({
                             )}
                             <Button
                               variant="primary"
-                              disabled={
-                                pending.needsCount !== undefined &&
-                                confirmedCount(count, pending.needsCount) === null
-                              }
+                              disabled={pending.needsCount !== undefined && typedCount === null}
                               onClick={() =>
                                 submit({
                                   kind: 'CONFIRM',
                                   token: pending.token,
-                                  ...(pending.needsCount === undefined
-                                    ? {}
-                                    : { count: pending.needsCount }),
+                                  ...(typedCount === null ? {} : { count: typedCount }),
                                 })
                               }
                             >

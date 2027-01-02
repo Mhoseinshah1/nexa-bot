@@ -169,6 +169,28 @@ describe('support assistant', () => {
     expect(confirm.disabled).toBe(false);
   });
 
+  it('sends only an exact typed Persian count with its proposal token', async () => {
+    const api = stub({
+      text: 'پیگیری',
+      proposal: { token: TOKEN, expiresAt: soon(), needsCount: 34 },
+    });
+    renderPage(<SupportAssistantPage denied={false} canManage />);
+    await say('به منتظرها خبر بده');
+    const field = await screen.findByLabelText(t('web.ops_count_confirm'));
+    const button = screen.getByRole('button', { name: t('web.assistant_confirm') });
+    fireEvent.change(field, { target: { value: '۳۵' } });
+    fireEvent.click(button);
+    expect(api.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+    fireEvent.change(field, { target: { value: '۳۴' } });
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(api.calls.filter((c) => c.method === 'POST').at(-1)?.body).toEqual({
+        tenantId: TENANT,
+        turn: { kind: 'CONFIRM', token: TOKEN, count: 34 },
+      }),
+    );
+  });
+
   it('snoozes by the chosen time and asks before an incident is marked resolved', async () => {
     const incident = {
       id: TOKEN,

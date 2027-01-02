@@ -364,6 +364,7 @@ function IncidentCard({
 
 const AFFECTED_TONES: Readonly<Record<string, Tone>> = {
   WAITING: 'warn',
+  NOTIFIED: 'ok',
   RECOVERED: 'ok',
   FAILED: 'danger',
   UNKNOWN: 'warn',

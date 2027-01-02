@@ -642,6 +642,71 @@ describe('support operations: administrator to customer', () => {
   const FOLLOWUP = 'اختلالی که دربارهٔ آن پیام داده بودید رفع شده است';
   const heard = (id: string) => told(id).filter((t) => t.includes(FOLLOWUP)).length;
 
+  it('scope guard: excluding the only remaining operator cannot make an incident global', async () => {
+    await customer('782011', multi);
+    await confirm(await ask(REPORT));
+    const reply = await ask('همراه اول سالمه');
+    expect(reply.proposal).toBeUndefined();
+    expect(reply.text).toContain('دامنه');
+    expect((await incidents())[0]?.incident).toMatchObject({
+      status: 'ACTIVE',
+      supportAudience: { networks: ['MCI'] },
+    });
+  });
+
+  it('scope guard: a platform exception requires an explicit remaining choice', async () => {
+    const reply = await ask('مولتی لوکیشن قطعه به جز اندروید');
+    expect(reply.proposal).toBeUndefined();
+    expect(reply.text).toContain('سیستم‌عامل');
+    expect(reply.choices?.length).toBeGreaterThan(0);
+    expect(reply.choices?.some((c) => c.label === 'اندروید')).toBe(false);
+  });
+
+  it('scope guard: a temporary request cannot end a permanent rule', async () => {
+    await confirm(await ask('دیگه برای ویندوز هیدیفای پیشنهاد نده'));
+    const operator = adminActorFor(
+      await createAdmin(c(), tenantA, { username: 'temp-rule-admin', roleKeys: ['operator'] }),
+    );
+    const blocked = await ask('تا فردا برای ویندوز هیدیفای پیشنهاد نده', operator);
+    expect(blocked.proposal).toBeUndefined();
+    expect(blocked.text).toContain('دائمی');
+    expect(await rows(sql`SELECT lifetime, state FROM support_instructions`)).toEqual([
+      { lifetime: 'PERMANENT', state: 'ACTIVE' },
+    ]);
+  });
+
+  it.each(['WEB', 'TELEGRAM'])(
+    'scope guard: %s needs the typed count at the exact threshold',
+    async (channel) => {
+      await setting('support.ops.incident_followup_second_count', 1);
+      await setting('support.ops.incident_followup_enabled', true);
+      await customer('782012', multi);
+      const actor = channel === 'WEB' ? owner : onTelegram;
+      await confirm(await ask('مولتی لوکیشن مشکل داره', actor), actor);
+      await writes('782012', 'وصل نمی‌شم');
+      const preview = await confirm(
+        await ask('مشکل قبلی حل شد، به کسایی که منتظر بودن خبر بده', actor),
+        actor,
+      );
+      const prompt = await confirm(preview, actor);
+      expect(prompt.proposal?.needsCount).toBe(1);
+      const token = prompt.proposal!.token;
+      const counted = (count: number) =>
+        c().operationsAssistant.turn(tenantA, actor, { kind: 'CONFIRM', token, count });
+      expect((await ask('تایید', actor)).proposal?.token).toBe(token);
+      expect((await counted(7)).proposal?.needsCount).toBe(1);
+      await pass();
+      expect(heard('782012')).toBe(0);
+      if (channel === 'WEB') await counted(1);
+      else await ask('تأیید ۱', actor);
+      await pass();
+      expect(heard('782012')).toBe(1);
+      await counted(1);
+      await pass();
+      expect(heard('782012')).toBe(1);
+    },
+  );
+
   it('J7: follow-up is off by default, needs its own permission and never adds or swaps a recipient', async () => {
     const id = await resolvedFor(['780071', '780072']);
     await setting('support.ops.incident_followup_enabled', false);
@@ -792,6 +857,62 @@ describe('support operations: administrator to customer', () => {
     expect((await c().incidentFollowups.affected(tenantA, owner, id)).counts).toEqual({
       OPTED_OUT: 1,
     });
+  });
+
+  it('J7f: seeks past 2,000 opted-out people before freezing a single eligible customer', async () => {
+    const id = await resolvedFor(['780083']);
+    // Sort before the actual customer using both the old creation order and the primary key.
+    await db().execute(sql`
+      WITH added AS (
+        INSERT INTO customers (id, tenant_id, telegram_user_id)
+        SELECT ('00000000-0000-4000-8000-' || lpad(g::text, 12, '0'))::uuid,
+               ${tenantA.tenantId}, (83000000 + g)::text FROM generate_series(1, 2000) AS g
+        RETURNING id, tenant_id
+      ), opted_out AS (
+        INSERT INTO support_contact_preferences (tenant_id, customer_id, followup_opted_out_at, updated_at)
+        SELECT tenant_id, id, now(), now() FROM added
+      )
+      INSERT INTO incident_customers (tenant_id, incident_id, customer_id, channel, thread_id,
+        source, state, incident_version, created_at, updated_at)
+      SELECT tenant_id, ${id}, id, 'BUSINESS', id, 'OPERATOR', 'WAITING', 1,
+             now()-interval '1 hour', now() FROM added`);
+    const service = c().incidentFollowups;
+    const view = await service.preview(tenantA, owner, id, null);
+    expect(view.recipients).toBe(1);
+    expect(view.excluded).toContainEqual({ reason: 'OPTED_OUT', count: 2000 });
+    const affected = await service.affected(tenantA, owner, id);
+    expect(affected.customers).toHaveLength(2001);
+    expect(affected.counts).toEqual({ OPTED_OUT: 2000, WAITING: 1 });
+    await service.approve(tenantA, owner, view.id, { idempotencyKey: key('tail') });
+    await pass();
+    await pass();
+    expect(heard('780083')).toBe(1);
+  });
+
+  it('J7g: recovery follows the exact reply receipt, not the queue timestamp', async () => {
+    const id = await resolvedFor(['780084']);
+    await writes('780084', 'هنوز وصل نمی‌شم');
+    const notices = await rows<{ id: string }>(sql`
+      SELECT a.message_id AS id FROM incident_recovery_notices a
+        JOIN incident_customers w USING (tenant_id, incident_id, customer_id)
+      WHERE a.incident_id=${id} AND a.channel='BUSINESS' AND w.recovery_told_at IS NULL
+        AND a.message_id<>w.outbound_id`);
+    expect(notices).toHaveLength(1);
+    const counts = async () => (await c().incidentFollowups.affected(tenantA, owner, id)).counts;
+    expect(await counts()).toEqual({ NOTIFIED: 1 });
+    expect((await c().incidentFollowups.waiting(tenantA, [id])).get(id)).toBe(0);
+    const preview = () => c().incidentFollowups.preview(tenantA, owner, id, null);
+    expect((await preview()).excluded).toContainEqual({ reason: 'ALREADY_TOLD', count: 1 });
+    for (const state of ['PENDING', 'UNCONFIRMED', 'FAILED']) {
+      await db().execute(sql`
+        UPDATE business_outbound_messages SET state=${state},
+          resolved_at=CASE WHEN ${state}::text='PENDING' THEN NULL ELSE now() END
+        WHERE id=${notices[0]!.id}`);
+      const result = await preview();
+      expect(await counts()).toEqual({ [state === 'UNCONFIRMED' ? 'UNKNOWN' : state]: 1 });
+      expect(result.recipients, state).toBe(state === 'FAILED' ? 1 : 0);
+      expect(result.excluded, state).not.toContainEqual({ reason: 'ALREADY_TOLD', count: 1 });
+    }
   });
 
   // --- reminders ---------------------------------------------------------------------------------

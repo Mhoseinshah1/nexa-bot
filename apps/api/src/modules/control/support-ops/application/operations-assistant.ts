@@ -386,7 +386,7 @@ export class OperationsAssistant {
     const key = this.keyOf(actor);
     const store = await this.deps.incidentRepository.assistantStore(scope);
     if (!store) throw forbidden();
-    if (turn.kind === 'CONFIRM') return this.confirm(scope, actor, store, turn.token);
+    if (turn.kind === 'CONFIRM') return this.confirm(scope, actor, store, turn.token, turn.count);
     if (turn.kind === 'CANCEL') return this.cancel(scope, actor, store, turn.token);
 
     const now = this.deps.clock.now();
@@ -446,6 +446,15 @@ export class OperationsAssistant {
       if (pending) return this.cancel(scope, actor, store, pending);
       await this.remember(scope, actor, { ...memory, choice: null }, turn.text, 'لغو شد.', true);
       return { store: store.name, text: 'لغو شد. چیزی ثبت نشده است.' };
+    }
+    // A numeric answer must explicitly confirm an existing counted proposal. Do not
+    // use fold() before validating the syntax: it removes signs and punctuation.
+    const counted = /^(?:تایید|تأیید|تاييد|تأييد)\s+([0-9۰-۹٠-٩]{1,10})$/u.exec(turn.text);
+    if (counted && memory.draft) {
+      const typed = fold(counted[1]!);
+      if (/^[1-9]\d*$/u.test(typed))
+        return this.confirm(scope, actor, store, memory.draft.proposalId, Number(typed));
+      return { store: store.name, text: 'تعداد را کامل و بدون صفر ابتدایی وارد کنید.' };
     }
     if (/^(?:تایید|تایید میکنم|ok|باشه ثبت کن|ثبت کن)$/u.test(q) && memory.draft)
       return this.confirm(scope, actor, store, memory.draft.proposalId);
@@ -968,7 +977,6 @@ export class OperationsAssistant {
   /** Inclusions minus exclusions, in the codes customers are matched by. */
   private audienceOf(
     c: Context,
-    plan: Plan,
     request: OpsRequest,
     at: number,
     answers: readonly Answer[],
@@ -1013,6 +1021,15 @@ export class OperationsAssistant {
       prior?.apps ?? [],
       /(?:همه|تمام) (?:ی )?(?:برنامه|اپ)/u,
     );
+    // An empty dimension means *all* in the persisted audience, never *none*.
+    if (
+      (request.exclude.networks.length && !networks.length) ||
+      (request.exclude.apps.length && !apps.length)
+    )
+      throw new Ask(
+        'بعد از این تغییر دامنه‌ای باقی نمی‌ماند. مشکل کاملاً حل شده یا فقط در بخش دیگری ادامه دارد؟',
+        at,
+      );
     let platform = prior?.platform ?? null;
     const picked = answers.find((a) => a.type === 'PLATFORM');
     if (picked?.type === 'PLATFORM') platform = picked.platform;
@@ -1028,18 +1045,26 @@ export class OperationsAssistant {
       );
     else if (/(?:همه|تمام) (?:ی )?(?:دستگاه|گوشی|سیستم)/u.test(q)) platform = null;
     if (request.exclude.platforms.length) {
-      if (platform && request.exclude.platforms.includes(platform)) platform = null;
-      const left = Object.keys(PLATFORM_LABELS).filter(
-        (p) => !request.exclude.platforms.includes(p),
-      );
-      if (left.length === 1) platform = left[0]!;
-      else
-        plan.unused.push(
-          ...request.exclude.platforms.map(
-            (p) =>
-              `استثنای ${PLATFORM_LABELS[p] ?? p} (برای سیستم‌عامل فقط یک مورد یا همه قابل ثبت است)`,
-          ),
+      if (platform && request.exclude.platforms.includes(platform))
+        throw new Ask(
+          'سیستم‌عامل انتخاب‌شده از دامنه خارج شده است. کدام دستگاه هنوز مشکل دارد؟',
+          at,
         );
+      if (!platform) {
+        const left = Object.keys(PLATFORM_LABELS).filter(
+          (p) => !request.exclude.platforms.includes(p),
+        );
+        if (left.length !== 1)
+          throw new Ask(
+            'این استثنا با یک رخداد قابل ثبت نیست. کدام سیستم‌عامل را جداگانه ثبت کنم؟',
+            at,
+            left.map((p) => ({
+              label: PLATFORM_LABELS[p] ?? p,
+              answer: { type: 'PLATFORM', at, platform: p },
+            })),
+          );
+        platform = left[0]!;
+      }
     }
     return {
       audience: {
@@ -1158,7 +1183,7 @@ export class OperationsAssistant {
     if (rest.targets.length > 50)
       throw new Ask('دامنه بیش از ۵۰ مورد است. لطفاً محدودترش کنید.', at);
     const reviewAt = this.reviewTime(c, request);
-    const { audience, excluded } = this.audienceOf(c, plan, request, at, mine, null, reviewAt);
+    const { audience, excluded } = this.audienceOf(c, request, at, mine, null, reviewAt);
     const overlapping = await this.deps.repository.overlapping(c.scope, rest.targets);
     const similar = c.active.filter(
       (i) => overlapping.includes(i.id) && meets(i.supportAudience ?? null, audience),
@@ -1352,6 +1377,15 @@ export class OperationsAssistant {
       apps: left(Object.keys(APP_LABELS), include.apps, exclude.apps),
       platforms: left(Object.keys(PLATFORM_LABELS), include.platforms, exclude.platforms),
     };
+    if (
+      (exclude.networks.length && !scope.networks.length) ||
+      (exclude.apps.length && !scope.apps.length) ||
+      (exclude.platforms.length && !scope.platforms.length)
+    )
+      throw new Ask(
+        'بعد از این استثناها کسی در دامنه نمی‌ماند. دستور دقیقاً برای چه کسانی است؟',
+        at,
+      );
     const chosen = mine.find((a) => a.type === 'TARGET');
     const everyone = chosen?.type === 'TARGET' && !chosen.targets.length;
     let named: { targets: readonly SupportTarget[]; labels: readonly string[] } = {
@@ -1564,7 +1598,7 @@ export class OperationsAssistant {
       throw new Ask('بعد از این تغییر موردی باقی نمی‌ماند. کدام بخش هنوز مشکل دارد؟', at);
     const reviewAt = this.reviewTime(c, request);
     const prior = old.supportAudience ?? null;
-    const { audience, excluded } = this.audienceOf(c, plan, request, at, mine, prior, reviewAt);
+    const { audience, excluded } = this.audienceOf(c, request, at, mine, prior, reviewAt);
     const text = this.customText(plan, request.text);
     const message =
       text ?? old.customerMessage ?? this.deps.incidentMessages.DEFAULT_INCIDENT_MESSAGE;
@@ -2005,6 +2039,13 @@ export class OperationsAssistant {
     const replaced =
       decided?.type === 'REPLACE' ? existing.find((r) => r.id === decided.id) : equal;
     if (decided?.type === 'REPLACE' && !replaced) throw stale();
+    if (replaced?.lifetime === 'PERMANENT' && lifetime.kind !== 'PERMANENT') {
+      plan.notes.push(
+        'این دستور موقت با یک قانون دائمی تداخل دارد. قانون دائمی حفظ شد. دامنهٔ جداگانه‌ای مشخص کنید.',
+      );
+      plan.unused.push(...request.spans);
+      return;
+    }
     if (replaced && replaced.body === rule.text && replaced.lifetime === lifetime.kind) {
       plan.notes.push(`همین دستور از قبل فعال است: «${replaced.body}».`);
       return;
@@ -2541,6 +2582,7 @@ export class OperationsAssistant {
     actor: ActorContext,
     store: Store,
     token: string,
+    typedCount?: number,
   ): Promise<OpsReply> {
     const key = this.keyOf(actor);
     const row = await this.deps.repository.proposal(scope, token);
@@ -2554,6 +2596,17 @@ export class OperationsAssistant {
     // this token, so the same person may finish it, and nobody else can.
     if (row.state !== 'PENDING' && row.state !== 'APPLYING') throw stale();
     if (row.state === 'PENDING' && row.expiresAt <= now) throw stale();
+    const payload = row.operations as ProposalPayload & { aliasOffer?: Plan['aliasOffer'] };
+    const counted = payload.operations.find((op) => op.op === 'FOLLOWUP_SEND');
+    if (counted?.op === 'FOLLOWUP_SEND' && counted.count !== null) {
+      if (typedCount !== counted.count)
+        return {
+          store: store.name,
+          text: 'چیزی ارسال نشد. تعداد دقیق گیرندگان را وارد کنید. در گفت‌وگو بنویسید «تأیید» و بعد تعداد را با فاصله وارد کنید.',
+          preview: [...payload.preview],
+          proposal: { token, expiresAt: row.expiresAt.toISOString(), needsCount: counted.count },
+        };
+    } else if (typedCount !== undefined) throw stale();
     // Two taps are one confirmation. Only a process that died may be continued, and not for long.
     const resumed = row.state === 'APPLYING';
     if (resumed) {
@@ -2578,7 +2631,6 @@ export class OperationsAssistant {
       });
       if (!claimed) throw stale();
     }
-    const payload = row.operations as ProposalPayload & { aliasOffer?: Plan['aliasOffer'] };
     const done: string[] = [];
     const subjects: SessionSubject[] = [];
     let resolvedId: string | null = null;
@@ -2590,6 +2642,7 @@ export class OperationsAssistant {
           operation,
           `support-ops:${token}:${String(n)}`,
           resumed,
+          typedCount,
         );
         done.push(applied.text);
         if (applied.subject) subjects.push(applied.subject);
@@ -2708,6 +2761,7 @@ export class OperationsAssistant {
     operation: OpsOperation,
     key: string,
     resumed: boolean,
+    typedCount?: number,
   ): Promise<{ text: string; subject?: SessionSubject; again?: FollowupView }> {
     const now = this.deps.clock.now();
     switch (operation.op) {
@@ -2892,11 +2946,11 @@ export class OperationsAssistant {
       case 'FOLLOWUP_SEND': {
         const result = await this.deps.followups.approve(scope, actor, operation.followupId, {
           idempotencyKey: key,
-          count: operation.count,
+          count: typedCount ?? null,
         });
         if (result.needsCount)
           return {
-            text: `این پیام به ${String(result.view.recipients)} نفر می‌رسد. تعداد را دوباره تأیید کنید. هنوز چیزی ارسال نشده است.`,
+            text: `این پیام به ${String(result.view.recipients)} نفر می‌رسد. تعداد را وارد کنید. در گفت‌وگو بنویسید «تأیید» و سپس تعداد را با فاصله وارد کنید. هنوز چیزی ارسال نشده است.`,
             again: result.view,
           };
         return {
@@ -2907,9 +2961,7 @@ export class OperationsAssistant {
   }
 
   private async instruction(scope: TenantContext, id: string, tx?: TransactionScope) {
-    return (await this.deps.repository.instructions(scope, { limit: 500 }, tx)).find(
-      (r) => r.id === id,
-    );
+    return (await this.deps.repository.instructions(scope, { id, limit: 1 }, tx))[0];
   }
 
   private async aliasIs(scope: TenantContext, name: string, targets: readonly SupportTarget[]) {
@@ -2960,6 +3012,13 @@ export class OperationsAssistant {
       }
       await this.targetsStillExist(scope, draft.scope.targets, tx);
       if (draft.replaces) {
+        const original = await this.instruction(scope, draft.replaces.id, tx);
+        if (!original || original.state !== 'ACTIVE' || original.version !== draft.replaces.version)
+          throw stale();
+        if (original.lifetime === 'PERMANENT') {
+          await this.deps.guard.check(scope, actor, INSTRUCTIONS_PERMANENT, tx);
+          if (draft.lifetime !== 'PERMANENT') throw stale();
+        }
         const ended = await this.deps.repository.endInstruction(
           scope,
           {
@@ -3077,9 +3136,7 @@ export class OperationsAssistant {
       async (tx) => {
         if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) throw forbidden();
         await this.deps.repository.lockRules(scope, tx);
-        const rule = (await this.deps.repository.instructions(scope, { limit: 500 }, tx)).find(
-          (r) => r.id === id,
-        );
+        const rule = await this.instruction(scope, id, tx);
         if (!rule || rule.state !== 'ACTIVE' || rule.version !== version) throw stale();
         if (rule.lifetime === 'PERMANENT')
           await this.deps.guard.check(scope, actor, INSTRUCTIONS_PERMANENT, tx);

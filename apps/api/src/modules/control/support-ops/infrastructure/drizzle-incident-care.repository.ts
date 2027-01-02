@@ -8,6 +8,7 @@ import type {
 } from '@nexa/contracts';
 import {
   incidentCustomers,
+  incidentRecoveryNotices,
   incidentFollowupRecipients,
   incidentFollowups,
   supportContactPreferences,
@@ -22,6 +23,20 @@ import type { FollowupCandidate } from '../domain/followup-eligibility.js';
 
 export type FollowupRow = typeof incidentFollowups.$inferSelect;
 export type RecipientRow = typeof incidentFollowupRecipients.$inferSelect;
+export type FrozenRecipient = Omit<
+  typeof incidentFollowupRecipients.$inferInsert,
+  'tenantId' | 'followupId' | 'incidentId' | 'round'
+>;
+
+// Correlated by the incident-customer primary key. A missing receipt is not a failure.
+const recoveryReceipts = sql`ARRAY(
+  SELECT DISTINCT coalesce(bo.state, rm.state, cn.state, 'UNKNOWN')
+  FROM incident_recovery_notices a
+  LEFT JOIN business_outbound_messages bo ON a.channel='BUSINESS' AND bo.tenant_id=a.tenant_id AND bo.id=a.message_id
+  LEFT JOIN rickpanel_ticket_messages rm ON a.channel='TICKET' AND rm.tenant_id=a.tenant_id AND rm.ticket_message_id=a.message_id
+  LEFT JOIN customer_notifications cn ON a.channel='TICKET' AND cn.tenant_id=a.tenant_id AND cn.kind='TICKET_REPLY' AND cn.subject_id=a.message_id
+  WHERE a.tenant_id=w.tenant_id AND a.incident_id=w.incident_id AND a.customer_id=w.customer_id
+)`;
 
 /** Affected customers and approved follow-up. Delivery is always read from the message row. */
 @ScopeBound()
@@ -176,23 +191,16 @@ export class DrizzleIncidentCareRepository {
     return rows.length;
   }
 
-  async recoveryTold(
+  /** Enqueueing only establishes the reference. Its lane owns the delivery outcome. */
+  async recordRecovery(
     scope: TenantContext,
-    incidentId: string,
-    customerId: string,
-    now: Date,
+    input: Omit<typeof incidentRecoveryNotices.$inferInsert, 'tenantId'>,
     tx: TransactionScope,
   ): Promise<void> {
     await this.exec(tx)
-      .update(incidentCustomers)
-      .set({ recoveryToldAt: now, updatedAt: now })
-      .where(
-        and(
-          eq(incidentCustomers.tenantId, requireTenantId(scope)),
-          eq(incidentCustomers.incidentId, incidentId),
-          eq(incidentCustomers.customerId, customerId),
-        ),
-      );
+      .insert(incidentRecoveryNotices)
+      .values({ ...input, tenantId: requireTenantId(scope) })
+      .onConflictDoNothing();
   }
 
   async optOut(
@@ -216,12 +224,17 @@ export class DrizzleIncidentCareRepository {
       });
   }
 
-  /** Every affected customer with the facts the eligibility rule needs, in one statement. */
+  /** Seek on the full primary key. Status, consent and timestamps may change between pages. */
   async candidates(
     scope: TenantContext,
     incidentId: string,
     customerId: string | null,
     tx?: unknown,
+    options: {
+      readonly after?: string;
+      readonly pageSize?: number;
+      readonly skipRecipient?: string;
+    } = {},
   ): Promise<
     readonly (FollowupCandidate & { readonly label: string; readonly updatedAt: Date })[]
   > {
@@ -233,9 +246,11 @@ export class DrizzleIncidentCareRepository {
         coalesce(o.state, r.state, n.state) AS delivery,
         cu.status='BLOCKED' AS blocked,
         p.followup_opted_out_at IS NOT NULL AS "optedOut",
+        ${recoveryReceipts} AS "recoveryDeliveries",
         (w.recovery_told_at IS NOT NULL OR EXISTS (
           SELECT 1 FROM incident_followup_recipients t WHERE t.tenant_id=w.tenant_id
              AND t.incident_id=w.incident_id AND t.customer_id=w.customer_id
+             ${options.skipRecipient ? sql`AND t.id<>${options.skipRecipient}` : sql``}
              AND t.state IN ('QUEUED','SENT','UNKNOWN'))) AS told,
         EXISTS (SELECT 1 FROM incident_customers x JOIN incidents i ON i.tenant_id=x.tenant_id AND i.id=x.incident_id
                  WHERE x.tenant_id=w.tenant_id AND x.customer_id=w.customer_id AND x.incident_id<>w.incident_id
@@ -279,7 +294,8 @@ export class DrizzleIncidentCareRepository {
          AND m.sender_type='CUSTOMER' ORDER BY m.seq DESC LIMIT 1) inbound ON true
       WHERE w.tenant_id=${tenantId} AND w.incident_id=${incidentId}
         ${customerId === null ? sql`` : sql`AND w.customer_id=${customerId}`}
-      ORDER BY w.created_at, w.customer_id LIMIT 2000`);
+        ${options.after ? sql`AND w.customer_id>${options.after}` : sql``}
+      ORDER BY w.customer_id LIMIT ${options.pageSize ?? 1}`);
     return (
       result.rows as unknown as (Omit<FollowupCandidate, 'lastInboundAt'> & {
         label: string;
@@ -302,7 +318,8 @@ export class DrizzleIncidentCareRepository {
     if (!incidentIds.length) return [];
     const result = await this.db.execute(sql`
       SELECT w.incident_id AS id,
-        count(*) FILTER (WHERE w.state IN ('PENDING','WAITING','HUMAN_OWNED') AND (w.source='OPERATOR' OR o.state='DELIVERED' OR n.state='DELIVERED' OR r.state='SENT'))::int AS waiting,
+        count(*) FILTER (WHERE w.state IN ('PENDING','WAITING','HUMAN_OWNED') AND (w.source='OPERATOR' OR o.state='DELIVERED' OR n.state='DELIVERED' OR r.state='SENT')
+          AND NOT (${recoveryReceipts} && ARRAY['DELIVERED','SENT']))::int AS waiting,
         count(*) FILTER (WHERE w.state IN ('PENDING','WAITING','HUMAN_OWNED') AND w.source<>'OPERATOR' AND coalesce(o.state,r.state,n.state,'PENDING') NOT IN ('DELIVERED','SENT'))::int AS pending,
         count(*) FILTER (WHERE w.state='HUMAN_OWNED')::int AS human,
         count(*) FILTER (WHERE w.state='RECOVERED')::int AS recovered
@@ -359,10 +376,7 @@ export class DrizzleIncidentCareRepository {
   async insertFollowup(
     scope: TenantContext,
     input: Omit<typeof incidentFollowups.$inferInsert, 'tenantId'>,
-    recipients: readonly Omit<
-      typeof incidentFollowupRecipients.$inferInsert,
-      'tenantId' | 'followupId' | 'incidentId' | 'round'
-    >[],
+    recipients: readonly FrozenRecipient[],
     tx: TransactionScope,
   ): Promise<void> {
     const tenantId = requireTenantId(scope);

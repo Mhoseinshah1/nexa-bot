@@ -27,10 +27,17 @@ export class TelegramInterpretationDelivery implements InterpretationDelivery {
       })),
       ...(reply.proposal
         ? [
-            {
-              label: { kind: 'TEMPLATE' as const, key: 'bot.admin.assistant_confirm' as const },
-              data: 'nxa:confirm:' + reply.proposal.token,
-            },
+            ...(reply.proposal.needsCount === undefined
+              ? [
+                  {
+                    label: {
+                      kind: 'TEMPLATE' as const,
+                      key: 'bot.admin.assistant_confirm' as const,
+                    },
+                    data: 'nxa:confirm:' + reply.proposal.token,
+                  },
+                ]
+              : []),
             {
               label: { kind: 'TEMPLATE' as const, key: 'bot.admin.assistant_cancel' as const },
               data: 'nxa:cancel:' + reply.proposal.token,
