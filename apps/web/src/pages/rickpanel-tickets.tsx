@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   EMERGENCY_RECHARGE_MODES,
+  PLATFORM_ERROR_CODES,
   RICKPANEL_TICKET_TEXT_MAX,
   SERVICE_DELIVERY_CHOICES,
   type RickpanelSupportConfigView,
@@ -9,6 +10,7 @@ import {
   type RickpanelTicketItem,
 } from '@nexa/contracts';
 import {
+  ApiError,
   actOnRickpanelTicket,
   draftRickpanelReply,
   fetchRickpanelSupportPanels,
@@ -362,6 +364,7 @@ function Conversation({
   const toast = useToast();
   const onLink = useLinkHandler();
   const key = useSubmissionKey();
+  const actionKey = useSubmissionKey();
   const grantKey = useSubmissionKey();
   const [text, setText] = useState('');
   const [service, setService] = useState('');
@@ -387,7 +390,19 @@ function Conversation({
     },
   });
   const act = (action: Parameters<typeof actOnRickpanelTicket>[1]) =>
-    run.mutate(() => actOnRickpanelTicket(ticket.id, action));
+    run.mutate(async () => {
+      const idempotencyKey = actionKey.current({ id: ticket.id, action });
+      try {
+        await actOnRickpanelTicket(ticket.id, action, idempotencyKey);
+        actionKey.settle();
+      } catch (error) {
+        if (!(
+          error instanceof ApiError && error.code === PLATFORM_ERROR_CODES.IDEMPOTENCY_IN_FLIGHT
+        ))
+          actionKey.settleOn(error);
+        throw error;
+      }
+    });
   const send = () =>
     run.mutate(() =>
       replyRickpanelTicket(ticket.id, text.trim(), key.current({ id: ticket.id, text })).then(

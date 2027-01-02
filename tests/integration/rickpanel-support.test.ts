@@ -493,6 +493,48 @@ describe('RickPanel support', () => {
     expect(outbound(remote)).toEqual(['یک', 'سه']);
   });
 
+  it('claims a close before reaching the panel and cannot replay it over a reopen', async () => {
+    await configure(ON);
+    const remote = desk.open(null, 'سلام');
+    await sync();
+    const [ticket] = await inbox();
+    const closeKey = key('close');
+    const close = () => c().rickpanelDesk.action(tenantA, owner, ticket!.id, 'CLOSE', closeKey);
+    const pair = await Promise.allSettled([close(), close()]);
+    expect(pair.some((r) => r.status === 'fulfilled')).toBe(true);
+    for (const result of pair)
+      if (result.status === 'rejected')
+        expect(result.reason).toMatchObject({ code: 'platform.idempotency_in_flight' });
+    expect(desk.tickets.get(remote)!.status).toBe('closed');
+    await expect(
+      c().rickpanelDesk.action(tenantA, owner, ticket!.id, 'REOPEN', closeKey),
+    ).rejects.toMatchObject({ code: 'platform.idempotency_payload_mismatch' });
+    await c().rickpanelDesk.action(tenantA, owner, ticket!.id, 'REOPEN', key('reopen'));
+    await close();
+    expect(desk.tickets.get(remote)!.status).toBe('open');
+    expect((await inbox())[0]!.status).toBe('open');
+    expect(desk.calls.filter((call) => call.startsWith('POST '))).toEqual([
+      `POST /api/support/tickets/${String(remote)}/close`,
+      `POST /api/support/tickets/${String(remote)}/reopen`,
+    ]);
+  });
+
+  it('replaying a read acknowledgement leaves a later customer message unread', async () => {
+    await configure(ON);
+    const remote = desk.open(null, 'سلام');
+    await sync();
+    const [ticket] = await inbox();
+    const readKey = key('read');
+    const read = () => c().rickpanelDesk.action(tenantA, owner, ticket!.id, 'MARK_READ', readKey);
+    await read();
+    expect((await inbox())[0]!.unread).toBe(false);
+    desk.say(remote, 'user', 'پیام تازه');
+    await sync();
+    expect((await inbox())[0]!.unread).toBe(true);
+    await read();
+    expect((await inbox())[0]!.unread).toBe(true);
+  });
+
   it('disappearance is unavailable, a closed change is read, and a return is picked up', async () => {
     const buyer = await customer('900008');
     await configure(ON);
@@ -509,7 +551,7 @@ describe('RickPanel support', () => {
     desk.tickets.set(remote, held);
     await sync();
     expect((await inbox())[0]!.status).toBe('open');
-    await c().rickpanelDesk.action(tenantA, owner, gone!.id, 'CLOSE');
+    await c().rickpanelDesk.action(tenantA, owner, gone!.id, 'CLOSE', key('close'));
     expect(desk.tickets.get(remote)!.status).toBe('closed');
     expect((await inbox())[0]!.status).toBe('closed');
     desk.say(remote, 'user', 'باز هم قطع شد');
@@ -1028,7 +1070,7 @@ describe('RickPanel support', () => {
       const second = desk.open(owned.username, 'سلام');
       await sync();
       const ticket = (await inbox()).find((t) => t.remoteId === second)!;
-      await c().rickpanelDesk.action(tenantA, owner, ticket.id, 'TAKE_OVER');
+      await c().rickpanelDesk.action(tenantA, owner, ticket.id, 'TAKE_OVER', key('take'));
       desk.say(second, 'user', 'وصل نمیشه');
       await sync();
       await assistant();

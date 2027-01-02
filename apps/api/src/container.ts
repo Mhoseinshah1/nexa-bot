@@ -10367,6 +10367,7 @@ export function createContainer(
   };
   const rickpanelDesk = new RickpanelDeskService({
     ...rickpanelShared,
+    idempotency,
     sync: rickpanelSync,
     tickets: () => ticketService,
     control: ticketAiControl,

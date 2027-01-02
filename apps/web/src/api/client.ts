@@ -5625,12 +5625,8 @@ export const draftRickpanelReply = (id: string) =>
 export const actOnRickpanelTicket = (
   id: string,
   action: 'CLOSE' | 'REOPEN' | 'TAKE_OVER' | 'RETURN_TO_AI' | 'MARK_READ',
-) =>
-  post(
-    RICKPANEL_SUPPORT_ROUTES.action(id),
-    { idempotencyKey: newIdempotencyKey(), action },
-    NOTHING,
-  );
+  idempotencyKey: string,
+) => post(RICKPANEL_SUPPORT_ROUTES.action(id), { idempotencyKey, action }, NOTHING);
 export const linkRickpanelTicket = (id: string, serviceId: string) =>
   post(
     RICKPANEL_SUPPORT_ROUTES.link(id),

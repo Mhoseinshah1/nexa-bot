@@ -7,6 +7,7 @@ import {
   type AuditWriter,
   type Clock,
   type IdGenerator,
+  type IdempotencyStore,
   type OperationalEventRecorder,
   type PermissionKey,
   type RickpanelSupportConfig,
@@ -19,6 +20,7 @@ import {
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { runAuthorizedMutation } from '../../../platform/access/application/authorized-mutation.js';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
+import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { SessionRepository } from '../../../platform/identity/application/ports.js';
 import type { RickpanelSupportAdapter } from '../../../platform/providers/infrastructure/rickpanel-support.adapter.js';
@@ -90,6 +92,7 @@ const configOf = (row: RickpanelConfigRow | null): RickpanelSupportConfig =>
 
 export interface RickpanelDeskDeps {
   readonly repository: DrizzleRickpanelSupportRepository;
+  readonly idempotency: IdempotencyStore;
   readonly connector: RickpanelConnector;
   readonly adapter: RickpanelSupportAdapter;
   readonly sync: Pick<RickpanelSyncService, 'link' | 'deliver' | 'proveLink' | 'identify'>;
@@ -389,6 +392,7 @@ export class RickpanelDeskService implements TicketExternalChannel {
     actor: ActorContext,
     id: string,
     action: 'CLOSE' | 'REOPEN' | 'TAKE_OVER' | 'RETURN_TO_AI' | 'MARK_READ',
+    idempotencyKey: string,
   ): Promise<void> {
     const permission = action === 'CLOSE' || action === 'REOPEN' ? CLOSE : REPLY;
     const entity = {
@@ -396,27 +400,14 @@ export class RickpanelDeskService implements TicketExternalChannel {
       entityType: 'RickpanelTicket',
       entityId: id,
     };
-    await this.deps.guard.check(scope, actor, permission);
-    const ticket = await this.deps.repository.ticket(scope, id);
-    if (ticket === null) throw this.notFound();
-    let remote: { status: string; updatedAt: Date } | null = null;
-    if (action === 'CLOSE' || action === 'REOPEN') {
-      const connection = await this.deps.connector.connect(scope, ticket.panelId);
-      if (connection === null || !(await this.deps.connector.admit(scope, false)))
-        throw this.panelUnavailable();
-      // Both are absolute states, so asking twice is the same request.
-      const answer = await (action === 'CLOSE'
-        ? this.deps.adapter.close(connection, ticket.remoteId)
-        : this.deps.adapter.reopen(connection, ticket.remoteId));
-      if (!answer.ok) throw this.panelUnavailable();
-      const wanted = action === 'CLOSE' ? 'closed' : 'open';
-      if (answer.value.status !== wanted) throw this.panelUnavailable();
-      remote = { status: wanted, updatedAt: answer.value.updated_at };
-    }
-    await this.mutate(scope, actor, permission, entity, async (tx) => {
+    const requestHash = hashRequest({ ...entity, adminId: this.adminOf(actor) });
+    const store = this.deps.idempotency;
+    const apply = async (
+      tx: TransactionScope,
+      row: RickpanelTicketRow,
+      remote: { status: string; updatedAt: Date } | null,
+    ) => {
       const now = this.deps.clock.now();
-      const row = await this.deps.repository.ticket(scope, id, tx);
-      if (row === null) throw this.notFound();
       if (action === 'TAKE_OVER' || action === 'CLOSE') {
         await this.deps.repository.dropReplies(scope, id, 'HUMAN_OWNED', now, tx);
         if (row.ticketId !== null) await this.deps.control.takeOver(scope, row.ticketId, now, tx);
@@ -455,12 +446,94 @@ export class RickpanelDeskService implements TicketExternalChannel {
         {
           ...entity,
           before: { status: row.status, unread: row.unread },
-          after: { status: remote?.status ?? row.status },
+          after: {
+            status: remote?.status ?? row.status,
+            unread: action === 'MARK_READ' || action === 'CLOSE' ? false : row.unread,
+          },
           result: 'SUCCESS',
         },
         tx,
       );
+    };
+
+    // Local actions finish with the key. For panel writes commit a claim first, as in
+    // OpsGroupService.sendTest. A lost CLOSE must never be repeated after a later REOPEN.
+    const pending = await this.mutate(scope, actor, permission, entity, async (tx) => {
+      const replay = await store.find<{ resultKey: string | null }>(
+        scope,
+        actor.surface,
+        idempotencyKey,
+        requestHash,
+        tx,
+      );
+      if (replay !== null) {
+        if (replay.result.resultKey === null) return null;
+        const answer = await store.find<{ confirmed: boolean }>(
+          scope,
+          actor.surface,
+          replay.result.resultKey,
+          requestHash,
+          tx,
+        );
+        if (answer === null)
+          throw errors.conflict(
+            PLATFORM_ERROR_CODES.IDEMPOTENCY_IN_FLIGHT,
+            'The panel action has no confirmed result yet.',
+          );
+        if (!answer.result.confirmed) throw this.panelUnavailable();
+        return null;
+      }
+      const ticket = await this.deps.repository.ticket(scope, id, tx, true);
+      if (ticket === null) throw this.notFound();
+      const resultKey =
+        action === 'CLOSE' || action === 'REOPEN'
+          ? `rickpanel:action:${this.deps.ids.uuid()}`
+          : null;
+      await rememberOnce(
+        store,
+        scope,
+        actor.surface,
+        idempotencyKey,
+        requestHash,
+        { resultKey },
+        tx,
+      );
+      if (resultKey !== null) return { ticket, resultKey };
+      await apply(tx, ticket, null);
+      return null;
     });
+    if (pending === null) return;
+
+    const { ticket, resultKey } = pending;
+    const connection = await this.deps.connector.connect(scope, ticket.panelId);
+    const answer =
+      connection !== null && (await this.deps.connector.admit(scope, false))
+        ? await (action === 'CLOSE'
+            ? this.deps.adapter.close(connection, ticket.remoteId)
+            : this.deps.adapter.reopen(connection, ticket.remoteId))
+        : null;
+    const wanted = action === 'CLOSE' ? 'closed' : 'open';
+    const remote =
+      answer?.ok && answer.value.id === ticket.remoteId && answer.value.status === wanted
+        ? { status: wanted, updatedAt: answer.value.updated_at }
+        : null;
+    await this.mutate(scope, actor, permission, entity, async (tx) => {
+      if (remote !== null) {
+        const current = await this.deps.repository.ticket(scope, id, tx, true);
+        if (current === null) throw this.notFound();
+        await apply(tx, current, remote);
+      }
+      await rememberOnce(
+        store,
+        scope,
+        actor.surface,
+        resultKey,
+        requestHash,
+        { confirmed: remote !== null },
+        tx,
+      );
+    });
+    if (remote === null) throw this.panelUnavailable();
   }
 
   async link(

@@ -111,8 +111,8 @@ export class RickpanelSupportController {
     @Body() body: unknown,
   ): Promise<void> {
     const { scope, actor } = await this.call(request);
-    const { action } = rickpanelActionSchema.parse(body);
-    await this.container.rickpanelDesk.action(scope, actor, this.id(id), action);
+    const { action, idempotencyKey } = rickpanelActionSchema.parse(body);
+    await this.container.rickpanelDesk.action(scope, actor, this.id(id), action, idempotencyKey);
   }
 
   @Post('tickets/:id/link')

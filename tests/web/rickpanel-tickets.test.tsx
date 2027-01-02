@@ -63,6 +63,38 @@ const page = (may: Partial<Parameters<typeof RickpanelTicketPage>[0]> = {}) => (
 );
 
 describe('RickPanel tickets', () => {
+  it.each([502, 409])('keeps the action key on retry after an unresolved %i', async (status) => {
+    const api = stubApi([
+      { url: `/rickpanel-support/tickets/${ID}`, body: detail() },
+      {
+        url: `/rickpanel-support/tickets/${ID}/action`,
+        method: 'POST',
+        status,
+        body:
+          status === 502
+            ? null
+            : {
+                error: {
+                  code: 'platform.idempotency_in_flight',
+                  message: 'busy',
+                  kind: 'CONFLICT',
+                  correlationId: 'desk',
+                },
+              },
+      },
+    ]);
+    renderPage(page());
+    const close = await screen.findByRole('button', { name: t('web.rick_close') });
+    const posts = () => api.calls.filter((c) => c.method === 'POST').map((c) => c.body);
+    fireEvent.click(close);
+    await screen.findByRole('alert');
+    await waitFor(() => expect(close).toBeEnabled());
+    fireEvent.click(close);
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[0]).toEqual({ action: 'CLOSE', idempotencyKey: expect.any(String) });
+    expect(posts()[1]).toEqual(posts()[0]);
+  });
+
   it('draws customer text as text, offers only allowed files and never a resend of an unknown reply', async () => {
     stubApi([{ url: `/rickpanel-support/tickets/${ID}`, body: detail() }]);
     const { container } = renderPage(page());
