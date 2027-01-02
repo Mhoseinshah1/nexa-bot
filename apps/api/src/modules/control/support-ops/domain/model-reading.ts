@@ -8,7 +8,7 @@ import {
   type OpsRequest,
   type OpsScopeWords,
 } from './interpretation.js';
-import { clausesOf, needsContext, statusQuestion } from './rules.js';
+import { clausesOf, interpretByRules, needsContext, statusQuestion } from './rules.js';
 import { toCustomerQuestion, toCustomerSentence } from './customer-wording.js';
 import { hoursAgoIn, lifetimeIn, minutesIn } from './persian-time.js';
 import { APP_ALIASES, NETWORK_LABELS, fold, scopeLabels, scopeWords } from './words.js';
@@ -165,6 +165,20 @@ export function readingFrom(
     }
     const text = spans.join('، ');
     const q = fold(text);
+    if (raw.kind === 'INCIDENT_RESOLVE' || raw.kind === 'NOTIFY_WAITING') {
+      // These actions can affect the entire incident. A model must not drop a qualifier,
+      // swap an exclusion or pick a different incident by shortening the manager's words.
+      const matches = interpretByRules(sentence, now, zone).requests.filter(
+        (r) => r.kind === raw.kind && r.spans.every((s) => q.includes(fold(s))),
+      );
+      if (matches.length !== 1) {
+        refused.push(text);
+        continue;
+      }
+      used.push(...spans);
+      requests.push(matches[0]!);
+      continue;
+    }
     const only = (s: z.infer<typeof scope>): OpsScopeWords => ({
       countries: s.countries.filter((v) => named.countries.includes(v)),
       networks: s.networks.filter((v) => named.networks.includes(v)),

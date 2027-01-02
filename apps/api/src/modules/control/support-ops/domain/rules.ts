@@ -59,6 +59,30 @@ const SAME =
 const ONLY = /(?:^| )(?:فقط|صرفا|تنها)(?= |$)/u;
 const EXCEPT = /(?<=^|\s)(?:به[\s\u200c]?جز|بجز|غیر از|غیراز|جز|منهای)(?=\s)/u;
 
+/** Follow-up freezes the whole eligible list for one incident. It cannot filter that list. */
+export function scopedFollowup(request: OpsRequest): boolean {
+  const q = fold(request.spans.join(' '));
+  if (
+    ONLY.test(q) ||
+    EXCEPT.test(q) ||
+    hasScope(request.include) ||
+    hasScope(request.exclude) ||
+    request.excludedNames
+  )
+    return true;
+  // Keep the words of the ordinary request, including «به اونایی که منتظر بودن خبر بده».
+  // An extra name (a product, a saved group, a channel) needs clarification.
+  return request.names
+    .split(' ')
+    .some(
+      (word) =>
+        word &&
+        !/^(?:منتظر(?:ها|های|ا|ین|ان)?|اونایی|اونهایی|کسانی|بودن|بودند|موندن|مانده|پیام|داده|گرفتن|گرفته|خبر|اطلاع|رسانی|بده|بدید|بدین|بهشون|برطرف|رخداد)$/u.test(
+          word,
+        ),
+    );
+}
+
 /** Splits on punctuation first and on a spoken «و» only when both sides stand on their own. */
 export function clausesOf(text: string): Clause[] {
   const out: Clause[] = [];
@@ -372,6 +396,11 @@ export function interpretByRules(text: string, now: Date, zone: string): OpsInte
       continue;
     }
     let kind = kindOf(q);
+    if (kind === null && last?.kind === 'NOTIFY_WAITING' && (ONLY.test(q) || EXCEPT.test(q))) {
+      // «به منتظرها خبر بده، فقط ایرانسل» qualifies the recipients, not an open incident.
+      patch({ ...last, spans: [...last.spans, source.raw] });
+      continue;
+    }
     if (kind === null && (UNSURE.test(q) || ORDER.test(q))) {
       unused.push(source.raw);
       continue;

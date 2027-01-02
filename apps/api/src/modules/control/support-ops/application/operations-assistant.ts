@@ -57,7 +57,7 @@ import {
   type OpsRequest,
   type OpsScopeWords,
 } from '../domain/interpretation.js';
-import { RECURS, interpretByRules } from '../domain/rules.js';
+import { RECURS, interpretByRules, scopedFollowup } from '../domain/rules.js';
 import { ASSISTANT_TEXT_MAX, ASSISTANT_TOO_LONG } from '../domain/telegram-text.js';
 import { lifetimeIn, startOfDay } from '../domain/persian-time.js';
 import {
@@ -794,6 +794,11 @@ export class OperationsAssistant {
           await this.planReview(c, plan, request, at, mine);
         return;
       case 'NOTIFY_WAITING':
+        if (scopedFollowup(request))
+          throw new Ask(
+            'امکان محدود کردن فهرست گیرندگان نیست. پیگیری برای همهٔ منتظرهای واجد شرایط همین رخداد است. اگر همین را می‌خواهید، بنویسید «به منتظرها خبر بده».',
+            at,
+          );
         // Said with a resolution: the recipients are previewed after it is stored.
         if (interpretation.requests.some((r) => r.kind === 'INCIDENT_RESOLVE')) {
           if (needs(INCIDENTS_NOTIFY, 'خبر دادن به مشتری‌ها'))
@@ -1692,11 +1697,48 @@ export class OperationsAssistant {
     const scope = request.include;
     const audience = old.supportAudience ?? null;
     const q = fold(request.spans.join(' '));
-    // «ایرانسل حل شد» closes a part. The rest stays open and is previewed as what remains.
+    const clarify = () =>
+      new Ask(
+        'این محدوده با رخداد باز یکی نیست یا فقط بخشی از آن حل شده است. بنویسید کدام بخش هنوز مشکل دارد، مثلاً «فقط همراه اول مانده».',
+        at,
+      );
+    if (
+      hasScope(request.exclude) ||
+      request.excludedNames ||
+      scope.apps.length ||
+      scope.platforms.length ||
+      /بخشی|بعضی|تقریبا|جزیی|جزئی/u.test(q)
+    )
+      throw clarify();
+
+    // Work out both dimensions before narrowing either. Removing one product on one
+    // network must not remove that network for every other product in the incident.
     const solvedNetworks = scope.networks;
     const openNetworks = audience?.networks.length ? audience.networks : ALL_NETWORKS;
+    if (solvedNetworks.some((n) => !openNetworks.includes(n))) throw clarify();
     const left = openNetworks.filter((n) => !solvedNetworks.includes(n));
-    if (solvedNetworks.length && left.length && left.length < openNetworks.length) {
+    const partialNetwork = solvedNetworks.length > 0 && left.length > 0;
+    let rest = old.targets as readonly SupportTarget[];
+    const named = request.names
+      .replace(/(?:^| )(?:برطرف|خداروشکر|رخداد|مانده|کردیم|کردم)(?= |$)/gu, ' ')
+      .trim();
+    if (named || scope.months.length || scope.countries.length) {
+      const found = resolveTargets(request.spans.join(' '), named, scope, c.catalogue);
+      if (found.kind !== 'FOUND') throw clarify();
+      const solved = new Set(found.targets.map(targetKey));
+      rest = rest.filter((t) => !solved.has(targetKey(t)));
+      if (rest.length === old.targets.length) throw clarify();
+      if (scope.countries.length && !same(scope.countries, audience?.countries ?? []))
+        throw clarify();
+      if (rest.length) {
+        if (partialNetwork) throw clarify();
+        await this.edit(c, plan, old.id, { ...request, names: '', include: NO_SCOPE }, at, mine, {
+          targets: rest,
+        });
+        return;
+      }
+    }
+    if (partialNetwork) {
       await this.edit(
         c,
         plan,
@@ -1708,26 +1750,7 @@ export class OperationsAssistant {
       );
       return;
     }
-    if (request.names && old.targets.length > 1) {
-      const found = resolveTargets(request.spans.join(' '), request.names, scope, c.catalogue);
-      if (found.kind === 'FOUND') {
-        const solved = new Set(found.targets.map(targetKey));
-        const rest = (old.targets as readonly SupportTarget[]).filter(
-          (t) => !solved.has(targetKey(t)),
-        );
-        if (rest.length && rest.length < old.targets.length) {
-          await this.edit(c, plan, old.id, { ...request, names: '', include: NO_SCOPE }, at, mine, {
-            targets: rest,
-          });
-          return;
-        }
-      }
-    }
-    if (/بخشی|بعضی|تقریبا|جزیی|جزئی|فقط/u.test(q) || scope.apps.length || scope.platforms.length)
-      throw new Ask(
-        'به نظر می‌رسد فقط بخشی حل شده است. بنویسید کدام بخش هنوز مشکل دارد، مثلاً «فقط همراه اول مانده».',
-        at,
-      );
+    if (/فقط/u.test(q)) throw clarify();
     const rules = (await this.deps.repository.instructions(c.scope, { activeAt: c.now })).filter(
       (r) => r.incidentId === old.id,
     );

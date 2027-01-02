@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { NO_SCOPE } from '../../apps/api/src/modules/control/support-ops/domain/interpretation';
 import { readingFrom } from '../../apps/api/src/modules/control/support-ops/domain/model-reading';
-import { interpretByRules } from '../../apps/api/src/modules/control/support-ops/domain/rules';
+import {
+  interpretByRules,
+  scopedFollowup,
+} from '../../apps/api/src/modules/control/support-ops/domain/rules';
 
 const at = new Date('2027-01-02T10:00:00Z');
 const zone = 'Asia/Tehran';
@@ -54,6 +57,51 @@ describe('Persian incident intent and audience boundaries', () => {
         excludedNames: '',
       },
     ]);
+  });
+
+  it.each([
+    'به منتظرها خبر بده',
+    'به اونایی که منتظر بودن خبر بده',
+    'به مشتری‌های منتظر اطلاع بده',
+    'به منتظرها بگو وصل شد',
+    'به کسانی که پیام داده بودن خبر بده حل شده',
+    'به کسایی که منتظر بودن خبر بده',
+    '#abc12345 به منتظرها خبر بده',
+  ])('keeps ordinary whole-list requests available: %s', (sentence) => {
+    const [request] = read(sentence).requests;
+    expect(request?.kind).toBe('NOTIFY_WAITING');
+    expect(scopedFollowup(request!)).toBe(false);
+  });
+
+  it.each([
+    ['NOTIFY_WAITING', 'به منتظرها به جز ایرانسل خبر بده', 'خبر بده'],
+    ['INCIDENT_RESOLVE', 'ایرانسل حل شد', 'حل شد'],
+  ])('keeps the original scope even if the model drops it for %s', (kind, sentence, short) => {
+    const parse = (span: string) =>
+      readingFrom(
+        {
+          requests: [
+            {
+              kind,
+              spans: [span],
+              names: '',
+              include: NO_SCOPE,
+              exclude: NO_SCOPE,
+              excludedNames: '',
+              lifetime: 'INCIDENT',
+              instruction: null,
+              samePrevious: false,
+            },
+          ],
+        },
+        sentence,
+        at,
+        zone,
+      );
+    expect(parse(short)?.requests).toEqual([]);
+    const request = parse(sentence)?.requests[0];
+    if (kind === 'NOTIFY_WAITING') expect(request?.exclude.networks).toEqual(['IRANCELL']);
+    else expect(request?.include.networks).toEqual(['IRANCELL']);
   });
 
   it('rejects model spans that omit the question or the source of a quote', () => {

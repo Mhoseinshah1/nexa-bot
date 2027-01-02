@@ -642,6 +642,67 @@ describe('support operations: administrator to customer', () => {
   const FOLLOWUP = 'اختلالی که دربارهٔ آن پیام داده بودید رفع شده است';
   const heard = (id: string) => told(id).filter((t) => t.includes(FOLLOWUP)).length;
 
+  it('scope guard: a scoped follow-up never freezes all recipients', async () => {
+    await resolvedFor(['782015']);
+    for (const sentence of [
+      'فقط به منتظرهای ایرانسل خبر بده',
+      'به منتظرها به جز ایرانسل خبر بده',
+      'به منتظرهای مولتی لوکیشن خبر بده',
+      'به منتظرها خبر بده، فقط ایرانسل',
+    ]) {
+      const reply = await ask(sentence);
+      expect(reply.proposal, sentence).toBeUndefined();
+      expect(reply.text).toContain('محدود کردن فهرست');
+    }
+    expect(await rows(sql`SELECT id FROM incident_followups`)).toEqual([]);
+    expect((await ask('به منتظرها خبر بده')).proposal).toBeDefined();
+  });
+
+  it('scope guard: a restricted follow-up stays restricted beside a resolution', async () => {
+    await confirm(await ask(REPORT));
+    const reply = await ask('حل شد، به منتظرها به جز ایرانسل خبر بده');
+    expect(reply.proposal).toBeUndefined();
+    expect(reply.text).toContain('محدود کردن فهرست');
+    expect((await incidents())[0]?.incident.status).toBe('ACTIVE');
+  });
+
+  it('scope guard: a disjoint recovery cannot close the only incident or end its rules', async () => {
+    await confirm(await ask(REPORT));
+    const reply = await ask('ایرانسل حل شد');
+    expect(reply.proposal).toBeUndefined();
+    expect(reply.text).toContain('کدام بخش');
+    expect((await incidents())[0]?.incident).toMatchObject({
+      status: 'ACTIVE',
+      supportAudience: { networks: ['MCI'] },
+    });
+    expect(await rows(sql`SELECT state FROM support_instructions`)).toEqual([{ state: 'ACTIVE' }]);
+    await confirm(await ask('همراه اول حل شد'));
+    expect((await incidents())[0]?.incident.status).toBe('RESOLVED');
+  });
+
+  it('scope guard: a partial recovery on one product cannot remove a network from another', async () => {
+    const second = await product('طلایی', 30);
+    await confirm(await ask('مولتی لوکیشن و طلایی روی همراه اول و ایرانسل قطعه'));
+    const partial = await ask('مولتی لوکیشن روی ایرانسل حل شد');
+    expect(partial.proposal).toBeUndefined();
+    expect(partial.text).toContain('کدام بخش');
+    await confirm(await ask('ایرانسل حل شد'));
+    expect((await incidents())[0]?.incident).toMatchObject({
+      status: 'ACTIVE',
+      targets: expect.arrayContaining([
+        { kind: 'PRODUCT', ref: multi },
+        { kind: 'PRODUCT', ref: second },
+      ]),
+      supportAudience: { networks: ['MCI'] },
+    });
+    await confirm(await ask('مولتی لوکیشن حل شد'));
+    expect((await incidents())[0]?.incident).toMatchObject({
+      status: 'ACTIVE',
+      targets: [{ kind: 'PRODUCT', ref: second }],
+      supportAudience: { networks: ['MCI'] },
+    });
+  });
+
   it('scope guard: excluding the only remaining operator cannot make an incident global', async () => {
     await customer('782011', multi);
     await confirm(await ask(REPORT));
