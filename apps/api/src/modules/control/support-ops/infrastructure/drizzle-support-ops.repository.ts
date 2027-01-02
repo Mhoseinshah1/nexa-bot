@@ -911,10 +911,10 @@ export class DrizzleSupportOpsRepository {
       SELECT (SELECT count(DISTINCT conversation_id) FROM business_messages
                WHERE tenant_id=${tenantId} AND origin='INBOUND' AND sent_at >= ${from} AND sent_at < ${to})::int
            + (SELECT count(DISTINCT ticket_id) FROM ticket_messages
-               WHERE tenant_id=${tenantId} AND sender_type='CUSTOMER' AND created_at >= ${from} AND created_at < ${to})::int AS total`);
+               WHERE tenant_id=${tenantId} AND sender_type='CUSTOMER' AND created_at >= ${from} AND created_at < ${to})::int AS threads`);
     return {
       topics: result.rows as { topic: string; count: number }[],
-      conversations: (threads.rows[0] as { total: number }).total,
+      conversations: (threads.rows[0] as { threads: number }).threads,
     };
   }
 

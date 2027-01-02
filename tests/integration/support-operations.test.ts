@@ -266,7 +266,7 @@ describe('support operations: administrator to customer', () => {
     expect(preview.unused ?? []).toEqual([]);
     expect(await incidents()).toHaveLength(0);
     await confirm(preview);
-    const [{ incident }] = (await incidents()) as [{ incident: { id: string } }];
+    const { incident } = (await incidents())[0]!;
     expect(
       await rows(sql`SELECT lifetime, incident_id AS id, kind, state FROM support_instructions`),
     ).toEqual([{ lifetime: 'INCIDENT', id: incident.id, kind: 'SAY', state: 'ACTIVE' }]);

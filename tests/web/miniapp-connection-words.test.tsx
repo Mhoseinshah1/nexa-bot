@@ -46,7 +46,9 @@ describe('Mini App connection words', () => {
     view.unmount();
     await show();
     expect(await screen.findByTestId('connection-words')).toHaveTextContent(PHRASE);
-    expect(asked).toEqual([expect.stringMatching(new RegExp(`^POST .*/services/${SERVICE}/words$`))]);
+    expect(asked).toEqual([
+      expect.stringMatching(new RegExp(`^POST .*/services/${SERVICE}/words$`)),
+    ]);
     for (const store of [localStorage, sessionStorage])
       expect(JSON.stringify({ ...store })).not.toContain('amber');
     fireEvent.click(screen.getByRole('button', { name: MINIAPP_FA['miniapp.words_hide'] }));
