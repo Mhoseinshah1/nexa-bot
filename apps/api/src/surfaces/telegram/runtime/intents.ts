@@ -11,6 +11,7 @@ export const ADMIN_ASSISTANT_CALLBACKS = {
   open: 'nxa:open',
   choose: 'nxa:choose:',
   confirm: 'nxa:confirm:',
+  cancel: 'nxa:cancel:',
 } as const;
 
 /**

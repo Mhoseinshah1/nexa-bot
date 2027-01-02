@@ -1,0 +1,902 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  EMPTY_PRODUCT_DISPLAY,
+  money,
+  systemJobActor,
+  type ActorContext,
+  type BotInstanceId,
+  type BusinessBotRight,
+  type CorrelationId,
+  type OpsReply,
+  type PanelId,
+  type ProductCategoryId,
+  type ProductId,
+  type UserId,
+} from '@nexa/contracts';
+import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
+import {
+  SEED_IDS,
+  adminActorFor,
+  createAdmin,
+  createTestContainer,
+  createTestContext,
+  makePanelSellable,
+  tenantA,
+  tenantB,
+  testConfig,
+  type TestContext,
+} from './harness';
+
+/**
+ * Conversational support operations, end to end: an administrator's sentence, its preview and
+ * confirmation, the customer's reply through the real pipelines and lanes, the restart, the
+ * resolution from Telegram, and the separately approved follow-up. PostgreSQL, the services,
+ * the assistant loop and the delivery lanes are real. Telegram is a local socket. No provider
+ * is configured or called anywhere in this file.
+ */
+const BOT = SEED_IDS.botA1 as BotInstanceId;
+const CONNECTION_OWNER = '700001';
+
+describe('support operations: administrator to customer', () => {
+  let ctx: TestContext;
+  let telegram: Server;
+  let sent: { url: string; body: Record<string, unknown> }[];
+  let owner: ActorContext;
+  let onTelegram: ActorContext;
+  let support: ActorContext;
+  let panelId: string;
+  let multi: string;
+  let single: string;
+  let seq = 0;
+  const key = (label = 'ops') => `${label}-${String((seq += 1))}-key`;
+  const c = () => ctx.container;
+  const db = () => c().database.db;
+  const system = () => systemJobActor('ops-test', 'c' as CorrelationId);
+
+  beforeAll(async () => {
+    telegram = createServer((request: IncomingMessage, response: ServerResponse) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        let body: Record<string, unknown> = {};
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+        } catch {
+          /* a multipart body is not read here */
+        }
+        sent.push({ url: request.url ?? '', body });
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ ok: true, result: { message_id: 5000 + sent.length } }));
+      });
+    });
+    await new Promise<void>((resolve) => telegram.listen(0, '127.0.0.1', resolve));
+    const address = telegram.address();
+    if (address === null || typeof address === 'string') throw new Error('no address');
+    ctx = await createTestContext({
+      TELEGRAM_API_BASE_URL: `http://127.0.0.1:${String(address.port)}`,
+    });
+  }, 120_000);
+  afterAll(async () => {
+    await ctx?.close();
+    telegram.closeAllConnections();
+    await new Promise<void>((resolve) => telegram.close(() => resolve()));
+  });
+
+  async function setting(name: string, value: unknown) {
+    const current = await c().settingsService.get(tenantA, owner, name as never);
+    await c().settingsService.set(tenantA, owner, {
+      key: name,
+      value,
+      expectedVersion: current.version,
+      idempotencyKey: key('setting'),
+    } as never);
+  }
+  async function product(title: string, days: number): Promise<string> {
+    const products = new DrizzleProductRepository(db());
+    const created = await products.create(tenantA, {
+      id: c().ids.uuid() as ProductId,
+      draft: {
+        title,
+        description: null,
+        audience: 'EVERYONE',
+        sortOrder: 10,
+        panelId: panelId as PanelId,
+        categoryId: SEED_IDS.categoryA as ProductCategoryId,
+        specification: { durationDays: days, trafficBytes: 0n, deviceLimit: 1 },
+        price: money(100_000n, 'IRT'),
+        display: EMPTY_PRODUCT_DISPLAY,
+      },
+      now: c().clock.now(),
+    });
+    await products.setStatus(tenantA, created.id, 'INACTIVE', 'ACTIVE', c().clock.now());
+    return created.id;
+  }
+  /** A linked customer with one live service. */
+  async function customer(telegramUserId: string, productId: string): Promise<string> {
+    const { customer: row } = await c().customers.resolveFromUpdate(tenantA, system(), {
+      intake: 'INTERNAL',
+      idempotencyKey: `resolve-${telegramUserId}`,
+      telegramUserId,
+      from: { id: Number(telegramUserId), first_name: 'مریم' },
+      botInstanceId: BOT,
+    });
+    const k = key('order');
+    const order = await c().orders.createDraft(tenantA, system(), {
+      idempotencyKey: k,
+      customerId: row.id as UserId,
+      productId: productId as ProductId,
+    });
+    const id = c().ids.uuid();
+    await db().execute(sql`
+      INSERT INTO services (id, tenant_id, customer_id, order_id, panel_id, product_id, provider_username,
+                            subscription_ref, provider_client_id, traffic_limit_bytes, state, provisioned_at)
+      VALUES (${id}, ${tenantA.tenantId}, ${row.id}, ${order.id}, ${panelId}, ${productId},
+              ${'u' + id.replace(/-/g, '').slice(0, 12)}, ${id.replace(/-/g, '').slice(0, 32)},
+              ${c().ids.uuid()}, 0, 'ACTIVE', now())`);
+    return row.id;
+  }
+  let messageId = 100;
+  /** The customer writes in the Business chat and every due pass runs. */
+  async function writes(telegramUserId: string, text: string, pass = true) {
+    messageId += 1;
+    await c().businessConversations.recordMessage(tenantA as never, system(), {
+      idempotencyKey: key('update'),
+      botInstanceId: BOT,
+      edited: false,
+      message: {
+        connectionId: 'conn-ops',
+        chatId: telegramUserId,
+        chatType: 'private',
+        messageId,
+        fromUserId: telegramUserId,
+        senderBusinessBotId: null,
+        isFromOffline: false,
+        sentAt: new Date(),
+        editedAt: null,
+        kind: 'TEXT',
+        text,
+        photo: null,
+      },
+    } as never);
+    if (pass) await settle();
+  }
+  async function settle(container = c()) {
+    await db().execute(
+      sql`UPDATE support_ai_jobs SET due_at=now()-interval '5 seconds' WHERE state='QUEUED'`,
+    );
+    await db().execute(
+      sql`UPDATE support_ai_ticket_jobs SET due_at=now()-interval '5 seconds' WHERE state='QUEUED'`,
+    );
+    await container.assistantLoop.tick();
+    await container.businessOutboundLoop.tick();
+    await container.customerNotificationLoop.tick();
+  }
+  const told = (telegramUserId: string) =>
+    sent
+      .filter((m) => m.url.includes('sendMessage') && String(m.body['chat_id']) === telegramUserId)
+      .map((m) => String(m.body['text']));
+  const ask = (text: string, actor = owner, choice?: string) =>
+    c().operationsAssistant.turn(tenantA, actor, {
+      kind: 'ASK',
+      text,
+      ...(choice ? { choice } : {}),
+    });
+  const confirm = (reply: OpsReply, actor = owner) => {
+    expect(reply.proposal, reply.text).toBeDefined();
+    return c().operationsAssistant.turn(tenantA, actor, {
+      kind: 'CONFIRM',
+      token: reply.proposal!.token,
+    });
+  };
+  const incidents = async () => (await c().incidents.list(tenantA, owner)).incidents;
+  const rows = async <T>(query: ReturnType<typeof sql>) =>
+    (await db().execute(query)).rows as unknown as T[];
+
+  beforeEach(async () => {
+    await ctx.reset();
+    sent = [];
+    c().setInstallationTenant(tenantA.tenantId);
+    owner = adminActorFor(
+      await createAdmin(c(), tenantA, { username: 'ops-owner', roleKeys: ['owner'] }),
+    );
+    support = adminActorFor(
+      await createAdmin(c(), tenantA, { username: 'ops-support', roleKeys: ['support'] }),
+    );
+    onTelegram = { ...owner, type: 'TELEGRAM_ADMIN', surface: 'TELEGRAM' };
+    await setting('support.ai.admin_chat_enabled', true);
+    const created = await c().panels.create(tenantA, owner, {
+      name: 'Paris',
+      providerType: 'marzban',
+      baseUrl: 'https://paris.example.test',
+      idempotencyKey: key('panel'),
+    });
+    panelId = created.view.panel.id;
+    await makePanelSellable(c(), tenantA, panelId);
+    multi = await product('مولتی لوکیشن', 30);
+    single = await product('آلمان ویژه', 30);
+    await db().execute(sql`UPDATE bot_instances SET telegram_bot_id='600001' WHERE id=${BOT}`);
+    await c().businessConnections.applyReport(tenantA as never, system(), {
+      idempotencyKey: key('conn'),
+      botInstanceId: BOT,
+      report: {
+        connectionId: 'conn-ops',
+        ownerTelegramUserId: CONNECTION_OWNER,
+        ownerUserChatId: CONNECTION_OWNER,
+        isEnabled: true,
+        rights: ['can_reply'] as BusinessBotRight[],
+        connectedAt: new Date('2026-10-01T00:00:00Z'),
+      },
+    });
+    const view = await c().supportAiConfig.view(tenantA as never, owner);
+    await c().supportAiConfig.update(tenantA as never, owner, {
+      idempotencyKey: key('config'),
+      expectedVersion: view.version === 0 ? null : view.version,
+      config: {
+        ...view.config,
+        mode: 'AUTO_REPLY_SAFE',
+        primary: { provider: 'OPENAI', model: 'gpt-5.4-mini-2026-03-17' },
+        autoTopics: ['CONNECTION_TROUBLESHOOTING', 'GREETING', 'SERVICE_INFO'],
+      },
+    } as never);
+  });
+
+  const REPORT =
+    'الان مولتی لوکیشن فقط روی همراه اول مشکل داره، ایرانسل سالمه، فعلاً به مشتری‌ها بگو تنظیمات رو تغییر ندن';
+  const NOTICE =
+    'برای این سرویس اختلال اتصال گزارش شده است. زمان قطعی رفع مشخص نیست. لطفاً تنظیمات را تغییر ندهید.';
+
+  it('J1: previews, tells only the right customer, survives a restart, resolves from Telegram and follows up only after a second approval', async () => {
+    await setting('support.ops.incident_followup_enabled', true);
+    await customer('780001', multi);
+    await customer('780002', multi);
+    await customer('780003', single);
+
+    const preview = await ask(REPORT);
+    expect(preview.text).toContain('مولتی لوکیشن');
+    expect(preview.preview?.[0]).toMatchObject({
+      excluded: ['ایرانسل'],
+      customerText: NOTICE,
+      services: 2,
+    });
+    expect(preview.preview?.[0]?.included).toEqual(
+      expect.arrayContaining([expect.stringContaining('مولتی لوکیشن'), 'همراه اول']),
+    );
+    expect(preview.unused ?? []).toEqual([]);
+    expect(await incidents()).toHaveLength(0);
+    await confirm(preview);
+    const [{ incident }] = (await incidents()) as [{ incident: { id: string } }];
+    expect(
+      await rows(sql`SELECT lifetime, incident_id AS id, kind, state FROM support_instructions`),
+    ).toEqual([{ lifetime: 'INCIDENT', id: incident.id, kind: 'SAY', state: 'ACTIVE' }]);
+
+    await writes('780001', 'سلام با همراه اول وصل نمی‌شم');
+    expect(told('780001').at(-1)).toContain(NOTICE);
+    await writes('780002', 'با ایرانسل وصل نمی‌شم');
+    expect(told('780002').join()).not.toContain('اختلال اتصال گزارش شده');
+    await writes('780003', 'با همراه اول وصل نمی‌شم');
+    expect(told('780003').join()).not.toContain('اختلال اتصال گزارش شده');
+
+    // An hour later, in a process that shares nothing but the database.
+    await db().execute(
+      sql`UPDATE incidents SET started_at=started_at-interval '1 hour', created_at=created_at-interval '1 hour'`,
+    );
+    const address = telegram.address() as { port: number };
+    const fresh = createTestContainer(
+      testConfig({ TELEGRAM_API_BASE_URL: `http://127.0.0.1:${String(address.port)}` }),
+      'worker',
+    );
+    try {
+      fresh.setInstallationTenant(tenantA.tenantId);
+      const turn = (text: string) =>
+        fresh.operationsAssistant.turn(tenantA, onTelegram, { kind: 'ASK', text });
+      const before = sent.length;
+      const resolve = await turn('خب همون مشکل قبلی حل شد، به اونایی که منتظر بودن خبر بده');
+      expect(resolve.text).toContain('ثبت رفع');
+      expect(resolve.text).toContain('لطفاً تنظیمات را تغییر ندهید');
+      const followup = await fresh.operationsAssistant.turn(tenantA, onTelegram, {
+        kind: 'CONFIRM',
+        token: resolve.proposal!.token,
+      });
+      expect((await incidents())[0]!.incident.status).toBe('RESOLVED');
+      await fresh.incidentFollowups.pass(tenantA);
+      await settle();
+      // Resolving sent nothing. The list and the exact words are a separate decision.
+      expect(sent).toHaveLength(before);
+      expect(followup.preview?.[0]).toMatchObject({ included: ['تلگرام بیزنس: 1 نفر'] });
+      expect(followup.proposal).toBeDefined();
+      await fresh.operationsAssistant.turn(tenantA, onTelegram, {
+        kind: 'CONFIRM',
+        token: followup.proposal!.token,
+      });
+      await fresh.incidentFollowups.pass(tenantA);
+      await settle();
+      expect(told('780001').at(-1)).toContain('اختلالی که دربارهٔ آن پیام داده بودید رفع شده است');
+      expect(sent.slice(before).map((m) => String(m.body['chat_id']))).toEqual(['780001']);
+      // The same confirmation again, and another pass, send nothing more.
+      await fresh.operationsAssistant.turn(tenantA, onTelegram, {
+        kind: 'CONFIRM',
+        token: followup.proposal!.token,
+      });
+      await fresh.incidentFollowups.pass(tenantA);
+      await settle();
+      expect(sent).toHaveLength(before + 1);
+      const [batch] = await fresh.incidentFollowups.history(tenantA, owner, incident.id);
+      expect(batch).toMatchObject({
+        state: 'COMPLETED',
+        results: { sent: 1, failed: 0, unknown: 0 },
+      });
+    } finally {
+      await fresh.shutdown();
+    }
+    expect(
+      (await c().supportOpsRepository.instructions(tenantA, { activeAt: new Date() })).length,
+    ).toBe(0);
+  });
+
+  const overdue = () =>
+    db().execute(
+      sql`UPDATE incidents SET support_audience=jsonb_set(support_audience,'{reviewAt}',to_jsonb(to_char((now()-interval '5 minutes') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS".000Z"'))), started_at=started_at-interval '2 hours'`,
+    );
+  const conversation = async (telegramUserId: string) =>
+    (
+      await rows<{ id: string; state: string; kind: string | null; epoch: number }>(
+        sql`SELECT id, state, handoff_kind AS kind, control_epoch AS epoch FROM business_conversations WHERE chat_id=${telegramUserId}`,
+      )
+    )[0]!;
+  const CAUTIOUS =
+    'برای این سرویس قبلاً اختلال گزارش شده، اما وضعیت فعلی هنوز تأیید نشده. لطفاً فعلاً تنظیمات رو تغییر ندید.';
+
+  it('J2: an overdue incident queues the conversation for a person once, with one cautious notice and only the missing questions', async () => {
+    await customer('780011', multi);
+    await customer('780012', multi);
+    await confirm(await ask('مولتی لوکیشن مشکل داره'));
+    await overdue();
+    await writes('780011', 'سلام وصل نمی‌شم');
+    expect(told('780011')).toEqual([expect.stringContaining(CAUTIOUS)]);
+    expect(told('780011')[0]).toContain('با چه برنامه‌ای وصل می‌شید و چه خطایی می‌بینید؟');
+    const queued = await conversation('780011');
+    expect(queued).toMatchObject({ state: 'HANDOFF_REQUIRED', kind: 'HARD' });
+    expect(
+      await rows(
+        sql`SELECT count(*)::int AS n FROM business_conversation_escalations WHERE conversation_id=${queued.id}`,
+      ),
+    ).toEqual([{ n: 1 }]);
+    // The answer, and silence, are for staff: no advice, no nudge, no second ticket.
+    await writes('780011', 'با هیدیفای، خطای timeout');
+    await settle();
+    expect(told('780011')).toHaveLength(1);
+    expect((await conversation('780011')).epoch).toBe(queued.epoch);
+    // What the customer already said is not asked again.
+    await writes('780012', 'با هیدیفای وصل نمی‌شم خطای timeout میده');
+    expect(told('780012')).toEqual([expect.stringContaining(CAUTIOUS)]);
+    expect(told('780012')[0]).not.toContain('؟');
+    // The notice is never recorded as an informed customer who is waiting for automation.
+    const affected = await c().incidentFollowups.affected(
+      tenantA,
+      owner,
+      (await incidents())[0]!.incident.id,
+    );
+    expect(affected.counts).toEqual({ HUMAN_OWNED: 2 });
+  });
+
+  it('J2b: a person who takes over between composing and sending stops the overdue notice', async () => {
+    await customer('780013', multi);
+    await confirm(await ask('مولتی لوکیشن مشکل داره'));
+    await overdue();
+    await writes('780013', 'وصل نمی‌شم', false);
+    await db().execute(sql`UPDATE support_ai_jobs SET due_at=now()-interval '5 seconds'`);
+    await c().assistantLoop.tick();
+    const { id } = await conversation('780013');
+    await c().businessConversations.takeOver(tenantA as never, support, {
+      conversationId: id,
+      idempotencyKey: key('take'),
+    } as never);
+    await c().businessOutboundLoop.tick();
+    expect(told('780013')).toEqual([]);
+  });
+
+  it('J2c: two workers racing on one overdue request queue and answer it once', async () => {
+    await customer('780014', multi);
+    await confirm(await ask('مولتی لوکیشن مشکل داره'));
+    await overdue();
+    await writes('780014', 'وصل نمی‌شم', false);
+    await db().execute(sql`UPDATE support_ai_jobs SET due_at=now()-interval '5 seconds'`);
+    const other = createTestContainer(
+      testConfig({
+        TELEGRAM_API_BASE_URL: `http://127.0.0.1:${String((telegram.address() as { port: number }).port)}`,
+      }),
+      'worker',
+    );
+    try {
+      other.setInstallationTenant(tenantA.tenantId);
+      await Promise.all([c().assistantLoop.tick(), other.assistantLoop.tick()]);
+      await Promise.all([c().businessOutboundLoop.tick(), other.businessOutboundLoop.tick()]);
+    } finally {
+      await other.shutdown();
+    }
+    expect(told('780014')).toHaveLength(1);
+  });
+
+  it('J3: explains an expired or used-up subscription before any outage, with troubleshooting off, and never from stale usage', async () => {
+    const expired = await customer('780021', multi);
+    const used = await customer('780022', multi);
+    const stale = await customer('780023', multi);
+    const both = await customer('780024', multi);
+    await customer('780024', multi);
+    await db().execute(
+      sql`UPDATE services SET expires_at=now()-interval '1 day' WHERE customer_id=${expired}`,
+    );
+    await db().execute(
+      sql`UPDATE services SET traffic_limit_bytes=1000, traffic_used_bytes=1000, usage_synced_at=now() WHERE customer_id=${used}`,
+    );
+    await db().execute(
+      sql`UPDATE services SET traffic_limit_bytes=1000, traffic_used_bytes=1000, usage_synced_at=now()-interval '3 days' WHERE customer_id=${stale}`,
+    );
+    await db().execute(
+      sql`UPDATE services SET expires_at=now()-interval '1 day' WHERE id=(SELECT id FROM services WHERE customer_id=${both} ORDER BY id LIMIT 1)`,
+    );
+    await confirm(await ask('مولتی لوکیشن مشکل داره'));
+    for (const id of ['780021', '780022', '780023', '780024']) await writes(id, 'وصل نمی‌شم');
+    expect(told('780021').join()).toContain('به پایان رسیده');
+    expect(told('780021').join()).not.toContain('اختلال');
+    expect(told('780022').join()).toContain('تمام شده');
+    expect(told('780023').join()).not.toContain('تمام شده');
+    expect(told('780023').join()).toContain('اختلال اتصال گزارش شده');
+    expect(told('780024').join()).not.toContain('اختلال اتصال گزارش شده');
+    // An outage that reached nobody through their own expired account counts nobody as told.
+    await overdue();
+    const affected = await c().incidentFollowups.affected(
+      tenantA,
+      owner,
+      (await incidents())[0]!.incident.id,
+    );
+    expect(affected.customers.map((a) => a.customerId)).toEqual([stale]);
+  });
+
+  it('J4: asks instead of guessing, offers real records, remembers a chosen name only on request and corrects a draft', async () => {
+    const quarter = await product('مولتی لوکیشن سه ماهه', 90);
+    await customer('780031', multi);
+    const unclear = await ask('سرویس مالتی لوکیشن مشکل داره');
+    expect(unclear.proposal).toBeUndefined();
+    const labels = unclear.choices!.map((o) => o.label);
+    expect(labels.some((l) => l.includes('«مولتی لوکیشن»'))).toBe(true);
+    expect(labels.some((l) => l.includes('آلمان'))).toBe(false);
+    await expect(ask('-', support, unclear.choices![0]!.id)).rejects.toThrow();
+    const exact = unclear.choices!.find((o) => o.label.includes('«مولتی لوکیشن»'))!;
+    const draft = await ask('-', owner, exact.id);
+    expect(draft.preview?.[0]?.included.join()).toContain('مولتی لوکیشن');
+    const saved = await confirm(draft);
+    expect(saved.choices?.[0]?.label).toContain('مالتی لوکیشن');
+    expect((await c().supportOpsRepository.aliases(tenantA)).length).toBe(0);
+    await confirm(await ask('-', owner, saved.choices![0]!.id));
+    expect((await c().supportOpsRepository.aliases(tenantA))[0]).toMatchObject({
+      name: 'مالتی لوکیشن',
+    });
+    await confirm(await ask('حل شد'));
+    const known = await ask('سرویس مالتی لوکیشن مشکل داره');
+    expect(known.proposal, known.text).toBeDefined();
+    // A correction before approval changes the draft and supersedes the first proposal.
+    const wide = await ask('مولتی لوکیشن و مولتی لوکیشن سه ماهه قطعه');
+    const narrow = await ask('فقط سرویس‌های سه‌ماهه بود');
+    expect(narrow.preview?.[0]?.included).toEqual([expect.stringContaining('سه ماهه')]);
+    await expect(confirm(wide)).rejects.toMatchObject({ code: 'support_ai.proposal_stale' });
+    await confirm(narrow);
+    const open = (await incidents()).filter((i) => i.incident.status === 'ACTIVE');
+    expect(open.map((i) => i.incident.targets)).toEqual([[{ kind: 'PRODUCT', ref: quarter }]]);
+    // The same correction again changes nothing and is never offered.
+    const again = await ask('فقط سرویس‌های سه‌ماهه بود');
+    expect(again.proposal).toBeUndefined();
+    expect(again.text).toContain('تغییر نمی‌دهد');
+    const missing = await ask('سرویس زرافه مشکل داره');
+    expect(missing.proposal).toBeUndefined();
+    expect(missing.text).toContain('زرافه');
+  });
+
+  it('J4b: one outage under two categories is one incident, at the preview and in a race', async () => {
+    await customer('780041', multi);
+    const peer = adminActorFor(
+      await createAdmin(c(), tenantA, { username: 'ops-peer', roleKeys: ['owner'] }),
+    );
+    const [byProduct, byPanel] = await Promise.all([
+      ask('مولتی لوکیشن مشکل داره'),
+      ask('پنل Paris مشکل داره', peer),
+    ]);
+    const settled = await Promise.allSettled([confirm(byProduct), confirm(byPanel, peer)]);
+    expect(settled.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(await incidents()).toHaveLength(1);
+    const duplicate = await ask('پنل Paris مشکل داره', peer);
+    expect(duplicate.proposal).toBeUndefined();
+    expect(duplicate.choices!.map((o) => o.label).join()).toContain('به‌روزرسانی');
+    const separate = duplicate.choices!.find((o) => o.label.includes('جداگانه'))!;
+    await confirm(await ask('-', peer, separate.id), peer);
+    expect(await incidents()).toHaveLength(2);
+  });
+
+  it('J5: instructions ask for a lifetime, need their own permission to be permanent, and bind retrieval and replies', async () => {
+    const unclear = await ask('بگو صبر کنن');
+    expect(unclear.text).toContain('تا کی');
+    expect(unclear.proposal).toBeUndefined();
+    const dated = await ask('تا فردا');
+    expect(dated.preview?.[0]).toMatchObject({ customerText: 'لطفاً صبر کنید.' });
+    expect(dated.preview?.[0]?.title).toContain('موقت');
+    await confirm(dated);
+    const operator = adminActorFor(
+      await createAdmin(c(), tenantA, { username: 'ops-operator', roleKeys: ['operator'] }),
+    );
+    const refused = await ask('دیگه برای ویندوز هیدیفای پیشنهاد نده', operator);
+    expect(refused.proposal).toBeUndefined();
+    expect(refused.text).toContain('دائمی');
+    const plain = async (title: string, body: string) =>
+      c().supportKnowledge.createArticle(tenantA, owner, {
+        idempotencyKey: key('article'),
+        publish: true,
+        content: { title, body, category: 'APPS', tags: [] },
+      });
+    await plain(
+      'نصب در ویندوز',
+      'برای اتصال در ویندوز برنامه Hiddify را نصب کنید و لینک را وارد کنید.',
+    );
+    await plain(
+      'نصب در اندروید',
+      'برای اتصال در اندروید برنامه هیدیفای را نصب کنید و لینک را وارد کنید.',
+    );
+    const titles = async (query: string) =>
+      (await c().supportContext.build(tenantA, null, { query })).payload.knowledge.map(
+        (k) => k.question,
+      );
+    expect(await titles('نصب هیدیفای در ویندوز')).toContain('نصب در ویندوز');
+    await confirm(await ask('دیگه برای ویندوز هیدیفای پیشنهاد نده'));
+    expect(await titles('نصب هیدیفای در ویندوز')).not.toContain('نصب در ویندوز');
+    expect(await titles('نصب هیدیفای در اندروید')).toContain('نصب در اندروید');
+    const built = await c().supportContext.build(tenantA, null, { query: 'ویندوز دارم' });
+    expect(built.care?.violates('برای ویندوز برنامه‌ی هیدی‌فای را نصب کنید')).toBe(true);
+    expect(built.care?.violates('برای اندروید هیدیفای خوب است')).toBe(false);
+    // The opposite request is a contradiction: the valid rule stays until somebody chooses.
+    const opposite = await ask('برای ویندوز همیشه اول هیدیفای پیشنهاد بده');
+    expect(opposite.proposal).toBeUndefined();
+    expect(opposite.text).toContain('تضاد');
+    const list = await ask('چه دستورهایی هنوز فعاله؟');
+    expect(list.text).toContain('هیدیفای');
+    expect(list.text).toContain('لطفاً صبر کنید');
+  });
+
+  it('J5b: a confirmed first question is asked once and never hides the customer question', async () => {
+    await customer('780051', multi);
+    await confirm(await ask('اگر کسی مشکل ساب داشت اول بپرس با چه برنامه‌ای کار می‌کنه'));
+    await writes('780051', 'سلام ساب من کار نمی‌کنه');
+    expect(told('780051').at(-1)).toContain('با چه برنامه‌ای کار می‌کنید؟');
+    await writes('780051', 'ساب من هنوز مشکل داره با هیدیفای');
+    expect(told('780051').filter((t) => t.includes('با چه برنامه‌ای کار می‌کنید؟'))).toHaveLength(
+      1,
+    );
+    // No provider is configured here, so the open question reaches a person instead of silence.
+    expect((await conversation('780051')).state).toBe('HANDOFF_REQUIRED');
+  });
+
+  it('J6: a confirmation belongs to one person, store, channel and version, and a lost permission stops it', async () => {
+    await customer('780061', multi);
+    const preview = await ask('مولتی لوکیشن مشکل داره');
+    const token = preview.proposal!.token;
+    const as = (actor: ActorContext, scope = tenantA) =>
+      c().operationsAssistant.turn(scope, actor, { kind: 'CONFIRM', token });
+    await expect(as(support)).rejects.toThrow();
+    await expect(as(onTelegram)).rejects.toThrow();
+    await expect(as(owner, tenantB)).rejects.toThrow();
+    await db().execute(
+      sql`UPDATE products SET status='INACTIVE', deleted_at=now() WHERE id=${multi}`,
+    );
+    await expect(as(owner)).rejects.toMatchObject({ code: 'support_ai.proposal_stale' });
+    expect(await incidents()).toHaveLength(0);
+    await db().execute(sql`UPDATE products SET status='ACTIVE', deleted_at=NULL WHERE id=${multi}`);
+    const late = await ask('مولتی لوکیشن مشکل داره');
+    await db().execute(sql`UPDATE support_proposals SET expires_at=now()-interval '1 second'`);
+    await expect(confirm(late)).rejects.toMatchObject({ code: 'support_ai.proposal_stale' });
+    const revoked = await ask('مولتی لوکیشن مشکل داره');
+    await db().execute(sql`
+      INSERT INTO admin_permission_overrides (tenant_id, admin_id, permission_key, effect, reason, created_by_admin_id)
+      VALUES (${tenantA.tenantId}, ${owner.id}, 'incidents.manage', 'DENY', 'test', ${owner.id})`);
+    await expect(confirm(revoked)).rejects.toThrow();
+    expect(await incidents()).toHaveLength(0);
+    const cancelled = await c().operationsAssistant.turn(tenantA, owner, {
+      kind: 'ASK',
+      text: 'چه دستورهایی فعاله؟',
+    });
+    expect(cancelled.proposal).toBeUndefined();
+  });
+
+  it('J6b: private sessions stay private, secrets are refused before storage, and unused words are shown', async () => {
+    await ask('چه دستورهایی هنوز فعاله؟');
+    const peer = adminActorFor(
+      await createAdmin(c(), tenantA, { username: 'ops-peer2', roleKeys: ['owner'] }),
+    );
+    expect((await c().operationsAssistant.overview(tenantA, owner)).turns.length).toBe(2);
+    expect((await c().operationsAssistant.overview(tenantA, peer)).turns).toEqual([]);
+    const secret = await ask('رمز عبور مشتری abc123 است و لینک https://panel.test/sub/xyz');
+    expect(secret.proposal).toBeUndefined();
+    expect(JSON.stringify(await rows(sql`SELECT body FROM support_admin_turns`))).not.toContain(
+      'abc123',
+    );
+    const mixed = await ask('مولتی لوکیشن مشکل داره، هوا هم خیلی گرمه');
+    expect(mixed.unused).toEqual(['هوا هم خیلی گرمه']);
+    expect(mixed.text).toContain('استفاده نشد');
+  });
+
+  // --- follow-up -------------------------------------------------------------------------------
+
+  /** A resolved incident that reached these customers, each through a delivered reply. */
+  async function resolvedFor(ids: readonly string[]) {
+    await setting('support.ops.incident_followup_enabled', true);
+    for (const id of ids) await customer(id, multi);
+    await confirm(await ask('مولتی لوکیشن مشکل داره'));
+    for (const id of ids) await writes(id, 'وصل نمی‌شم');
+    await confirm(await ask('حل شد'));
+    return (await incidents())[0]!.incident.id;
+  }
+  const pass = async () => {
+    await c().incidentFollowups.pass(tenantA);
+    await settle();
+    await c().incidentFollowups.pass(tenantA);
+  };
+  const FOLLOWUP = 'اختلالی که دربارهٔ آن پیام داده بودید رفع شده است';
+  const heard = (id: string) => told(id).filter((t) => t.includes(FOLLOWUP)).length;
+
+  it('J7: follow-up is off by default, needs its own permission and never adds or swaps a recipient', async () => {
+    const id = await resolvedFor(['780071', '780072']);
+    await setting('support.ops.incident_followup_enabled', false);
+    await expect(c().incidentFollowups.preview(tenantA, owner, id, null)).rejects.toMatchObject({
+      code: 'support_ops.followup_disabled',
+    });
+    await setting('support.ops.incident_followup_enabled', true);
+    await expect(c().incidentFollowups.preview(tenantA, support, id, null)).rejects.toThrow();
+    const view = await c().incidentFollowups.preview(tenantA, owner, id, null);
+    expect(view).toMatchObject({ recipients: 2, byChannel: { BUSINESS: 2 } });
+    // One recipient recovers and another person is linked: the count is the same, the list is not.
+    await writes('780071', 'ممنون وصل شدم', false);
+    await customer('780073', multi);
+    await writes('780073', 'سلام', false);
+    const other = await conversation('780073');
+    await c().incidentFollowups.link(tenantA, owner, id, {
+      channel: 'BUSINESS',
+      threadId: other.id,
+    });
+    await c().incidentFollowups.approve(tenantA, owner, view.id, {
+      idempotencyKey: key('approve'),
+    });
+    await pass();
+    expect([heard('780071'), heard('780072'), heard('780073')]).toEqual([0, 1, 0]);
+    const done = await c().incidentFollowups.get(tenantA, owner, view.id);
+    expect(done.results).toMatchObject({ sent: 1, suppressed: 1 });
+    expect(done.excluded).toContainEqual({ reason: 'NEW_MESSAGE', count: 1 });
+  });
+
+  it('J7b: a large list needs its count twice, and only the person who previewed may approve', async () => {
+    await setting('support.ops.incident_followup_second_count', 1);
+    const id = await resolvedFor(['780074', '780075']);
+    const view = await c().incidentFollowups.preview(tenantA, owner, id, null);
+    const peer = adminActorFor(
+      await createAdmin(c(), tenantA, { username: 'ops-peer3', roleKeys: ['owner'] }),
+    );
+    await expect(
+      c().incidentFollowups.approve(tenantA, peer, view.id, { idempotencyKey: key() }),
+    ).rejects.toThrow();
+    const first = await c().incidentFollowups.approve(tenantA, owner, view.id, {
+      idempotencyKey: key(),
+    });
+    expect(first.needsCount).toBe(true);
+    await pass();
+    expect(heard('780074') + heard('780075')).toBe(0);
+    await expect(
+      c().incidentFollowups.approve(tenantA, owner, view.id, { idempotencyKey: key(), count: 3 }),
+    ).resolves.toMatchObject({ needsCount: true });
+    await c().incidentFollowups.approve(tenantA, owner, view.id, {
+      idempotencyKey: key(),
+      count: 2,
+    });
+    await pass();
+    expect(heard('780074') + heard('780075')).toBe(2);
+  });
+
+  it.each([
+    [
+      'an overlapping incident opens',
+      'INCIDENT_CHANGED',
+      async () => {
+        await confirm(await ask('پنل Paris مشکل داره'));
+      },
+    ],
+    [
+      'the approver loses the permission',
+      'PERMISSION_LOST',
+      async () => {
+        await db().execute(sql`
+        INSERT INTO admin_permission_overrides (tenant_id, admin_id, permission_key, effect, reason, created_by_admin_id)
+        VALUES (${tenantA.tenantId}, ${owner.id}, 'incidents.notify', 'DENY', 'test', ${owner.id})`);
+      },
+    ],
+    [
+      'automation is paused',
+      'AUTOMATION_OFF',
+      async () => {
+        await setting('support.ops.automation_paused', true);
+      },
+    ],
+    [
+      'a person takes the chat',
+      'HUMAN_OWNED',
+      async () => {
+        await c().businessConversations.takeOver(tenantA as never, support, {
+          conversationId: (await conversation('780076')).id,
+          idempotencyKey: key('take'),
+        } as never);
+      },
+    ],
+    [
+      'the customer opted out',
+      'OPTED_OUT',
+      async () => {
+        await db().execute(sql`
+        INSERT INTO support_contact_preferences (tenant_id, customer_id, followup_opted_out_at, updated_at)
+        SELECT tenant_id, id, now(), now() FROM customers WHERE telegram_user_id='780076'`);
+      },
+    ],
+    [
+      'the reply window closed',
+      'WINDOW_CLOSED',
+      async () => {
+        await db().execute(
+          sql`UPDATE business_conversations SET last_inbound_at=now()-interval '25 hours', last_ai_at=now()-interval '24 hours'`,
+        );
+      },
+    ],
+  ] as const)('J7c: after approval, sends nothing when %s', async (_name, reason, happen) => {
+    const id = await resolvedFor(['780076']);
+    const view = await c().incidentFollowups.preview(tenantA, owner, id, null);
+    await c().incidentFollowups.approve(tenantA, owner, view.id, { idempotencyKey: key() });
+    await happen();
+    await pass();
+    expect(heard('780076')).toBe(0);
+    const [row] = await rows<{ state: string; reason: string }>(
+      sql`SELECT state, reason FROM incident_followup_recipients`,
+    );
+    expect(row).toEqual({ state: 'SUPPRESSED', reason });
+  });
+
+  it('J7d: a message already queued is withdrawn when the customer writes before it leaves, and cancellation is final', async () => {
+    const id = await resolvedFor(['780077', '780078']);
+    const view = await c().incidentFollowups.preview(tenantA, owner, id, null);
+    await c().incidentFollowups.approve(tenantA, owner, view.id, { idempotencyKey: key() });
+    await c().incidentFollowups.pass(tenantA);
+    await writes('780077', 'هنوز وصل نمی‌شم', false);
+    await c().businessOutboundLoop.tick();
+    await c().incidentFollowups.pass(tenantA);
+    expect(heard('780077')).toBe(0);
+    expect(heard('780078')).toBe(1);
+    // Withdrawing a follow-up is not a failed reply: nobody is handed over because of it.
+    expect((await conversation('780077')).state).toBe('AI_ACTIVE');
+    const second = await c().incidentFollowups.preview(tenantA, owner, id, null);
+    expect(second.excluded).toContainEqual({ reason: 'ALREADY_TOLD', count: 1 });
+    await c().incidentFollowups.cancel(tenantA, owner, second.id);
+    await expect(
+      c().incidentFollowups.approve(tenantA, owner, second.id, { idempotencyKey: key() }),
+    ).rejects.toThrow();
+  });
+
+  it('J7e: the customer stops follow-up in words, and only an explicit recovery counts as one', async () => {
+    const id = await resolvedFor(['780079']);
+    await writes('780079', 'خبر نده');
+    expect(told('780079').at(-1)).toContain('دیگر پیام پیگیری اختلال');
+    const view = await c().incidentFollowups.preview(tenantA, owner, id, null);
+    expect(view.recipients).toBe(0);
+    expect((await c().incidentFollowups.affected(tenantA, owner, id)).counts).toEqual({
+      OPTED_OUT: 1,
+    });
+  });
+
+  // --- reminders ---------------------------------------------------------------------------------
+
+  it('J8: one reminder per due time, daily after that, and a snooze moves only the next one', async () => {
+    await confirm(await ask('مولتی لوکیشن مشکل داره'));
+    await overdue();
+    const events = async () =>
+      (
+        await rows<{ n: number }>(
+          sql`SELECT coalesce(sum(occurrence_count),0)::int AS n FROM operational_events WHERE code='incident.review_due'`,
+        )
+      )[0]!.n;
+    const before = (await incidents())[0]!.incident;
+    await c().incidentReminders.remindDue(tenantA);
+    await c().incidentReminders.remindDue(tenantA);
+    expect(await events()).toBe(1);
+    expect((await incidents())[0]!.incident).toEqual(before);
+    await db().execute(sql`UPDATE incident_review_reminders SET next_at=now()-interval '1 second'`);
+    await Promise.all([
+      c().incidentReminders.remindDue(tenantA),
+      c().incidentReminders.remindDue(tenantA),
+    ]);
+    expect(await events()).toBe(2);
+    await c().incidentReminders.review(tenantA, owner, before.id, {
+      idempotencyKey: key(),
+      expectedVersion: before.version,
+      action: 'SNOOZE',
+      minutes: 30,
+    });
+    const after = (await incidents())[0]!.incident;
+    expect(after.version).toBe(before.version);
+    expect(after.supportAudience).toEqual(before.supportAudience);
+    const [row] = await rows<{ minutes: number }>(
+      sql`SELECT round(extract(epoch FROM next_at-now())/60)::int AS minutes FROM incident_review_reminders`,
+    );
+    expect(row!.minutes).toBe(30);
+    const still = await confirm(await ask('هنوز برقراره'));
+    expect(still.text).toContain('تأیید شد');
+    const confirmed = (await incidents())[0]!.incident;
+    expect(Date.parse(confirmed.supportAudience!.reviewAt)).toBeGreaterThan(Date.now());
+  });
+
+  it('J8b: an older incident without a deadline keeps the 24-hour rule, which a reminder never restarts', async () => {
+    await confirm(await ask('مولتی لوکیشن مشکل داره'));
+    await db().execute(
+      sql`UPDATE incidents SET support_audience=NULL, updated_at=now()-interval '23 hours'`,
+    );
+    expect(await c().incidentReminders.remindDue(tenantA)).toBe(0);
+    await db().execute(sql`UPDATE incidents SET updated_at=now()-interval '25 hours'`);
+    const [old] = await rows(sql`SELECT updated_at FROM incidents`);
+    expect(await c().incidentReminders.remindDue(tenantA)).toBe(1);
+    expect(await rows(sql`SELECT updated_at FROM incidents`)).toEqual([old]);
+    await customer('780081', multi);
+    await writes('780081', 'وصل نمی‌شم');
+    expect((await conversation('780081')).state).toBe('HANDOFF_REQUIRED');
+  });
+
+  // --- tickets ------------------------------------------------------------------------------------
+
+  it('J9: NEXA tickets share the same decisions: notice, overdue handoff and follow-up', async () => {
+    await setting('support.ai.tickets_enabled', true);
+    await setting('support.ops.incident_followup_enabled', true);
+    const first = await customer('780091', multi);
+    const category = (await c().ticketCategories.activeForCustomer(tenantA))[0]!.id;
+    const open = (customerId: string, text: string) =>
+      c().tickets.openByCustomer(tenantA, system(), {
+        customerId: customerId as never,
+        botInstanceId: BOT as never,
+        categoryId: category,
+        text,
+        file: null,
+        idempotencyKey: key('ticket'),
+      } as never);
+    await confirm(await ask(REPORT));
+    await open(first, 'با همراه اول وصل نمی‌شم');
+    await settle();
+    expect(told('780091').join()).toContain(NOTICE);
+    await overdue();
+    const second = await customer('780092', multi);
+    const { ticket } = await open(second, 'با همراه اول وصل نمی‌شم');
+    await settle();
+    await settle();
+    const cautious = told('780092').filter((t) => t.includes(CAUTIOUS));
+    expect(cautious).toHaveLength(1);
+    expect(
+      await rows(
+        sql`SELECT state, handoff_kind AS kind FROM support_ai_ticket_holds WHERE ticket_id=${ticket.id}`,
+      ),
+    ).toEqual([{ state: 'HANDOFF_REQUIRED', kind: 'HARD' }]);
+    await confirm(await ask('حل شد'));
+    const view = await c().incidentFollowups.preview(
+      tenantA,
+      owner,
+      (await incidents())[0]!.incident.id,
+      null,
+    );
+    expect(view.byChannel).toEqual({ TICKET: 1 });
+    expect(view.excluded).toContainEqual({
+      reason: expect.stringMatching(/HUMAN_OWNED|NOT_INFORMED/),
+      count: 1,
+    });
+    await c().incidentFollowups.approve(tenantA, owner, view.id, { idempotencyKey: key() });
+    await pass();
+    expect(heard('780091')).toBe(1);
+    expect(heard('780092')).toBe(0);
+  });
+});

@@ -1,4 +1,5 @@
 import { LoopProgress } from '../../../../infrastructure/lifecycle/loop-progress.js';
+import type { TenantContext } from '@nexa/contracts';
 import type { IncidentService } from './incident.service.js';
 import { guardedTick } from '../../../../infrastructure/lifecycle/loop-guard.js';
 import {
@@ -23,6 +24,8 @@ export class IncidentSchedulerLoop {
       readonly scope: LoopTenantScope;
       readonly intervalMs: number;
       readonly now: () => number;
+      /** Reminders and approved follow-up share this timer: both are bounded per store. */
+      readonly after?: (scope: TenantContext) => Promise<void>;
       readonly logger: {
         info: (context: Record<string, unknown>, message: string) => void;
         error: (context: Record<string, unknown>, message: string) => void;
@@ -69,6 +72,7 @@ export class IncidentSchedulerLoop {
             'scheduled incidents started',
           );
         }
+        await this.options.after?.(scope);
       });
       this.progress.record(this.options.now());
     } catch (error: unknown) {

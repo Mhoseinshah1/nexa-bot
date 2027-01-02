@@ -1,3 +1,6 @@
+import { serviceDisplayStatus } from '../../provisioning/domain/service-display-status.js';
+import type { ServiceState } from '@nexa/contracts';
+import type { ActiveRule } from '../domain/instruction-rules.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import { PAYMENT_GATEWAY_DESCRIPTORS, PAYMENT_GATEWAY_PROVIDERS } from '@nexa/contracts';
 import {
@@ -62,6 +65,9 @@ export function underReviewCondition(): SQL {
         AND NOT ${paymentOpsQueueCondition('REFUND_RELATED')})
   )`;
 }
+
+/** The newest usage reading an account answer may rely on. */
+const ACCOUNT_USAGE_MAX_AGE_MS = 6 * 3600_000;
 
 /**
  * TB3's customer-scoped reads, in PostgreSQL. One statement each; the tenant AND the
@@ -293,6 +299,20 @@ export class DrizzleSupportContextReader implements SupportContextReader {
     }));
   }
 
+  /** Rules in force for a store, for a peer whose account is not linked. */
+  async activeRules(scope: TenantContext, now: Date, tx?: unknown): Promise<readonly ActiveRule[]> {
+    const tenantId = requireTenantId(scope);
+    const executor: Executor = (tx as TransactionScope | undefined)?.tx ?? this.db;
+    const result = await executor.execute(sql`
+      SELECT r.id,r.version,r.kind,r.body,r.terms,r.scope,r.incident_id AS "incidentId",
+             r.lifetime='PERMANENT' AS permanent,to_json(r.created_at)#>>'{}' AS "createdAt"
+        FROM support_instructions r LEFT JOIN incidents i ON i.tenant_id=r.tenant_id AND i.id=r.incident_id
+       WHERE r.tenant_id=${tenantId} AND r.state='ACTIVE' AND (r.expires_at IS NULL OR r.expires_at>${now})
+         AND (r.incident_id IS NULL OR i.status='ACTIVE')
+       ORDER BY r.created_at DESC,r.id LIMIT 200`);
+    return result.rows as unknown as ActiveRule[];
+  }
+
   async incidentEvidence(
     scope: TenantContext,
     customerId: UserId,
@@ -315,11 +335,20 @@ export class DrizzleSupportContextReader implements SupportContextReader {
                            FROM incident_targets t WHERE t.tenant_id=i.tenant_id AND t.incident_id=i.id),'[]') AS targets
         FROM incidents i WHERE i.tenant_id=${tenantId} AND i.customer_message IS NOT NULL AND i.started_at IS NOT NULL
           AND (i.status='ACTIVE' OR (i.status='RESOLVED' AND i.resolved_at>${new Date(now.getTime() - RECENT_RESOLUTION_MS)} AND i.resolved_at<=${now}))
+      ), rules AS MATERIALIZED (
+        SELECT r.id,r.version,r.kind,r.body,r.terms,r.scope,r.incident_id AS "incidentId",
+               r.lifetime='PERMANENT' AS permanent,r.created_at AS "createdAt"
+        FROM support_instructions r LEFT JOIN incidents i ON i.tenant_id=r.tenant_id AND i.id=r.incident_id
+        WHERE r.tenant_id=${tenantId} AND r.state='ACTIVE' AND (r.expires_at IS NULL OR r.expires_at>${now})
+          AND (r.incident_id IS NULL OR i.status='ACTIVE')
+        ORDER BY r.created_at DESC,r.id LIMIT 200
       )
       SELECT (SELECT jsonb_agg(n ORDER BY (n.resolved IS NULL) DESC,coalesce(n.resolved,n.start) DESC,n.id) FROM notices n) AS incidents,
-      CASE WHEN EXISTS (SELECT 1 FROM notices) THEN (
+      (SELECT jsonb_agg(r ORDER BY r."createdAt" DESC,r.id) FROM rules r) AS rules,
+      CASE WHEN EXISTS (SELECT 1 FROM notices) OR EXISTS (SELECT 1 FROM rules WHERE jsonb_array_length(scope->'targets')>0) THEN (
         SELECT jsonb_agg(jsonb_build_object('id',s.id,'panel',s.panel_id,'product',s.product_id,
-            'name',lower(s.provider_username),'location',loc.id,'label',coalesce(loc.label,s.location_label,p.service_location_label,''))
+            'name',lower(s.provider_username),'state',s.state,'expires',s.expires_at,
+            'limit',s.traffic_limit_bytes::text,'used',s.traffic_used_bytes::text,'synced',s.usage_synced_at,'location',loc.id,'label',coalesce(loc.label,s.location_label,p.service_location_label,''))
             ORDER BY s.id)
         FROM services s
         LEFT JOIN products p ON p.tenant_id=s.tenant_id AND p.id=s.product_id
@@ -330,7 +359,7 @@ export class DrizzleSupportContextReader implements SupportContextReader {
             AND ((s.location_key IS NULL AND l.is_initial) OR l.location_key=s.location_key)
           ORDER BY (l.product_id IS NOT NULL) DESC,l.id LIMIT 1
         ) loc ON true
-        WHERE s.tenant_id=${tenantId} AND s.customer_id=${customerId} AND s.state IN ('ACTIVE','SUSPENDED')
+        WHERE s.tenant_id=${tenantId} AND s.customer_id=${customerId} AND s.state IN ('ACTIVE','SUSPENDED','EXPIRED')
       ) END AS services,
       CASE WHEN EXISTS (SELECT 1 FROM notices WHERE targets @> '[{"kind":"GATEWAY"}]') THEN (
          SELECT jsonb_agg(jsonb_build_array(p.gateway_provider,p.method,p.code,o.code) ORDER BY p.id)
@@ -341,7 +370,16 @@ export class DrizzleSupportContextReader implements SupportContextReader {
            AND (p.order_id IS NULL OR o.id IS NOT NULL)
       ) END AS routes`);
     const row = result.rows[0] as unknown as Omit<IncidentInputs, 'services'> & {
-      services: (IncidentInputs['services'][number] & { name: string | null })[] | null;
+      services:
+        | (IncidentInputs['services'][number] & {
+            name: string | null;
+            state: ServiceState;
+            expires: string | null;
+            limit: string;
+            used: string;
+            synced: string | null;
+          })[]
+        | null;
       routes: [PaymentGatewayProvider, string, string, string | null][] | null;
     };
     const gateways = (row.routes ?? [])
@@ -350,10 +388,32 @@ export class DrizzleSupportContextReader implements SupportContextReader {
           PAYMENT_GATEWAY_PROVIDERS.includes(g) && PAYMENT_GATEWAY_DESCRIPTORS[g].settlesVia === m,
       )
       .map(([provider, , code, order]) => ({ provider, code, order }));
-    const services = (row.services ?? []).map(({ name, ...s }) =>
-      name ? { ...s, selector: hashRequest({ tenantId, customerId, name }) } : s,
+    const services = (row.services ?? []).map(
+      ({ name, state, expires, limit, used, synced, ...s }) => {
+        const synchronised = synced === null ? null : new Date(synced);
+        const status = serviceDisplayStatus({
+          state,
+          expiresAt: expires === null ? null : new Date(expires),
+          trafficLimitBytes: BigInt(limit),
+          trafficUsedBytes: BigInt(used),
+          // An old reading proves nothing about now, so it can never say «تمام شده».
+          usageSyncedAt:
+            synchronised !== null &&
+            now.getTime() - synchronised.getTime() <= ACCOUNT_USAGE_MAX_AGE_MS &&
+            synchronised.getTime() <= now.getTime()
+              ? synchronised
+              : null,
+          now,
+        });
+        return {
+          ...s,
+          ...(name ? { selector: hashRequest({ tenantId, customerId, name }) } : {}),
+          ...(status === 'EXPIRED' || status === 'EXHAUSTED' ? { account: status } : {}),
+          ...(state === 'EXPIRED' ? { ended: true } : {}),
+        };
+      },
     );
-    return { incidents: row.incidents ?? [], services, gateways };
+    return { incidents: row.incidents ?? [], services, gateways, rules: row.rules ?? [] };
   }
 
   async serviceCardFacts(

@@ -436,6 +436,16 @@ import {
 } from './modules/platform/backup/infrastructure/workspace.js';
 import { OpsLogService } from './modules/platform/opslog/application/opslog.service.js';
 import { createIncidentMessages } from './modules/commerce/support-context/domain/incident-messages.js';
+import { OperationsAssistant } from './modules/control/support-ops/application/operations-assistant.js';
+import { AdminInterpretationService } from './modules/control/support-ops/application/admin-interpretation.service.js';
+import { IncidentCareService } from './modules/control/support-ops/application/incident-care.service.js';
+import { IncidentFollowupService } from './modules/control/support-ops/application/incident-followup.service.js';
+import { IncidentReminderService } from './modules/control/support-ops/application/incident-reminder.service.js';
+import { SupportOpsLoop } from './modules/control/support-ops/application/support-ops-loop.js';
+import { pausableSupportConfigs } from './modules/control/support-ops/application/pausable-configs.js';
+import { DrizzleIncidentCareRepository } from './modules/control/support-ops/infrastructure/drizzle-incident-care.repository.js';
+import { DrizzleSupportOpsRepository } from './modules/control/support-ops/infrastructure/drizzle-support-ops.repository.js';
+import { TelegramInterpretationDelivery } from './modules/control/support-ops/infrastructure/telegram-interpretation-delivery.js';
 import { IncidentAssistant } from './modules/platform/incidents/application/incident-assistant.js';
 import { IncidentService } from './modules/platform/incidents/application/incident.service.js';
 import { IncidentSchedulerLoop } from './modules/platform/incidents/application/incident-scheduler-loop.js';
@@ -1262,7 +1272,10 @@ import { GeminiAdapter } from './infrastructure/ai/gemini-adapter.js';
 import { AnthropicAdapter } from './infrastructure/ai/anthropic-adapter.js';
 import { ZaiAdapter } from './infrastructure/ai/zai-adapter.js';
 import { BusinessConversationService } from './modules/commerce/business-chats/application/business-conversation.service.js';
-import { BusinessOutboundService } from './modules/commerce/business-chats/application/business-outbound.service.js';
+import {
+  BusinessOutboundService,
+  FOLLOWUP_KEY_PREFIX,
+} from './modules/commerce/business-chats/application/business-outbound.service.js';
 import {
   BUSINESS_OUTBOUND_INTERVAL_MS,
   BusinessOutboundLoop,
@@ -2237,6 +2250,13 @@ export interface Container {
   readonly auditLog: AuditLogService;
   /** Phase E3: incidents and maintenance windows. */
   readonly incidentAssistant: IncidentAssistant;
+  /** Conversational support operations: one engine for Web Admin and private Telegram. */
+  readonly operationsAssistant: OperationsAssistant;
+  readonly supportOpsRepository: DrizzleSupportOpsRepository;
+  readonly adminInterpretations: AdminInterpretationService;
+  readonly adminInterpretationLoop: SupportOpsLoop;
+  readonly incidentFollowups: IncidentFollowupService;
+  readonly incidentReminders: IncidentReminderService;
   readonly incidents: IncidentService;
   /** Phase E3: starts scheduled maintenance windows. Started by the WORKER only. */
   readonly incidentSchedulerLoop: IncidentSchedulerLoop;
@@ -8583,7 +8603,29 @@ export function createContainer(
     ids,
     settings: settingsResolver,
   });
+  const supportOpsRepository = new DrizzleSupportOpsRepository(database.db);
+  const incidentCareRepository = new DrizzleIncidentCareRepository(database.db);
+  const incidentCare = new IncidentCareService(incidentCareRepository);
+  const incidentReminders = new IncidentReminderService({
+    repository: supportOpsRepository,
+    incidents: incidentService,
+    incidentRepository,
+    guard,
+    uow,
+    audit,
+    opsLog,
+    sessions,
+    scopeActivity: tenants,
+    settings: settingsResolver,
+    clock,
+    ids,
+  });
   const incidentSchedulerLoop = new IncidentSchedulerLoop(incidentService, {
+    after: async (scope) => {
+      await incidentReminders.remindDue(scope);
+      await incidentFollowups.pass(scope);
+      await uow.run(scope, (tx) => supportOpsRepository.purge(scope, clock.now(), tx));
+    },
     scope: tenantFanOut.pass('incident-scheduler', { budgetMs: INCIDENT_SCHEDULER_INTERVAL_MS }),
     intervalMs: INCIDENT_SCHEDULER_INTERVAL_MS,
     now: () => clock.now().getTime(),
@@ -9838,6 +9880,8 @@ export function createContainer(
     () => ids.uuid(),
   );
   const supportAiConfigs = new DrizzleSupportAiConfigRepository(database.db);
+  /** What the automatic paths read: a store that paused its automation is not in AUTO mode. */
+  const liveSupportConfigs = pausableSupportConfigs(supportAiConfigs, settingsResolver);
   const supportAiRuns = new DrizzleSupportAiRunRecorder(database.db);
   const supportAiConditions = new DrizzleOperationalConditionReader(database.db);
   const supportAiSlots = new DrizzleSupportAiSlotRepository(database.db);
@@ -9975,7 +10019,7 @@ export function createContainer(
    * job row); the escalation runs inside every handoff's transaction (record, ticket, signal).
    */
   const supportAutoEnqueuer = new SupportAutoEnqueuer({
-    configs: supportAiConfigs,
+    configs: liveSupportConfigs,
     jobs: supportAiJobs,
     ids,
     dispatch: {
@@ -10146,11 +10190,12 @@ export function createContainer(
     logger,
   });
   const supportAutoReply = new SupportAutoReplyService({
+    care: incidentCare,
     troubleshooting: troubleshootingObserver,
     reviewedImages: supportImageReview,
     imageNotes: new DrizzleSupportAiImageNoteRepository(),
     jobs: supportAiJobs,
-    configs: supportAiConfigs,
+    configs: liveSupportConfigs,
     chain: supportAiChain,
     ids,
     context: supportContextSource,
@@ -10194,11 +10239,12 @@ export function createContainer(
     settings: settingsResolver,
   });
   const supportTicketAi = new SupportTicketAiService({
+    care: incidentCare,
     troubleshooting: troubleshootingObserver,
     reviewedImages: supportImageReview,
     imageNotes: supportTicketImageNotes,
     tickets: supportAiTickets,
-    configs: supportAiConfigs,
+    configs: liveSupportConfigs,
     chain: supportAiChain,
     context: supportContextSource,
     facts: supportContextReader,
@@ -10228,11 +10274,15 @@ export function createContainer(
   });
   ticketAiRef.current = new SupportTicketAiTrigger({
     settings: settingsResolver,
-    configs: supportAiConfigs,
+    configs: liveSupportConfigs,
     tickets: supportAiTickets,
     resume: ticketAiResume,
     ids,
     clock,
+    followupStillCurrent: (scope, recipientId, tx) =>
+      incidentFollowups.dispatchStillCurrent(scope, recipientId, tx),
+    intakeStillOpen: (scope, ticketMessageId, tx) =>
+      incidentCareRepository.intakeStillOpen(scope, { ticketMessageId }, tx),
     queuedIncidentsStillCurrent: (scope, stored, customerId, tx) =>
       supportContext.queuedIncidentsStillCurrent(scope, stored, customerId, tx),
     queuedKnowledgeStillCurrent: (scope, versions, tx) =>
@@ -10370,6 +10420,117 @@ export function createContainer(
     now: () => clock.now(),
     logger,
   });
+  const incidentFollowups = new IncidentFollowupService({
+    repository: incidentCareRepository,
+    ops: supportOpsRepository,
+    incidents: incidentRepository,
+    settings: settingsResolver,
+    defaultText: () => translator.translate('bot.support.ai_incident_followup'),
+    stopLine: () => translator.translate('bot.support.ai_incident_optout'),
+    channels: {
+      send: async (scope, input, tx) => {
+        if (input.channel === 'TICKET') {
+          const posted = await ticketService.postAiReply(
+            scope,
+            {
+              ticketId: input.threadId,
+              customerId: input.customerId,
+              body: input.text,
+              jobId: input.recipientId,
+              now: input.now,
+              purpose: 'INCIDENT_FOLLOWUP',
+            },
+            tx,
+          );
+          return posted.outcome === 'POSTED' ? { ticketMessageId: posted.message.id } : null;
+        }
+        const conversation = await businessConversationRepository.lockById(
+          scope,
+          input.threadId,
+          tx,
+        );
+        if (conversation?.customerId !== input.customerId) return null;
+        const sent = await businessConversations.enqueueAutoSend(
+          scope,
+          {
+            conversationId: input.threadId,
+            controlEpoch: conversation.controlEpoch,
+            text: input.text,
+            idempotencyKey: FOLLOWUP_KEY_PREFIX + input.recipientId,
+            now: input.now,
+          },
+          tx,
+        );
+        return 'refused' in sent ? null : { outboundId: sent.row.id };
+      },
+      automation: async (scope, tx) => {
+        const { config: ai } = await liveSupportConfigs.get(scope, tx);
+        const ticketsOn = await settingsResolver.valueOf<boolean>(
+          scope,
+          'support.ai.tickets_enabled',
+          tx,
+        );
+        const automatic = ai.mode === 'AUTO_REPLY_SAFE';
+        return { BUSINESS: automatic, TICKET: automatic && ticketsOn };
+      },
+    },
+    guard,
+    uow,
+    audit,
+    opsLog,
+    sessions,
+    scopeActivity: tenants,
+    clock,
+    ids,
+  });
+  const adminInterpretations: AdminInterpretationService = new AdminInterpretationService({
+    repository: supportOpsRepository,
+    settings: settingsResolver,
+    configs: supportAiConfigs,
+    runs: supportAiRuns,
+    chain: () => supportAiChain,
+    assistant: () => operationsAssistant,
+    stores: incidentRepository,
+    delivery: new TelegramInterpretationDelivery(customerMessenger),
+    uow,
+    scopeActivity: tenants,
+    clock,
+    ids,
+    logger,
+  });
+  const operationsAssistant = new OperationsAssistant({
+    repository: supportOpsRepository,
+    incidentRepository,
+    incidents: incidentService,
+    reminders: incidentReminders,
+    followups: incidentFollowups,
+    knowledge: supportKnowledge,
+    incidentMessages,
+    settings: settingsResolver,
+    settingsService,
+    interpreter: adminInterpretations,
+    guard,
+    uow,
+    audit,
+    opsLog,
+    sessions,
+    scopeActivity: tenants,
+    clock,
+    ids,
+  });
+  const adminInterpretationLoop = new SupportOpsLoop(
+    'support-admin-interpretation',
+    (scope) => adminInterpretations.pass(scope),
+    {
+      scope: tenantFanOut.pass('support-admin-interpretation', {
+        budgetMs: ASSISTANT_INTERVAL_MS,
+        rotateInstallation: true,
+      }),
+      intervalMs: ASSISTANT_INTERVAL_MS,
+      now: () => clock.now().getTime(),
+      logger,
+    },
+  );
   const supportAssistantWatchLoop = new SupportAssistantWatchLoop(
     new SupportAssistantWatch({
       jobs: supportAiJobs,
@@ -10435,6 +10596,12 @@ export function createContainer(
         }
         const financeRejected = { financeRejected: true } as const;
         if (isSystemContext(scope)) return financeRejected;
+        if (row.idempotencyKey.startsWith(FOLLOWUP_KEY_PREFIX))
+          return incidentFollowups.dispatchStillCurrent(
+            scope,
+            row.idempotencyKey.slice(FOLLOWUP_KEY_PREFIX.length),
+            tx,
+          );
         const jobId = row.idempotencyKey.match(
           /^support-ai:auto(?:-followup)?:([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/iu,
         )?.[1];
@@ -10554,7 +10721,13 @@ export function createContainer(
           dispatch.paymentDispatchProof,
           dispatch.paymentDispatchSqlNull,
         );
-        if (proof.kind === 'LEGACY') return true;
+        if (proof.kind === 'LEGACY')
+          // An overdue-incident notice is sent only while that incident is still unconfirmed.
+          return incidentCareRepository.intakeStillOpen(
+            scope,
+            { conversationId: row.conversationId },
+            tx,
+          );
         return (
           proof.kind === 'PRESENT' &&
           ((proof.proof.kind === 'VERIFIED_HANDOFF' &&
@@ -12943,7 +13116,8 @@ export function createContainer(
       receiptRejects: receiptRejectCaptureService,
       customerBlocks: customerBlockCaptureService,
       telegramAdmins,
-      incidentAssistant,
+      incidentAssistant: operationsAssistant,
+      adminInterpretations,
       // The customer UX completion's seams. Each re-reads its facts on the tap.
       captures: customerCaptureService,
       topup: walletTopupFlow,
@@ -13200,6 +13374,12 @@ export function createContainer(
     notificationCenter,
     auditLog: auditLogService,
     incidentAssistant,
+    operationsAssistant,
+    supportOpsRepository,
+    adminInterpretations,
+    adminInterpretationLoop,
+    incidentFollowups,
+    incidentReminders,
     incidents: incidentService,
     incidentSchedulerLoop,
     monitorProfileService,

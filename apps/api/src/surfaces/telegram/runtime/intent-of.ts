@@ -1192,12 +1192,19 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
       return { intent: 'ADMIN_ASSISTANT', targetId: null, callbackQueryId: id };
     if (
       data.startsWith(ADMIN_ASSISTANT_CALLBACKS.confirm) ||
-      data.startsWith(ADMIN_ASSISTANT_CALLBACKS.choose)
+      data.startsWith(ADMIN_ASSISTANT_CALLBACKS.choose) ||
+      data.startsWith(ADMIN_ASSISTANT_CALLBACKS.cancel)
     ) {
       const command = callbackCommand('ADMIN_ASSISTANT', data.slice(data.lastIndexOf(':') + 1), id);
       return {
         ...command,
-        args: [data.startsWith(ADMIN_ASSISTANT_CALLBACKS.choose) ? 'choose' : 'confirm'],
+        args: [
+          data.startsWith(ADMIN_ASSISTANT_CALLBACKS.choose)
+            ? 'choose'
+            : data.startsWith(ADMIN_ASSISTANT_CALLBACKS.cancel)
+              ? 'cancel'
+              : 'confirm',
+        ],
       };
     }
     if (data === ADMIN_PANEL_CALLBACK_PREFIX) {

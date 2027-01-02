@@ -62,6 +62,12 @@ export interface SupportContextReader {
   ): Promise<boolean>;
 
   /** A bounded read of the current service and payment audience, never the broadcast audience. */
+  /** Confirmed support instructions in force now. */
+  activeRules?(
+    scope: TenantContext,
+    now: Date,
+    tx?: unknown,
+  ): Promise<readonly import('../domain/instruction-rules.js').ActiveRule[]>;
   incidentEvidence?(
     scope: TenantContext,
     customerId: UserId,

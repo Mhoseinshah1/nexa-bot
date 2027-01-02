@@ -1,3 +1,8 @@
+import type { SupportCare } from '../../../commerce/support-context/application/support-context.builder.js';
+import type {
+  IncidentCareService,
+  ThreadRef,
+} from '../../support-ops/application/incident-care.service.js';
 import { type SubscriptionServiceProof } from '../domain/payment-dispatch-proof.js';
 import {
   assistantDispatchCanWrite,
@@ -46,6 +51,7 @@ import {
   type IdGenerator,
   type Logger,
   type ScopeContext,
+  type TenantContext,
   type SupportAiAutoOutcome,
   type SupportAiBudgetHandoffReason,
   type SupportAiDecision,
@@ -435,7 +441,27 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
   }
 }
 
+/** Text the server owns: a confirmed question, or the answer to a contact preference. */
+export function confirmedDecision(
+  text: string,
+  decision: 'REPLY' | 'ASK_CLARIFYING_QUESTION' = 'ASK_CLARIFYING_QUESTION',
+): SupportAiDecision {
+  return {
+    decision,
+    replyText: text,
+    topic: 'CONNECTION_TROUBLESHOOTING',
+    confidence: 'HIGH',
+    factRefs: [],
+    knowledgeRefs: [],
+    ticketAction: 'NONE',
+    summary: 'متن تأییدشدهٔ مدیر',
+    intent: 'پیگیری وضعیت',
+  };
+}
+
 export interface SupportAutoReplyServiceDeps {
+  /** Records who an incident reached and hands an overdue one to staff. */
+  readonly care?: IncidentCareService;
   readonly imageNotes?: Pick<
     DrizzleSupportAiImageNoteRepository,
     'record' | 'readReusable' | 'sourceIsCurrent' | 'reserveTransfer'
@@ -512,7 +538,19 @@ export interface SupportAutoReplyServiceDeps {
 }
 
 /** Phase 4 PR-3: what a handoff carries beyond the verdict. */
+/** An instruction the finished text broke. The model is told once; then a person answers. */
+export const RULE_REGENERATE_NOTE =
+  'Your previous answer was refused and NOT sent: it broke a MUST line of the store instructions. Write the reply again without what that line forbids, or choose HANDOFF.';
+/** What staff read when an overdue incident hands a conversation over. */
+export const OVERDUE_HANDOFF_SUMMARY =
+  'گزارش مشتری با اختلالی تطبیق دارد که موعد بازبینی‌اش گذشته و وضعیت فعلی آن تأیید نشده است.';
+
 interface HandoffExtra {
+  /** An overdue incident: one cautious notice per conversation, recorded with the handoff. */
+  readonly overdue?: {
+    notice(tx: TransactionScope): Promise<string | null>;
+    record(tx: TransactionScope, now: Date): Promise<void>;
+  };
   readonly diagnosis?: TroubleshootingDispatchProof;
   readonly budgetHandoffReason?: SupportAiBudgetHandoffReason | null;
   readonly imageEvidenceStillCurrent?: (tx: TransactionScope) => Promise<boolean>;
@@ -651,6 +689,23 @@ export class SupportAutoReplyService {
     // (disabled, or without the `can_reply` right) drops the job BEFORE the transcript goes to a
     // provider — the same `dropped_connection` the enqueue would reach after the call. The
     // enqueue still checks again, under the conversation's lock.
+    const care = context.care;
+    const thread =
+      conversation.customerId === null || isSystemContext(scope)
+        ? null
+        : {
+            scope,
+            channel: 'BUSINESS' as const,
+            threadId: conversation.id,
+            customerId: conversation.customerId,
+          };
+    if (
+      care?.overdue &&
+      thread !== null &&
+      trigger !== null &&
+      !isReadOnlyPaymentStatusQuestion(trigger.text)
+    )
+      return this.handOffOverdue(scope, job, care.overdue, thread, transcript);
     if (!(await this.deps.control.autoSendPossible(scope, conversation.id))) {
       return this.drop(scope, job, 'dropped_connection');
     }
@@ -850,7 +905,76 @@ export class SupportAutoReplyService {
           business: { telegramId: trigger.telegramMessageId, version: trigger.contentVersion },
         })) ?? null;
     }
+    if (thread !== null && trigger?.kind === 'TEXT' && trigger.text !== null && this.deps.care) {
+      const heard = this.deps.care;
+      const { scope: owner, ...ref } = thread;
+      const words = trigger.text;
+      const outcome = await this.deps.uow.run(scope, async (tx) =>
+        (await this.deps.scopeActivity.scopeIsActive(scope, tx))
+          ? heard.heard(owner, ref, words, this.deps.clock.now(), tx)
+          : null,
+      );
+      if (outcome === 'OPT_OUT') {
+        const text = await this.render(scope, 'bot.support.ai_incident_optout_done');
+        if (text !== null)
+          return this.enqueue(
+            scope,
+            job,
+            confirmedDecision(text, 'REPLY'),
+            null,
+            { knownAliases: new Set(), knownKnowledgeAliases: new Set() },
+            since,
+          );
+      }
+    }
+    // The subscription's own state first: an expired service is never answered with an outage.
+    if (care?.account && trigger?.kind === 'TEXT' && !asksPaymentStatus) {
+      const prepared = await this.preparer.prepareTroubleshootingReply(
+        scope,
+        care.account,
+        botUsernameOf(botLink),
+        false,
+      );
+      const message =
+        prepared === null
+          ? null
+          : await this.composeMessage(scope, tools, {
+              reply: prepared.decision.replyText,
+              extra: null,
+              actionButton: prepared.button,
+              feedback: false,
+            });
+      if (prepared === null || message === 'TOO_LONG')
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+          null,
+          null,
+        );
+      return this.enqueue(
+        scope,
+        job,
+        prepared.decision,
+        null,
+        { knownAliases: new Set(), knownKnowledgeAliases: new Set() },
+        since,
+        undefined,
+        [],
+        { link: null, citedLabels: [], ...(message === null ? {} : { message }) },
+      );
+    }
     if (context.incidentReply && trigger?.kind === 'TEXT' && !asksPaymentStatus) {
+      const notice = care?.notice;
+      if (notice && thread !== null && this.deps.care) {
+        const recorder = this.deps.care;
+        const { scope: owner, ...ref } = thread;
+        job = {
+          ...job,
+          notePosted: (tx, outboundId, at) =>
+            recorder.noteReply(owner, notice, ref, { outboundId }, at, tx),
+        };
+      }
       const decision = await this.preparer.prepareIncidentReply(
         scope,
         context.incidentReply,
@@ -926,6 +1050,24 @@ export class SupportAutoReplyService {
         },
       );
     }
+    // A confirmed «اول بپرس» rule asks its one question, once, and only when nothing answers it.
+    const first =
+      trigger?.kind === 'TEXT' && !asksPaymentStatus
+        ? (care?.askFirst(
+            transcript.flatMap((line) =>
+              line.origin === 'INBOUND' || line.text === null ? [] : [line.text],
+            ),
+          ) ?? null)
+        : null;
+    if (first !== null)
+      return this.enqueue(
+        scope,
+        job,
+        confirmedDecision(first.body),
+        null,
+        { knownAliases: new Set(), knownKnowledgeAliases: new Set() },
+        since,
+      );
     if (diagnosis !== null && tools.actions) {
       if (diagnosis.replyKind === 'ACCOUNT_UNVERIFIED') {
         return this.handOff(
@@ -1319,6 +1461,7 @@ export class SupportAutoReplyService {
             actionsEnabled: tools.actions,
             statedFollowUp: followUp === 'STATED',
             readOnlyRefund,
+            ...(care?.briefing.length ? { instructions: care.briefing } : {}),
           }),
           messages: turns,
           jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
@@ -1601,12 +1744,16 @@ export class SupportAutoReplyService {
           since,
         ),
       );
-      const refused = !policy.ok ? failVerdict('output_policy', 'OUTPUT_POLICY') : repeated;
+      const broken = care?.violates(decision.replyText + '\n' + (tool?.extra ?? '')) === true;
+      const refused =
+        !policy.ok || broken ? failVerdict('output_policy', 'OUTPUT_POLICY') : repeated;
       if (!refused.pass) {
         if (attempt === 0) {
-          regenerateNote = policy.ok
-            ? REPEATED_ADVICE_REGENERATE_NOTE
-            : outputPolicyRegenerationNote(policy.violation);
+          regenerateNote = broken
+            ? RULE_REGENERATE_NOTE
+            : policy.ok
+              ? REPEATED_ADVICE_REGENERATE_NOTE
+              : outputPolicyRegenerationNote(policy.violation);
           continue;
         }
         return handOffAnswer(refused);
@@ -2298,6 +2445,7 @@ export class SupportAutoReplyService {
         tx,
       );
       if (!ok) throw new JobGone();
+      await job.notePosted?.(tx, queued.row.id, now);
       if (config.visionEnabled) await extra.recordViewedNotes?.(now, tx);
       if (linkSent !== null && conversation !== null) {
         await this.recordLinkSent(scope, job, conversation, linkSent.username, tx);
@@ -3655,6 +3803,59 @@ export class SupportAutoReplyService {
    * Hands the conversation to a person — but only the conversation this job was about: if a
    * person already intervened (the epoch moved) the job is dropped, because the person holds it.
    */
+  /**
+   * An open incident nobody has confirmed since its review time. The conversation goes to a
+   * person now, whatever the customer answers later; they read one cautious sentence and the
+   * details staff still need. The handoff locks the AI, so the question travels with it.
+   */
+  private async handOffOverdue(
+    scope: ScopeContext,
+    job: SupportAiJobRecord,
+    overdue: NonNullable<SupportCare['overdue']>,
+    thread: ThreadRef & { readonly scope: TenantContext },
+    transcript: readonly { readonly origin: string; readonly text: string | null }[],
+  ): Promise<AutoJobResult> {
+    const care = this.deps.care;
+    const { scope: owner, ...ref } = thread;
+    const question = care?.intakeQuestion(overdue.missing) ?? null;
+    const [notice, ask] = overdue.payment
+      ? [null, null]
+      : await Promise.all([
+          this.render(scope, 'bot.support.ai_incident_overdue'),
+          question === null ? Promise.resolve(null) : this.render(scope, question),
+        ]);
+    const asked = transcript.some(
+      (l) => l.origin !== 'INBOUND' && ask !== null && l.text?.includes(ask),
+    );
+    return this.handOff(
+      scope,
+      job,
+      failVerdict('account_review', 'INSUFFICIENT_GROUNDING'),
+      null,
+      null,
+      undefined,
+      null,
+      {
+        kind: 'HARD',
+        summary: OVERDUE_HANDOFF_SUMMARY,
+        ...(care === undefined
+          ? {}
+          : {
+              overdue: {
+                notice: async (tx) =>
+                  notice !== null &&
+                  (await care.firstIntake(owner, overdue.incidentId, ref, tx)) &&
+                  // Confirmed, resolved or edited while this was being written: say nothing stale.
+                  (await job.recheckEvidence?.(tx)) !== false
+                    ? [notice, ...(ask === null || asked ? [] : [ask])].join(' ')
+                    : null,
+                record: (tx, now) => care.noteOverdue(owner, overdue, ref, null, now, tx),
+              },
+            }),
+      },
+    );
+  }
+
   private async handOff(
     scope: ScopeContext,
     job: SupportAiJobRecord,
@@ -3742,6 +3943,7 @@ export class SupportAutoReplyService {
       return this.finish(scope, job, 'dropped_state', now, tx, { decision, produced });
     }
     {
+      const overdueNotice = (await extra.overdue?.notice(tx)) ?? null;
       await this.deps.control.handOff(scope, conversation.id, failed.reason, now, tx, {
         // Phase 4 PR-3: check-before-handoff's Persian summary wins over the model's.
         summary:
@@ -3753,6 +3955,7 @@ export class SupportAutoReplyService {
         intent: decision === null || decision.intent.trim() === '' ? null : decision.intent,
         ...(extra.kind === undefined ? {} : { kind: extra.kind }),
         ...(extra.notice === undefined ? {} : { notice: extra.notice }),
+        ...(overdueNotice === null ? {} : { notice: { body: overdueNotice, buttons: null } }),
         ...(extra.excludePriorDecision === true ? { excludePriorDecision: true } : {}),
       });
       const ok = await this.deps.jobs.finishAuto(
@@ -3778,6 +3981,7 @@ export class SupportAutoReplyService {
       );
       // Replaced by a newer message meanwhile: roll the handoff back with it.
       if (!ok) throw new JobGone();
+      await extra.overdue?.record(tx, now);
       return failed.outcome;
     }
   }

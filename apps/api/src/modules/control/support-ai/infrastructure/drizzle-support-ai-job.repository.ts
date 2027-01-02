@@ -66,6 +66,8 @@ export interface SupportAiJobRecord {
   readonly incidentSnapshot?: unknown;
   /** Local generation closure. Never serialized or taken from a request. */
   readonly recheckEvidence?: (tx: TransactionScope) => Promise<boolean>;
+  /** Records which incident this reply spoke about, in the reply's own transaction. */
+  readonly notePosted?: (tx: TransactionScope, messageId: string, now: Date) => Promise<void>;
   readonly id: string;
   readonly kind: SupportAiJobKind;
   readonly conversationId: string;

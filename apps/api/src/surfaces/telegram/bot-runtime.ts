@@ -1099,6 +1099,8 @@ export class BotRuntime {
      * Telegram id, so the next tap on it — or the decision taken on it — edits it in place.
      */
     const sentAsFile = reply.media !== undefined && !wentAsText;
+    if (sent.outcome === 'DELIVERED' && sent.messageId !== undefined)
+      await reply.onDelivered?.(sent.messageId).catch(() => undefined);
     if (state !== undefined && sent.outcome === 'DELIVERED' && sent.messageId !== undefined) {
       const ref = {
         // A receipt goes out from the bot that RECEIVED it, and its taps come back there.
@@ -1843,6 +1845,13 @@ export class BotRuntime {
           ? null
           : await adminFlow.adminCaptureText(this, scope, actor, text, input);
       if (amount !== null) return amount;
+      // An administrator inside the private assistant writes plain sentences to it. Anyone
+      // else, and an administrator whose session ended, falls through untouched.
+      const assisted =
+        text === undefined
+          ? null
+          : await adminFlow.assistantModeTurn(this, scope, actor, text, input);
+      if (assisted !== null) return assisted;
       /*
        * The customer's own text window next (customer UX completion §N): an amount, a
        * search term or a note, whichever prompt they saw last. A window that is not

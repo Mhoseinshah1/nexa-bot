@@ -44,7 +44,8 @@ async function main(): Promise<void> {
       } catch {
         return false;
       }
-      return container.assistantLoop.isFresh(container.clock.now().getTime());
+      const at = container.clock.now().getTime();
+      return container.assistantLoop.isFresh(at) && container.adminInterpretationLoop.isFresh(at);
     },
   });
 
@@ -56,7 +57,10 @@ async function main(): Promise<void> {
     close: async () => {
       heartbeat.stop();
       // A clean stop is an operator's, not a crash: it must not count towards a storm.
-      const draining = container.assistantLoop.stop();
+      const draining = Promise.all([
+        container.assistantLoop.stop(),
+        container.adminInterpretationLoop.stop(),
+      ]);
       try {
         await restartWatch.stop();
       } finally {
@@ -70,6 +74,7 @@ async function main(): Promise<void> {
   process.on('SIGINT', () => void shutdown('SIGINT'));
 
   container.assistantLoop.start();
+  container.adminInterpretationLoop.start();
   container.logger.info({ env: config.NODE_ENV }, 'assistant running');
 }
 

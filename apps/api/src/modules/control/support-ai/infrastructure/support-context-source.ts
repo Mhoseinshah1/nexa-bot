@@ -64,6 +64,7 @@ export class TbSupportContextSource implements SupportContextSource {
       protectedValues,
       incidentSnapshot,
       incidentReply,
+      care,
       knowledgeStillCurrent,
       knowledgeVersions,
       knowledgeArticleRevisions,
@@ -97,6 +98,7 @@ export class TbSupportContextSource implements SupportContextSource {
     return {
       json: JSON.stringify(payload),
       ...(incidentSnapshot ? { incidentSnapshot } : {}),
+      ...(care ? { care } : {}),
       ...(notice
         ? {
             incidentReply: notice,

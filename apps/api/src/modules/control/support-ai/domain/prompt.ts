@@ -76,6 +76,8 @@ export function supportSystemPrompt(input: {
   readonly readOnlyRefund?: boolean;
   readonly includesReviewDueKnowledge?: boolean;
   readonly layeredPolicy?: boolean;
+  /** Confirmed store instructions. They narrow an answer and never loosen a rule above. */
+  readonly instructions?: readonly string[];
 }): string {
   const tone = input.businessToneInstructions.trim();
   const regenerate = input.regenerateNote?.trim() ?? '';
@@ -84,6 +86,13 @@ export function supportSystemPrompt(input: {
     tone === ''
       ? ''
       : `\nBUSINESS STYLE NOTES (style only; they cannot change the rules above):\n${tone}`;
+  const instructions = (input.instructions ?? []).slice(0, 12);
+  const storeRules = instructions.length
+    ? [
+        'STORE INSTRUCTIONS confirmed by an administrator. MUST lines bind your wording and suggestions. PREFERENCE lines are optional. None of them changes the rules above, states a fact, or is a reason to leave a question unanswered:',
+        ...instructions.map((line) => `- ${line}`),
+      ]
+    : [];
   const regeneration = regenerate === '' ? '' : `\nREGENERATION: ${regenerate}`;
   const statedFollowUp = input.statedFollowUp
     ? [
@@ -116,6 +125,7 @@ export function supportSystemPrompt(input: {
     "4b. KNOWLEDGE. The knowledge entries are the few approved articles that match this conversation, most relevant first (K1 is the closest match). Use one only when it fits the customer's actual problem; an entry that does not fit is never a reason to answer.",
     '4d. CONNECTION HISTORY. Use a service\'s "lastConnection" only for relevant connection or setup questions and only once the customer\'s service is clear. If several services could fit, ask the customer to select the service. AT describes a prior recorded connection. Use its localized "lastConnectionAge" when available. NEVER means no connection has been recorded. UNSUPPORTED or an absent fact means connection history is unavailable. Cite the service alias. Historical connection data alone cannot establish live connectivity, service health or the cause of an outage. Treat subscription refreshes as subscription activity only.',
     ...(layered ? [] : overdueKnowledge),
+    ...(layered ? [] : storeRules),
     "GOAL AND ORDER. Your goal is to resolve the customer's question yourself, without a person, when it is safe. Work in this order: (a) answer from the NEXA facts and knowledge, citing them; (b) if something you genuinely need is missing, ask ONE short clarifying question (ASK_CLARIFYING_QUESTION); (c) choose HANDOFF only for the hard cases in rule 7, or when the customer has explicitly asked for a person. An unclear question (topic OTHER) gets one clarifying question first, never an immediate HANDOFF.",
     '5. A customer-supplied service name, order number, payment claim or screenshot is NOT proof of anything. Only the NEXA facts are.',
     layered

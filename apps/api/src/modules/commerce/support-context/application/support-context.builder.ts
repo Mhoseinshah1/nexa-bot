@@ -1,6 +1,17 @@
 import type { IncidentMessages } from '../domain/incident-messages.js';
 import type { SupportAiDecision } from '@nexa/contracts';
 import type { SupportIncidentFact } from './ports.js';
+import {
+  allowedByRules,
+  errorTextIn,
+  firstQuestion,
+  ruleApplies,
+  ruleBriefing,
+  sayLines,
+  violatedRule,
+  type ActiveRule,
+  type RuleSubject,
+} from '../domain/instruction-rules.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import {
   incidentDecision,
@@ -136,6 +147,7 @@ export interface SupportContextBuild {
   /** Recheck the knowledge actually sent, with locks when in the final reply transaction. */
   readonly incidentSnapshot?: IncidentSnapshot;
   readonly incidentReply?: SupportAiDecision;
+  readonly care?: SupportCare;
   readonly knowledgeStillCurrent?: (tx?: unknown) => Promise<boolean>;
   readonly knowledgeVersions?: readonly KnowledgeVersion[];
   readonly knowledgeArticleRevisions?: readonly (SupportKnowledgeRevisionRef | null)[];
@@ -152,6 +164,30 @@ export interface SupportContextBuild {
     /** Phase 4 PR-3: `C…` → product id, for a BUY deep link into the plan's category. */
     readonly catalogue: ReadonlyMap<string, string>;
   };
+}
+
+/** What confirmed records decide before any model is asked. */
+export interface SupportCare {
+  /** The matched subscription does not serve for its own reason. */
+  readonly account: 'EXPIRED' | 'EXHAUSTED' | null;
+  /** An open incident past its review time: this matter goes to a person now. */
+  readonly overdue: {
+    readonly incidentId: string;
+    readonly version: number;
+    readonly payment: boolean;
+    /** What staff still need and the customer has not said. */
+    readonly missing: readonly ('APP' | 'ERROR' | 'NETWORK')[];
+  } | null;
+  /** The incident the reply speaks about, for recording who was told. */
+  readonly notice: {
+    readonly incidentId: string;
+    readonly version: number;
+    readonly resolved: boolean;
+  } | null;
+  readonly rules: readonly string[];
+  readonly briefing: readonly string[];
+  askFirst(ownLines: readonly string[]): ActiveRule | null;
+  violates(reply: string): boolean;
 }
 
 /**
@@ -222,13 +258,30 @@ export class SupportContextBuilder {
     ]);
     // By position, after the selection: `K1` is the most relevant entry the model reads. The
     // byte budget drops from the tail, so a surviving entry keeps its alias.
-    const knowledge = selected.entries.map((entry, index): SupportContextKnowledge => ({
-      alias: aliasFor('K', index),
-      ...entry,
-    }));
+    const said =
+      (options.question ?? '') +
+      '\n' +
+      (typeof options.query === 'string'
+        ? options.query
+        : (options.query ?? []).map((part) => part.text).join('\n'));
+    // A rule is applied to what may be read before it is applied to what may be said.
+    const permitted = (rules: readonly ActiveRule[]) => {
+      const kept = selected.entries.flatMap((entry, index) =>
+        allowedByRules(entry, rules, said) ? [index] : [],
+      );
+      return {
+        knowledge: kept.map((at, index): SupportContextKnowledge => ({
+          alias: aliasFor('K', index),
+          ...selected.entries[at]!,
+        })),
+        versions: kept.map((at) => selected.versions[at] ?? null),
+      };
+    };
     const supportAccounts = boundedSupportAccounts(accounts);
 
     if (customer === null) {
+      const rules = (await this.deps.reader.activeRules?.(scope, now)) ?? [];
+      const { knowledge, versions } = permitted(rules);
       const catalogue = await this.catalogueFor(scope, null, [], now);
       return this.finish(
         {
@@ -257,14 +310,12 @@ export class SupportContextBuilder {
         },
         selected.available,
         scope,
-        selected.versions,
+        versions,
         options.assist === true,
         [],
         {
-          snapshot: {
-            customerId: null,
-            digest: hashRequest({ tenant: scope.tenantId, customerId: null }),
-          },
+          snapshot: this.publicSnapshot(scope, rules),
+          care: careOf({ rules, subject: { text: said, services: [] } }),
         },
       );
     }
@@ -294,6 +345,7 @@ export class SupportContextBuilder {
       // L4: over ALL of the customer's services, not the page shown — the recent ones only.
       this.deps.reader.anyUnreconciledService(scope, customer.id, reviewSince),
     ]);
+    const { knowledge, versions } = permitted(evidence.rules);
     const [cards, catalogue, presentation] = await Promise.all([
       services.length === 0
         ? Promise.resolve([] as readonly SupportServiceCardFact[])
@@ -357,7 +409,7 @@ export class SupportContextBuilder {
       },
       selected.available,
       scope,
-      selected.versions,
+      versions,
       options.assist === true,
       redactionValues(customer, services, payments.protectedValues?.()),
       evidence,
@@ -501,7 +553,7 @@ export class SupportContextBuilder {
     versions: readonly (SelectedKnowledgeVersion | null)[],
     assist: boolean,
     protectedValues: readonly string[] = [],
-    evidence?: { snapshot?: IncidentSnapshot; reply?: SupportAiDecision },
+    evidence?: { snapshot?: IncidentSnapshot; reply?: SupportAiDecision; care?: SupportCare },
   ): SupportContextBuild {
     // Strict: a key outside the allowlist, or a value outside its bound, fails HERE.
     const parsed = supportContextPayloadSchema.parse(fitPayload(payload));
@@ -525,6 +577,7 @@ export class SupportContextBuilder {
       payload: parsed,
       ...(evidence?.snapshot ? { incidentSnapshot: evidence.snapshot } : {}),
       ...(evidence?.reply ? { incidentReply: evidence.reply } : {}),
+      ...(evidence?.care ? { care: evidence.care } : {}),
       knowledgeAvailable,
       ...(protectedValues.length === 0 ? {} : { protectedValues: () => protectedValues }),
       ...(verifiedVersions.success ? { knowledgeVersions: verifiedVersions.data } : {}),
@@ -563,11 +616,14 @@ export class SupportContextBuilder {
     question: string,
   ): Promise<{
     incidents: readonly SupportIncidentFact[];
+    rules: readonly ActiveRule[];
     snapshot?: IncidentSnapshot;
     reply?: SupportAiDecision;
+    care?: SupportCare;
   }> {
     if (!this.deps.reader.incidentEvidence)
       return {
+        rules: [],
         incidents: await this.deps.reader.activeIncidentNotices(
           scope,
           customerId,
@@ -579,14 +635,26 @@ export class SupportContextBuilder {
       hashRequest({ tenantId: scope.tenantId, customerId, name }),
     );
     const selection = relevantIncidents(input, filter, now, SUPPORT_CONTEXT_LIMITS.incidents);
-    const reply = incidentDecision(this.incidentMessages, selection, question);
+    const rules = input.rules ?? [];
+    const subject: RuleSubject = { text: question, services: input.services };
+    const current = selection.facts[0];
+    const linked =
+      current && !current.resolved && !selection.isPayment
+        ? rules.filter((r) => r.kind === 'SAY' && r.incidentId === current.id)
+        : [];
+    const lines = [...new Set([...linked.map((r) => r.body), ...sayLines(rules, subject)])].filter(
+      (line) => !unsafeIncidentText(line) && !current?.message.includes(line),
+    );
+    const reply = incidentDecision(this.incidentMessages, selection, question, lines.slice(0, 3));
     const safe =
       reply &&
       !detectSensitive(reply.replyText).length &&
       (selection.facts[0]?.resolved != null || !unsafeIncidentText(reply.replyText));
     return {
-      snapshot: this.snapshot(scope, customerId, filter, selection),
+      rules,
+      snapshot: this.snapshot(scope, customerId, filter, selection, rules),
       ...(safe ? { reply } : {}),
+      care: careOf({ rules, subject, selection }),
       incidents: selection.facts
         .filter(
           (i) =>
@@ -610,20 +678,35 @@ export class SupportContextBuilder {
     customerId: UserId,
     filter: IncidentFilter,
     selection: ReturnType<typeof relevantIncidents>,
+    rules: readonly ActiveRule[] = [],
   ): IncidentSnapshot {
     return {
       customerId,
       filter,
-      digest: hashRequest({ tenant: scope.tenantId, customerId, filter, selection }),
+      digest: hashRequest({
+        tenant: scope.tenantId,
+        customerId,
+        filter,
+        selection,
+        // A rule added, replaced, withdrawn or expired makes a waiting reply stale.
+        ...ruleVersions(rules),
+      }),
+    };
+  }
+
+  private publicSnapshot(scope: TenantContext, rules: readonly ActiveRule[]): IncidentSnapshot {
+    return {
+      customerId: null,
+      digest: hashRequest({ tenant: scope.tenantId, customerId: null, ...ruleVersions(rules) }),
     };
   }
 
   async incidentSnapshotFor(scope: TenantContext, customerId: string | null, question: string) {
     if (!customerId)
-      return {
-        customerId: null,
-        digest: hashRequest({ tenant: scope.tenantId, customerId: null }),
-      };
+      return this.publicSnapshot(
+        scope,
+        (await this.deps.reader.activeRules?.(scope, this.deps.clock.now())) ?? [],
+      );
     return (
       await this.readIncidents(
         scope,
@@ -649,7 +732,13 @@ export class SupportContextBuilder {
     )
       return false;
     if (customerId === null)
-      return stored.digest === hashRequest({ tenant: scope.tenantId, customerId: null });
+      return (
+        stored.digest ===
+        this.publicSnapshot(
+          scope,
+          (await this.deps.reader.activeRules?.(scope, this.deps.clock.now(), tx)) ?? [],
+        ).digest
+      );
     if (!this.deps.reader.incidentEvidence || !('filter' in stored) || !isFilter(stored.filter))
       return false;
     const input = await this.deps.reader.incidentEvidence(
@@ -670,6 +759,7 @@ export class SupportContextBuilder {
           this.deps.clock.now(),
           SUPPORT_CONTEXT_LIMITS.incidents,
         ),
+        input.rules ?? [],
       ).digest
     );
   }
@@ -716,6 +806,42 @@ export class SupportContextBuilder {
     }
     return true;
   }
+}
+
+const ruleVersions = (rules: readonly ActiveRule[]) =>
+  rules.length ? { rules: rules.map((r) => `${r.id}:${String(r.version)}`).sort() } : {};
+
+function careOf(input: {
+  readonly rules: readonly ActiveRule[];
+  readonly subject: RuleSubject;
+  readonly selection?: ReturnType<typeof relevantIncidents>;
+}): SupportCare {
+  const { rules, subject, selection } = input;
+  const late = selection?.overdue[0];
+  const known = incidentFilter(subject.text).scope;
+  const fact = selection?.facts[0];
+  return {
+    account: selection?.account ?? null,
+    overdue: late
+      ? {
+          incidentId: late.id,
+          version: late.version,
+          payment: selection?.isPayment === true,
+          missing: [
+            ...(known.apps.length ? [] : (['APP'] as const)),
+            ...(errorTextIn(subject.text) ? [] : (['ERROR'] as const)),
+            ...(known.networks.length ? [] : (['NETWORK'] as const)),
+          ],
+        }
+      : null,
+    notice: fact
+      ? { incidentId: fact.id, version: fact.version, resolved: fact.resolved !== null }
+      : null,
+    rules: rules.filter((r) => ruleApplies(r, subject)).map((r) => r.id),
+    briefing: ruleBriefing(rules, subject),
+    askFirst: (ownLines) => firstQuestion(rules, subject, ownLines),
+    violates: (reply) => violatedRule(reply, rules, subject.text) !== null,
+  };
 }
 
 function boundedSupportAccounts(accounts: readonly string[]): string[] {

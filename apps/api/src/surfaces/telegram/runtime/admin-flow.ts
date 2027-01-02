@@ -107,6 +107,51 @@ const ADMIN_REFUND_REQUEST_INTENTS: ReadonlySet<BotIntent> = new Set<BotIntent>(
   'ADMIN_REFUND_REQUEST_CANCEL',
 ]);
 
+/** A preview longer than one Telegram message is read in Web Admin; nothing is cut silently. */
+const ASSISTANT_TEXT_MAX = 3_500;
+function assistantText(result: {
+  readonly text: string;
+  readonly unused?: readonly string[] | undefined;
+}) {
+  const unused =
+    result.unused?.length && !result.text.includes('استفاده نشد')
+      ? '\n\nاستفاده نشد:\n' + result.unused.map((u) => `• ${u}`).join('\n')
+      : '';
+  const text = result.text + unused;
+  return text.length <= ASSISTANT_TEXT_MAX
+    ? text
+    : text.slice(0, ASSISTANT_TEXT_MAX) +
+        '\n…\nمتن کامل طولانی است. پیش از تأیید، آن را در صفحهٔ «دستیار پشتیبانی» پنل وب بخوانید.';
+}
+
+/** An ordinary private message while this administrator's assistant session is active. */
+export async function assistantModeTurn(
+  rt: BotRuntime,
+  scope: TenantContext,
+  actor: ActorContext,
+  text: string,
+  input: Parameters<typeof adminTurn>[4],
+): Promise<PendingReply | null> {
+  const assistant = rt.deps.incidentAssistant;
+  const admins = rt.deps.telegramAdmins;
+  if (!assistant || !admins || privateChatIdOf(input.update) !== input.telegramUserId) return null;
+  const identity = await admins.resolve(scope, input.telegramUserId, actor.correlationId);
+  if (
+    identity === null ||
+    !mayUseIncidentAssistant(identity.permissions) ||
+    !(await assistant.enabled(scope)) ||
+    !(await assistant.inMode(scope, identity.actor))
+  )
+    return null;
+  return adminTurn(
+    rt,
+    scope,
+    actor,
+    { intent: 'ADMIN_ASSISTANT', targetId: null, callbackQueryId: null, args: [text] },
+    input,
+  );
+}
+
 /**
  * The management panel's turn (Phase 5T), or `null` when this is not an administrator.
  *
@@ -208,21 +253,34 @@ export async function adminTurn(
             'sender_chat',
             'via_bot',
             'quote',
-            'reply_to_message',
             'photo',
             'document',
             'caption',
           ].some((key) => key in message)
         )
           return null;
+        // A reply is read only when it answers this bot. Its quoted text is never a command.
+        const replied = message?.['reply_to_message'] as
+          { from?: { is_bot?: boolean } } | undefined;
+        if (replied !== undefined && replied.from?.is_bot !== true) return null;
         const result = await rt.deps.incidentAssistant.telegram(scope, adminActor, {
           token: command.targetId,
           text: command.targetId ? '' : (command.args?.[0] ?? ''),
           choose: command.args?.[0] === 'choose',
+          cancel: command.targetId !== null && command.args?.[0] === 'cancel',
+          telegram: { botInstanceId: input.botInstanceId, chatId: input.telegramUserId },
         });
+        const pending = result.pending;
         return {
+          ...(pending === undefined
+            ? {}
+            : {
+                onDelivered: async (messageId: number) => {
+                  await rt.deps.adminInterpretations?.noteMessage(scope, pending, messageId);
+                },
+              }),
           key: 'bot.admin.assistant',
-          values: { title: result.store, message: result.text },
+          values: { title: result.store, message: assistantText(result) },
           buttons: [
             ...(result.choices ?? []).map((choice) => ({
               label: { kind: 'TEXT' as const, text: choice.label },
@@ -236,6 +294,13 @@ export async function adminTurn(
                       key: 'bot.admin.assistant_confirm' as const,
                     },
                     data: ADMIN_ASSISTANT_CALLBACKS.confirm + result.proposal.token,
+                  },
+                  {
+                    label: {
+                      kind: 'TEMPLATE' as const,
+                      key: 'bot.admin.assistant_cancel' as const,
+                    },
+                    data: ADMIN_ASSISTANT_CALLBACKS.cancel + result.proposal.token,
                   },
                 ]
               : []),

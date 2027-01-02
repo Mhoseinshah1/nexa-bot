@@ -1382,7 +1382,8 @@ export class TicketService {
       readonly body: string;
       readonly jobId: string;
       readonly now: Date;
-      readonly purpose?: 'FOLLOWUP_INVITE' | 'PAYMENT_HANDOFF';
+      readonly purpose?:
+        'FOLLOWUP_INVITE' | 'PAYMENT_HANDOFF' | 'INCIDENT_INTAKE' | 'INCIDENT_FOLLOWUP';
       readonly observeTechnicalOutcome?: boolean;
     },
     tx: unknown,
@@ -1413,7 +1414,11 @@ export class TicketService {
         ? 'payment-handoff'
         : input.purpose === 'FOLLOWUP_INVITE'
           ? 'followup'
-          : 'reply';
+          : input.purpose === 'INCIDENT_INTAKE'
+            ? 'incident-intake'
+            : input.purpose === 'INCIDENT_FOLLOWUP'
+              ? 'incident-followup'
+              : 'reply';
     const key = `support-ai:ticket-${kind}:${input.jobId}`;
     const requestHash = hashRequest({ op: 'ai-reply', ticketId: ticket.id, body });
     const written = await this.deps.tickets.findMessageByKey(scope, key, scoped);
