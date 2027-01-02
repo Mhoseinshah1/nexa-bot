@@ -1,10 +1,28 @@
 import { beginRead } from '../performance';
 import {
   ASSISTANT_ROUTES,
-  assistantStoreSchema,
-  assistantReplySchema,
+  RICKPANEL_SUPPORT_ROUTES,
+  SUPPORT_OPS_ROUTES,
+  affectedListSchema,
+  aliasListSchema,
+  emergencyGrantResultSchema,
+  followupViewSchema,
+  instructionListSchema,
+  opsOverviewSchema,
+  opsReplySchema,
+  opsReportSchema,
+  opsRequestResultSchema,
+  opsSimulationResultSchema,
+  opsWhySchema,
+  rickpanelSupportConfigListSchema,
+  rickpanelTicketDetailSchema,
+  rickpanelTicketListSchema,
+  type OpsSimulation,
+  type OpsTurn,
+  type RickpanelSupportConfig,
+  type SupportTarget,
+  type SupportThreadChannel,
   simulationResultsSchema,
-  type AssistantTurn,
   type AssistantSimulation,
   SERVICE_LIFECYCLE_ROUTES,
   serviceLifecyclePageSchema,
@@ -5511,11 +5529,127 @@ const supportAiDraftListResponse = {
  * `support_ai.configure`.
  */
 export function assistantStore(signal: AbortSignal) {
-  return authedGet(ASSISTANT_ROUTES.store, assistantStoreSchema, { signal, cache: 'no-store' });
+  return authedGet(SUPPORT_OPS_ROUTES.overview, opsOverviewSchema, { signal, cache: 'no-store' });
 }
-export function askAssistant(tenantId: string, turn: AssistantTurn) {
-  return post(ASSISTANT_ROUTES.turn, { tenantId, turn }, assistantReplySchema);
+export function askAssistant(tenantId: string, turn: OpsTurn) {
+  return post(SUPPORT_OPS_ROUTES.turn, { tenantId, turn }, opsReplySchema);
 }
+/** What one sentence came to after the assistant process read it. */
+export function fetchAssistantRequest(id: string, signal?: AbortSignal) {
+  return authedGet(SUPPORT_OPS_ROUTES.request(id), opsRequestResultSchema, {
+    cache: 'no-store',
+    ...(signal === undefined ? {} : { signal }),
+  });
+}
+/** A command whose answer is only that it was done. */
+const NOTHING = { parse: () => undefined };
+export const fetchInstructions = () =>
+  authedGet(SUPPORT_OPS_ROUTES.instructions, instructionListSchema);
+export const withdrawInstruction = (id: string, expectedVersion: number) =>
+  post(
+    SUPPORT_OPS_ROUTES.withdraw(id),
+    { idempotencyKey: newIdempotencyKey(), expectedVersion },
+    NOTHING,
+  );
+export const fetchTargetAliases = () => authedGet(SUPPORT_OPS_ROUTES.aliases, aliasListSchema);
+export const saveTargetAlias = (name: string, targets: readonly SupportTarget[]) =>
+  post(
+    SUPPORT_OPS_ROUTES.aliases,
+    { idempotencyKey: newIdempotencyKey(), name, targets },
+    NOTHING,
+  );
+export const removeTargetAlias = (id: string, expectedVersion: number) =>
+  post(
+    SUPPORT_OPS_ROUTES.removeAlias(id),
+    { idempotencyKey: newIdempotencyKey(), expectedVersion },
+    NOTHING,
+  );
+export const reviewIncident = (
+  id: string,
+  input: { expectedVersion: number; action: 'STILL_ACTIVE' | 'SNOOZE'; minutes?: number },
+) =>
+  post(
+    SUPPORT_OPS_ROUTES.review(id),
+    { idempotencyKey: newIdempotencyKey(), ...input },
+    { parse: (value) => (value as { text: string }).text },
+  );
+export const fetchAffected = (id: string) =>
+  authedGet(SUPPORT_OPS_ROUTES.affected(id), affectedListSchema);
+export const previewFollowup = (id: string, text: string) =>
+  post(
+    SUPPORT_OPS_ROUTES.followupPreview(id),
+    text.trim() === '' ? {} : { text: text.trim() },
+    followupViewSchema,
+  );
+export const fetchFollowup = (id: string) =>
+  authedGet(SUPPORT_OPS_ROUTES.followup(id), followupViewSchema);
+export const approveFollowup = (id: string, idempotencyKey: string, count?: number) =>
+  post(
+    SUPPORT_OPS_ROUTES.followupApprove(id),
+    { idempotencyKey, ...(count === undefined ? {} : { count }) },
+    followupViewSchema,
+  );
+export const cancelFollowup = (id: string) =>
+  post(SUPPORT_OPS_ROUTES.followupCancel(id), {}, followupViewSchema);
+export const fetchOpsReport = (days: number) =>
+  authedGet(`${SUPPORT_OPS_ROUTES.report}?days=${String(days)}`, opsReportSchema);
+export const fetchWhy = (channel: SupportThreadChannel, thread: string) =>
+  authedGet(SUPPORT_OPS_ROUTES.why(channel, encodeURIComponent(thread)), opsWhySchema);
+export const simulateReplies = (input: OpsSimulation) =>
+  post(SUPPORT_OPS_ROUTES.simulate, input, opsSimulationResultSchema);
+
+// RickPanel in the support workspace.
+export const fetchRickpanelSupportPanels = () =>
+  authedGet(RICKPANEL_SUPPORT_ROUTES.configs, rickpanelSupportConfigListSchema);
+export const saveRickpanelSupport = (
+  panelId: string,
+  input: {
+    expectedVersion: number;
+    config: RickpanelSupportConfig;
+    acknowledgeReadSideEffect: boolean;
+  },
+) =>
+  post(
+    RICKPANEL_SUPPORT_ROUTES.config(panelId),
+    { idempotencyKey: newIdempotencyKey(), ...input },
+    NOTHING,
+  );
+export const fetchRickpanelTickets = (query: URLSearchParams, signal?: AbortSignal) =>
+  authedGet(
+    `${RICKPANEL_SUPPORT_ROUTES.tickets}?${query.toString()}`,
+    rickpanelTicketListSchema,
+    signal === undefined ? {} : { signal },
+  );
+export const fetchRickpanelTicket = (id: string) =>
+  authedGet(RICKPANEL_SUPPORT_ROUTES.ticket(encodeURIComponent(id)), rickpanelTicketDetailSchema);
+export const replyRickpanelTicket = (id: string, body: string, idempotencyKey: string) =>
+  post(RICKPANEL_SUPPORT_ROUTES.reply(id), { idempotencyKey, body }, NOTHING);
+export const draftRickpanelReply = (id: string) =>
+  post(RICKPANEL_SUPPORT_ROUTES.draft(id), {}, NOTHING);
+export const actOnRickpanelTicket = (
+  id: string,
+  action: 'CLOSE' | 'REOPEN' | 'TAKE_OVER' | 'RETURN_TO_AI' | 'MARK_READ',
+) =>
+  post(
+    RICKPANEL_SUPPORT_ROUTES.action(id),
+    { idempotencyKey: newIdempotencyKey(), action },
+    NOTHING,
+  );
+export const linkRickpanelTicket = (id: string, serviceId: string) =>
+  post(
+    RICKPANEL_SUPPORT_ROUTES.link(id),
+    { idempotencyKey: newIdempotencyKey(), serviceId },
+    NOTHING,
+  );
+export const requestEmergencyRecharge = (serviceId: string, idempotencyKey: string) =>
+  post(
+    RICKPANEL_SUPPORT_ROUTES.emergency(serviceId),
+    { idempotencyKey, confirm: true },
+    emergencyGrantResultSchema,
+  );
+/** Served as a download by the API. The address holds ids only. */
+export const rickpanelAttachmentUrl = (id: string, attachment: number) =>
+  `${API_PREFIX}${RICKPANEL_SUPPORT_ROUTES.attachment(id, attachment)}`;
 export function simulateAssistant(input: AssistantSimulation) {
   return post(ASSISTANT_ROUTES.simulate, input, simulationResultsSchema);
 }

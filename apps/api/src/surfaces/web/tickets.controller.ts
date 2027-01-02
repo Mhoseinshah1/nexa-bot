@@ -32,6 +32,7 @@ import {
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
 import type { PublicLabels } from '../../modules/commerce/public-codes/application/public-labels.js';
+import { RICKPANEL_MESSAGE_KEY } from '../../modules/commerce/rickpanel-support/application/rickpanel-ticket-rules.js';
 import { authenticateAdmin, type adminActor } from './authenticated-request.js';
 import type {
   TicketCategoryRecord,
@@ -119,7 +120,9 @@ export class TicketsController {
       ticketId,
     );
     const customer = found.customer;
+    const remote = await this.container.rickpanelDesk.forNexaTicket(scope, found.item.ticket.id);
     return {
+      ...(remote === null ? {} : { rickpanelTicketId: remote }),
       ...troubleshooting,
       ...(await this.container.supportHandoffQuality.forTicket(scope, found.item.ticket.id)),
       ticket: {
@@ -365,6 +368,7 @@ function toSummary(item: TicketListItem, labels: PublicLabels | null = null): Ti
     paymentCode:
       ticket.paymentId === null ? null : (labels?.payments.get(ticket.paymentId) ?? null),
     source: ticket.source,
+    ...(ticket.openingKey.startsWith(RICKPANEL_MESSAGE_KEY) ? { rickpanel: true as const } : {}),
     number: ticket.number,
     status: ticket.status,
     priority: ticket.priority,

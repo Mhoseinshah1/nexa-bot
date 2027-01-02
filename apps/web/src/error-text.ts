@@ -686,6 +686,7 @@ export const ERROR_TEXT = {
   'terms.version_published': 'web.err_terms_version_published',
   'ticket.assignee_invalid': 'web.err_ticket_assignee_invalid',
   'ticket.attachment_refused': 'web.err_ticket_attachment_refused',
+  'ticket.channel_refused': 'web.err_ticket_channel_refused',
   'ticket.attachment_storage_full': 'web.err_ticket_attachment_storage_full',
   'ticket.attachment_unavailable': 'web.err_ticket_attachment_unavailable',
   'reseller_bot.not_offered': 'web.err_reseller_bot_not_offered',

@@ -75,6 +75,12 @@ const DigitalOverviewPage = deferredPage('DigitalOverviewPage', () =>
 const TicketDetailPage = deferredPage('TicketDetailPage', () =>
   import('./pages/tickets').then((m) => m.TicketDetailPage),
 );
+const RickpanelInboxPage = deferredPage('RickpanelInboxPage', () =>
+  import('./pages/rickpanel-tickets').then((m) => m.RickpanelInboxPage),
+);
+const RickpanelTicketPage = deferredPage('RickpanelTicketPage', () =>
+  import('./pages/rickpanel-tickets').then((m) => m.RickpanelTicketPage),
+);
 const TicketsPage = deferredPage('TicketsPage', () =>
   import('./pages/tickets').then((m) => m.TicketsPage),
 );
@@ -386,6 +392,8 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/bulk-operations/new',
   '/bulk-operations/:id',
   '/tickets',
+  '/tickets/rickpanel',
+  '/tickets/rickpanel/:id',
   '/tickets/:id',
   // TB2: Telegram Business conversations.
   '/business-chats',
@@ -932,6 +940,43 @@ export function resolve(
     };
   }
 
+  if (route.path === '/tickets/rickpanel') {
+    return {
+      element: (
+        <RickpanelInboxPage
+          route={route}
+          denied={!may('tickets.view')}
+          mayConfigure={may('rickpanel_support.configure')}
+        />
+      ),
+      crumbs: [nav('tickets'), { label: t('web.rick_title') }],
+      title: t('web.rick_title'),
+    };
+  }
+  const remoteTicket = match('/tickets/rickpanel/:id', route.path);
+  if (remoteTicket !== null) {
+    return {
+      element: (
+        <RickpanelTicketPage
+          key={remoteTicket['id'] ?? ''}
+          id={remoteTicket['id'] ?? ''}
+          denied={!may('tickets.view')}
+          mayReply={may('tickets.reply')}
+          mayDraft={may('support_ai.assist')}
+          mayClose={may('tickets.close')}
+          mayLink={may('tickets.assign')}
+          mayRecharge={may('services.emergency_recharge')}
+          mayExplain={may('support_instructions.view')}
+        />
+      ),
+      crumbs: [
+        nav('tickets'),
+        { label: t('web.rick_title'), href: '/tickets/rickpanel' },
+        { label: t('web.ticket_detail') },
+      ],
+      title: t('web.ticket_detail'),
+    };
+  }
   const ticket = match('/tickets/:id', route.path);
   if (ticket !== null) {
     return {
@@ -1036,6 +1081,11 @@ export function resolve(
         <SupportAssistantPage
           denied={!may('support_ai.assist') || !may('incidents.view')}
           canManage={may('incidents.manage')}
+          mayNotify={may('incidents.notify')}
+          mayRules={may('support_instructions.manage')}
+          mayViewRules={may('support_instructions.view')}
+          mayConfigure={may('support_ai.configure')}
+          maySettings={may('settings.edit')}
         />
       ),
       crumbs: [{ label: title }],

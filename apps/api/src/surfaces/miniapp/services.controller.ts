@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   Inject,
   Param,
@@ -224,8 +225,12 @@ export class MiniAppServicesController {
       ...serviceSummaryWire(service, title),
       lastConnection: lastConnectionWire(service),
       subscriptionUrl: showLink ? service.subscriptionUrl : null,
-      connectionFiles: filesOnly ? (filesOffered ? 'TELEGRAM' : 'UNAVAILABLE') : undefined,
+      connectionFiles: (await this.container.delivery.isFilesAnswer(call.context.scope, service))
+        ? (filesOffered ? 'TELEGRAM' : 'UNAVAILABLE') : undefined,
       ...(filesOffered ? { connectionFilesDownload: true as const } : {}),
+      ...((await this.container.rickpanelWords.offered(call.context.scope, service))
+        ? { connectionWords: true as const }
+        : {}),
       ...((await this.container.serviceBlocks.offered(call.context.scope, service))
         ? { blockManagement: true as const }
         : {}),
@@ -244,6 +249,23 @@ export class MiniAppServicesController {
       autoRenew: await this.autoRenewOf(call, service),
       usageChart: await this.container.usageSnapshots.chartEnabled(call.context.scope),
     };
+  }
+
+  /** A POST, so no address, history or cache ever names it. The words are only in this body. */
+  @Post(MINIAPP_ROUTES.serviceWords)
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async words(@Req() request: FastifyRequest, @Param('serviceId') serviceId: string) {
+    const call = await miniAppCall(this.container, request, { gated: true });
+    const service = await this.ownService(call, serviceId);
+    const answer = await this.container.rickpanelWords.reveal(call.context.scope, {
+      customerId: call.context.customer.id,
+      serviceId: service.id,
+    });
+    if (answer.outcome === 'NOT_OFFERED') throw notFound();
+    return answer.outcome === 'SHOWN'
+      ? { phrase: answer.phrase, linkAllowed: false }
+      : { phrase: null, linkAllowed: answer.linkAllowed };
   }
 
   @Post(MINIAPP_ROUTES.serviceFilesSend)

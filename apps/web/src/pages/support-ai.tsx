@@ -155,6 +155,7 @@ export const OPERATION_LABELS: Readonly<Record<SupportAiOperation, WebKey>> = {
   SUMMARY: 'web.sai_operation_summary',
   LEARNING_EXTRACT: 'web.sai_operation_learning_extract',
   TEST_CONSOLE: 'web.sai_operation_test_console',
+  ADMIN_INTERPRET: 'web.sai_operation_admin_interpret',
 };
 
 type Region = 'INTERNATIONAL' | 'CHINA';
