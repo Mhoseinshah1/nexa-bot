@@ -1095,6 +1095,11 @@ export const DIGITAL_REFUND_RECONCILIATION_JOB = 'digital-refund-reconciliation'
 export const DIGITAL_REFUND_RECONCILIATION_JOB_PERMISSION =
   'digital.reconcile' satisfies PermissionKey;
 
+/** Only this tenant worker can spend an automatic grant for a verified complaint. */
+export const RICKPANEL_EMERGENCY_RECHARGE_JOB = 'rickpanel-emergency-recharge';
+export const RICKPANEL_EMERGENCY_RECHARGE_JOB_PERMISSION =
+  'services.emergency_recharge' satisfies PermissionKey;
+
 /**
  * ADR-0039 finding F1 (Phase 6B): the keys that act on the WHOLE installation — its backup
  * archive, a backup now, a whole-database restore, the creator panel. The seeded `owner` role
