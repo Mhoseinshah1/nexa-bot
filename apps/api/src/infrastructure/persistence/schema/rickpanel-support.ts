@@ -23,6 +23,7 @@ import { sql } from 'drizzle-orm';
 import {
   EMERGENCY_GRANT_STATES,
   EMERGENCY_RECHARGE_MODES,
+  RICKPANEL_DRAFT_STATES,
   RICKPANEL_IDENTITY_STATES,
   RICKPANEL_REMOTE_STATUSES,
   RICKPANEL_REPLY_STATES,
@@ -260,5 +261,39 @@ export const emergencyGrants = pgTable(
     }),
     check('emergency_grants_state_check', enumCheck('state', EMERGENCY_GRANT_STATES)),
     check('emergency_grants_actor_check', sql`actor_kind IN ('ADMIN','SYSTEM')`),
+  ],
+);
+
+/** One open AI draft per remote ticket. A person reads, edits and sends it; nothing else does. */
+export const rickpanelTicketDrafts = pgTable(
+  'rickpanel_ticket_drafts',
+  {
+    tenantId: tenantColumn(),
+    rickpanelTicketId: uuid('rickpanel_ticket_id').notNull(),
+    state: text('state').notNull(),
+    body: text('body'),
+    /** The newest message the draft answers. A later one makes the draft out of date. */
+    sourceMessageId: uuid('source_message_id').notNull(),
+    requestedByAdminId: uuid('requested_by_admin_id').notNull(),
+    failureCode: text('failure_code'),
+    claimedUntil: timestamptz('claimed_until'),
+    requestedAt: timestamptz('requested_at').notNull(),
+    updatedAt: timestamptz('updated_at').notNull(),
+  },
+  (table) => [
+    isolated(),
+    primaryKey({
+      name: 'rickpanel_ticket_drafts_pk',
+      columns: [table.tenantId, table.rickpanelTicketId],
+    }),
+    index('rickpanel_ticket_drafts_due_idx')
+      .on(table.tenantId, table.requestedAt)
+      .where(sql`state = 'QUEUED'`),
+    foreignKey({
+      columns: [table.tenantId, table.rickpanelTicketId],
+      foreignColumns: [rickpanelTickets.tenantId, rickpanelTickets.id],
+      name: 'rickpanel_ticket_drafts_ticket_fk',
+    }),
+    check('rickpanel_ticket_drafts_state_check', enumCheck('state', RICKPANEL_DRAFT_STATES)),
   ],
 );
