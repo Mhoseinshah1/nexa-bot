@@ -50,6 +50,8 @@ export * from './schema/support-session-outcomes.js';
 export * from './schema/support-troubleshooting.js';
 export * from './schema/support-knowledge.js';
 export * from './schema/ops.js';
+export * from './schema/support-ops.js';
+export * from './schema/rickpanel-support.js';
 export * from './schema/legacy-import.js';
 export * from './schema/legacy-history.js';
 export * from './schema/hosting.js';
