@@ -1007,6 +1007,15 @@ describe('support operations: administrator to customer', () => {
     expect((await ask('شماره 09121234567 حل شد')).text).toContain('خصوصی');
   });
 
+  it('J14c: a sales order beside an outage is shown as unused, and alone it is refused', async () => {
+    const both = await ask('مولتی لوکیشن روی رایتل قطعه، فردا فروش رو هم ببند');
+    expect(both.proposal).toBeDefined();
+    expect(both.unused?.join()).toContain('فروش');
+    const alone = await ask('فروش مولتی لوکیشن رو ببند');
+    expect(alone.proposal).toBeUndefined();
+    expect(alone.text).toContain('صفحهٔ مخصوص');
+  });
+
   it('J16: an overdue incident offers its four answers, each with its own confirmation', async () => {
     await confirm(await ask('مولتی لوکیشن قطعه'));
     await db().execute(sql`UPDATE incidents SET support_audience =

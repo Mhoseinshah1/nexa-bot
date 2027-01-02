@@ -99,6 +99,9 @@ const AUTO_REPLY = 'support_ai.auto_reply';
 const ASSIST = 'support_ai.assist';
 const ADMIN_CHAT = 'support.ai.admin_chat_enabled';
 const minute = 60_000;
+/** Sales, money, prices and accounts have their own pages and permissions. */
+const OUT_OF_BOUNDS =
+  /(?:توقف|بستن|قطع|ببند|متوقف).*فروش|فروش.*(?:ببند|متوقف|قطع)|تسویه|بازپرداخت|کیف پول|شارژ (?:کن|بده)|حذف (?:مشتری|کاربر|سرویس)|قیمت.*(?:عوض|کم|زیاد)/u;
 /** Longer than one confirmation takes, so a second tap never runs beside the first. */
 const APPLY_LEASE_MS = 60_000;
 const APPLY_RESUME_MS = 15 * minute;
@@ -458,11 +461,13 @@ export class OperationsAssistant {
         store: store.name,
         text: 'این پیام شامل اطلاعات خصوصی یا لینک است و نه ذخیره شد و نه پردازش. لطفاً همان را بدون لینک، رمز، شماره یا شناسهٔ مشتری بنویسید.',
       };
-    if (
-      /(?:توقف|بستن|قطع|ببند|متوقف).*فروش|فروش.*(?:ببند|متوقف|قطع)|تسویه|بازپرداخت|کیف پول|شارژ (?:کن|بده)|حذف (?:مشتری|کاربر|سرویس)|قیمت.*(?:عوض|کم|زیاد)/u.test(
-        q,
-      )
-    )
+    const interpretation = interpretByRules(turn.text, now, store.zone);
+    // «آلمان قطعه، فروش رو هم ببند»: the outage is still planned and the order is shown as unused.
+    const apart =
+      interpretation.requests.length > 0 &&
+      interpretation.unused.some((u) => OUT_OF_BOUNDS.test(fold(u))) &&
+      !interpretation.requests.some((r) => OUT_OF_BOUNDS.test(fold(r.spans.join(' '))));
+    if (OUT_OF_BOUNDS.test(q) && !apart)
       return {
         store: store.name,
         text: 'از این گفت‌وگو فروش، امور مالی و حساب مشتری تغییر نمی‌کند. برای این کارها از صفحهٔ مخصوص خودشان استفاده کنید.',
@@ -480,7 +485,6 @@ export class OperationsAssistant {
           said: turn.text,
         });
     }
-    const interpretation = interpretByRules(turn.text, now, store.zone);
     const unclear = !interpretation.requests.length || interpretation.unused.length > 0;
     if (unclear) {
       const id = await this.deps.interpreter.queue(scope, key, { text: turn.text, telegram });
