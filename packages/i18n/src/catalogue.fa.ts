@@ -480,6 +480,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.admin.assistant':
     'گفت‌وگو با دستیار هوشمند · {title}\n\n{message}\n\nبرای ادامه، پیام خود را بعد از /assistant بنویسید.',
   'bot.admin.assistant_button': 'گفت‌وگو با دستیار هوشمند',
+  'bot.admin.assistant_cancel': 'انصراف',
   'bot.admin.assistant_confirm': 'تأیید و ثبت تغییر',
   'bot.admin.panel': 'پنل مدیریت. بخش مورد نظر را انتخاب کنید:',
   'bot.admin.receipts_button': '💵 رسید های تایید نشده',
@@ -1503,7 +1504,16 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.support.ai_incident_os': 'سیستم‌عامل دستگاهتان چیست؟',
   'bot.support.ai_incident_gateway': 'در کدام روش پرداخت مشکل دارید؟',
   'bot.support.ai_incident_active':
-    'در اتصال برخی سرویس‌های این موقعیت اختلال گزارش شده است. در حال بررسی هستیم و زمان قطعی رفع مشخص نیست.',
+    'برای این سرویس اختلال اتصال گزارش شده است. زمان قطعی رفع مشخص نیست.',
+  'bot.support.ai_incident_overdue':
+    'برای این سرویس قبلاً اختلال گزارش شده، اما وضعیت فعلی هنوز تأیید نشده. لطفاً فعلاً تنظیمات رو تغییر ندید.',
+  'bot.support.ai_incident_ask_both': 'با چه برنامه‌ای وصل می‌شید و چه خطایی می‌بینید؟',
+  'bot.support.ai_incident_ask_app': 'با چه برنامه‌ای وصل می‌شید؟',
+  'bot.support.ai_incident_ask_error': 'چه خطایی می‌بینید؟',
+  'bot.support.ai_incident_followup':
+    'اختلالی که دربارهٔ آن پیام داده بودید رفع شده است. لطفاً یک بار دوباره وصل شوید. اگر هنوز مشکل دارید همین‌جا بنویسید.',
+  'bot.support.ai_incident_optout': 'اگر نمی‌خواهید پیام پیگیری اختلال بگیرید، بنویسید «خبر نده».',
+  'bot.support.ai_incident_optout_done': 'باشه. دیگر پیام پیگیری اختلال برای شما فرستاده نمی‌شود.',
   'bot.support.ai_incident_gateway_active':
     'درگاه مربوط به این فاکتور با اختلال روبه‌رو است. لطفاً پرداخت را تکرار نکنید.',
   'bot.support.ai_incident_gateway_resolved':

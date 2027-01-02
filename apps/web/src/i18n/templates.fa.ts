@@ -4189,6 +4189,34 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
     'متن پیشنهادی اختلال اتصال',
     'متن وضعیت مرتبط با مشتری. تغییر محتوای پیام به بررسی پشتیبان نیاز دارد.',
   ],
+  'bot.support.ai_incident_overdue': [
+    'اختلال با موعد بازبینی گذشته',
+    'یک پیام محتاطانه برای هر گفت‌وگو، وقتی وضعیت اختلال هنوز تأیید تازه نشده است.',
+  ],
+  'bot.support.ai_incident_ask_both': [
+    'پرسیدن برنامه و خطا',
+    'در ادامهٔ پیام محتاطانه، وقتی هیچ‌کدام معلوم نیست.',
+  ],
+  'bot.support.ai_incident_ask_app': [
+    'پرسیدن برنامه',
+    'در ادامهٔ پیام محتاطانه، وقتی فقط برنامه معلوم نیست.',
+  ],
+  'bot.support.ai_incident_ask_error': [
+    'پرسیدن خطا',
+    'در ادامهٔ پیام محتاطانه، وقتی فقط خطا معلوم نیست.',
+  ],
+  'bot.support.ai_incident_followup': [
+    'خبر رفع اختلال',
+    'متن پیش‌فرض پیگیری که مدیر بعد از رفع اختلال تأیید می‌کند.',
+  ],
+  'bot.support.ai_incident_optout': [
+    'راه انصراف از پیگیری',
+    'در پایان هر پیام پیگیری اختلال می‌آید.',
+  ],
+  'bot.support.ai_incident_optout_done': [
+    'تأیید انصراف از پیگیری',
+    'وقتی مشتری پیگیری اختلال را متوقف می‌کند.',
+  ],
   'bot.support.ai_incident_gateway_active': [
     'اختلال درگاه مرتبط با فاکتور',
     'متن وضعیت مرتبط با مشتری. تغییر محتوای پیام به بررسی پشتیبان نیاز دارد.',
@@ -4512,6 +4540,10 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   'bot.admin.assistant_button': [
     'گفت‌وگو با دستیار هوشمند',
     'صفحهٔ دستیار را در پنل خصوصی ربات باز می‌کند.',
+  ],
+  'bot.admin.assistant_cancel': [
+    'دکمهٔ انصراف دستیار مدیریت',
+    'پیشنهاد نمایش‌داده‌شده را بدون ثبت کنار می‌گذارد.',
   ],
   'bot.admin.assistant_confirm': ['تأیید تغییر رخداد', 'پیشنهاد همین مدیر را تأیید می‌کند.'],
   'bot.admin.panel': [

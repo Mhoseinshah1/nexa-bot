@@ -116,7 +116,7 @@ export type IncidentEventKind = (typeof INCIDENT_EVENT_KINDS)[number];
  */
 export function incidentOpsCode(
   kind: IncidentKind,
-  what: 'scheduled' | 'started' | 'resolved' | 'cancelled' | 'effects_pending',
+  what: 'scheduled' | 'started' | 'resolved' | 'cancelled' | 'effects_pending' | 'review_due',
 ): string {
   return `${kind === 'INCIDENT' ? 'incident' : 'maintenance'}.${what}`;
 }

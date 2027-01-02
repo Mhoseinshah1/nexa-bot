@@ -3169,6 +3169,12 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.admin.assistant_cancel',
+    description: 'Cancels the previewed change. Nothing is stored.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.admin.assistant_confirm',
     description: 'Confirms the displayed proposal.',
     format: 'PLAIN_TEXT',
@@ -10827,6 +10833,51 @@ export const TEMPLATES = [
     key: 'bot.support.ai_incident_active',
     description:
       'Support incident response for default public notice for a matched connection incident.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_overdue',
+    description:
+      'One cautious notice when an open incident is past its review time. Claims no current status.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_ask_both',
+    description:
+      'Appended to the overdue notice: the application and the error, when neither is known.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_ask_app',
+    description: 'Appended to the overdue notice: the application only.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_ask_error',
+    description: 'Appended to the overdue notice: the error only.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_followup',
+    description:
+      'Default text of an administrator-approved follow-up after an incident is resolved.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_optout',
+    description: 'How to stop incident follow-up. Appended to every follow-up.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_optout_done',
+    description: 'Confirms that incident follow-up was stopped.',
     format: 'PLAIN_TEXT',
     placeholders: [],
   },
