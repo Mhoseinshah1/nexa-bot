@@ -449,6 +449,7 @@ export const TENANT_TABLES: readonly string[] = [
   'support_target_aliases',
   'incident_review_reminders',
   'incident_customers',
+  'incident_recovery_notices',
   'incident_followups',
   'incident_followup_recipients',
   'support_contact_preferences',

@@ -196,6 +196,9 @@ export const rickpanelTicketMessages = pgTable(
     uniqueIndex('rickpanel_ticket_messages_idempotency_key')
       .on(table.tenantId, table.idempotencyKey)
       .where(sql`idempotency_key IS NOT NULL`),
+    index('rickpanel_ticket_messages_notice_idx')
+      .on(table.tenantId, table.ticketMessageId)
+      .where(sql`ticket_message_id IS NOT NULL`),
     index('rickpanel_ticket_messages_thread_idx').on(
       table.tenantId,
       table.rickpanelTicketId,

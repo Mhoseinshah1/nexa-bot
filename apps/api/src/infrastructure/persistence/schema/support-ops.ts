@@ -333,7 +333,7 @@ export const incidentCustomers = pgTable(
     /** The overdue intake for this conversation was queued and its one notice written. */
     intakeAt: timestamptz('intake_at'),
     recoveredAt: timestamptz('recovered_at'),
-    /** A recovery answer was written because this customer asked again. */
+    /** Legacy marker. New answers are tracked through incidentRecoveryNotices. */
     recoveryToldAt: timestamptz('recovery_told_at'),
     createdAt: timestamptz('created_at').notNull(),
     updatedAt: timestamptz('updated_at').notNull(),
@@ -361,6 +361,41 @@ export const incidentCustomers = pgTable(
     check('incident_customers_channel_check', enumCheck('channel', SUPPORT_THREAD_CHANNELS)),
     check('incident_customers_source_check', enumCheck('source', INCIDENT_CUSTOMER_SOURCES)),
     check('incident_customers_state_check', enumCheck('state', INCIDENT_CUSTOMER_STATES)),
+  ],
+);
+
+/**
+ * A customer may ask again on a different channel. Each recovery answer has a distinct
+ * delivery receipt. Retain the original notice and all prior recovery references.
+ */
+export const incidentRecoveryNotices = pgTable(
+  'incident_recovery_notices',
+  {
+    tenantId: tenantColumn(),
+    incidentId: uuid('incident_id').notNull(),
+    customerId: uuid('customer_id').notNull(),
+    channel: text('channel').notNull(),
+    /** Business outbound id, or ticket message id for both Telegram and RickPanel. */
+    messageId: uuid('message_id').notNull(),
+    createdAt: timestamptz('created_at').notNull(),
+  },
+  (table) => [
+    isolated(),
+    primaryKey({
+      name: 'incident_recovery_notices_pk',
+      columns: [table.tenantId, table.incidentId, table.customerId, table.channel, table.messageId],
+    }),
+    foreignKey({
+      columns: [table.tenantId, table.incidentId],
+      foreignColumns: [incidents.tenantId, incidents.id],
+      name: 'incident_recovery_notices_incident_fk',
+    }),
+    foreignKey({
+      columns: [table.tenantId, table.customerId],
+      foreignColumns: [customers.tenantId, customers.id],
+      name: 'incident_recovery_notices_customer_fk',
+    }),
+    check('incident_recovery_notices_channel_check', enumCheck('channel', SUPPORT_THREAD_CHANNELS)),
   ],
 );
 
