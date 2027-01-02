@@ -538,6 +538,7 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   state: 'وضعیت سرویس',
   status: 'وضعیت',
   subscriptionUrl: 'لینک اشتراک',
+  phrase: 'کلمات اتصال',
   subtotal: 'قیمت پیش از تخفیف',
   syncedAt: 'زمان آخرین همگام‌سازی',
   targetLimit: 'تعداد مجاز پس از افزایش',

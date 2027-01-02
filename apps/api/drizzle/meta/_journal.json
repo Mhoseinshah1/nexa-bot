@@ -3403,6 +3403,13 @@
       "when": 1798836621467,
       "tag": "0485_rickpanel_ticket_drafts",
       "breakpoints": true
+    },
+    {
+      "idx": 486,
+      "version": "7",
+      "when": 1798840777243,
+      "tag": "0486_support_operations_permissions",
+      "breakpoints": true
     }
   ]
 }
