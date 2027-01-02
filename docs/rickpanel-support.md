@@ -62,8 +62,8 @@ a verified customer reports a disconnection). Both need the panel to say
 `emergency_eligible: true`, a matching subscription token and a `limited` or `expired` account.
 One grant exists per service and entitlement period, taken under a lock. A lost answer is
 checked on the account and otherwise left `UNCERTAIN`; it is never repeated. The customer is
-told only after the account shows the change. If that message could not be sent, the next turn
-of the same conversation says it, for up to a day.
+told only after the account shows the change. If that message could not be sent, the next
+complaint in the same conversation within 30 minutes is answered with it.
 
 The subscriber's call carries the subscription token and not the management credential.
 

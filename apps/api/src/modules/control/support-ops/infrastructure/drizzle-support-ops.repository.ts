@@ -742,6 +742,13 @@ export class DrizzleSupportOpsRepository {
        WHERE tenant_id=${requireTenantId(scope)} AND created_at >= ${since}`);
     return BigInt((result.rows[0] as { spent: string }).spent);
   }
+  /** What was really spent, without what is only reserved for calls still waiting. */
+  async settledSince(scope: TenantContext, since: Date, tx?: unknown): Promise<bigint> {
+    const result = await this.exec(tx).execute(sql`
+      SELECT coalesce(sum(cost_micros),0)::text AS spent FROM support_admin_interpretations
+       WHERE tenant_id=${requireTenantId(scope)} AND created_at >= ${since}`);
+    return BigInt((result.rows[0] as { spent: string }).spent);
+  }
   async lockSpending(scope: TenantContext, tx: TransactionScope): Promise<void> {
     await this.exec(tx).execute(
       sql`SELECT pg_advisory_xact_lock(hashtextextended('admin-ai:' || ${requireTenantId(scope)}::text,0))`,

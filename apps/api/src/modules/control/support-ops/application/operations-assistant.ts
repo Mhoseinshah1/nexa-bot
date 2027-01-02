@@ -41,6 +41,7 @@ import type { SettingsResolver } from '../../settings/application/settings-resol
 import type { SettingsService } from '../../settings/application/settings.service.js';
 import type { SupportKnowledgeService } from '../../support-knowledge/application/support-knowledge.service.js';
 import { detectSensitive } from '../../support-knowledge/domain/scrubber.js';
+import { answerScope } from '../../../commerce/support-context/domain/answer-scope.js';
 import { unsafeIncidentText } from '../../../commerce/support-context/domain/incident-evidence.js';
 import type { IncidentMessages } from '../../../commerce/support-context/domain/incident-messages.js';
 import type { DrizzleIncidentRepository } from '../../../platform/incidents/infrastructure/drizzle-incident.repository.js';
@@ -856,7 +857,7 @@ export class OperationsAssistant {
         return;
       }
       default:
-        await this.answerQuery(c, plan, request, at, mine);
+        await this.answerQuery(c, plan, request, at, mine, interpretation.requests.length === 1);
     }
   }
 
@@ -1073,15 +1074,23 @@ export class OperationsAssistant {
     request: Pick<OpsRequest, 'excludedNames' | 'exclude'>,
     at: number,
   ): { targets: readonly SupportTarget[]; excluded: string[] } {
-    const words = request.excludedNames
-      .replace(/(?:^| )(?:بقیه|سالمن|سالم|بقیش|باقی)(?= |$)/gu, ' ')
-      .trim();
-    const { countries, months } = request.exclude;
+    const { countries, months, networks, apps, platforms } = request.exclude;
+    const words = leftover(request.excludedNames);
     if (!words && !countries.length && !months.length) return { targets, excluded: [] };
-    const sentence = words || countries.join(' ');
+    const sentence = request.excludedNames.trim() || countries.join(' ');
     const found = resolveTargets(sentence, words, { ...NO_SCOPE, countries, months }, c.catalogue);
     const said = words || [...countries, ...months.map((m) => `${String(m)} ماهه`)].join('، ');
     if (found.kind !== 'FOUND') {
+      // «ایرانسل که کلاً خوبه»: the network was understood. The other words are shown as unread.
+      if (
+        found.kind === 'MISSING' &&
+        !countries.length &&
+        !months.length &&
+        (networks.length || apps.length || platforms.length)
+      ) {
+        plan.unused.push(`«${words}»`);
+        return { targets, excluded: [] };
+      }
       // A place this store does not sell cannot be inside a list of its other places.
       if (!words && !months.length && targets.every((t) => t.kind === 'LOCATION')) {
         plan.unused.push(`استثنای «${said}» (چنین موقعیتی ثبت نشده است)`);
@@ -1312,7 +1321,15 @@ export class OperationsAssistant {
   } {
     const { include, exclude } = request;
     const about = request.instruction?.kind === 'AVOID' || request.instruction?.kind === 'PREFER';
-    const words = request.excludedNames.trim();
+    let words = leftover(request.excludedNames);
+    if (
+      words &&
+      (exclude.networks.length || exclude.platforms.length) &&
+      resolveTargets(words, words, NO_SCOPE, c.catalogue).kind === 'MISSING'
+    ) {
+      plan.unused.push(`«${words}»`);
+      words = '';
+    }
     if (
       words ||
       exclude.countries.length ||
@@ -1346,16 +1363,27 @@ export class OperationsAssistant {
             { ...NO_SCOPE, months: include.months },
             c.catalogue,
           );
-      if (found?.kind === 'MISSING')
+      if (found && found.kind !== 'FOUND')
         throw new Ask(
-          `«${found.typed}» در محصول‌ها، موقعیت‌ها و نام‌های ذخیره‌شده پیدا نشد. این دستور برای چه کسانی است؟`,
+          `«${found.typed}» دقیقاً با یک مورد ثبت‌شده یکی نیست. این دستور برای چه کسانی است؟`,
           at,
           [
             {
               label: 'برای همهٔ گفت‌وگوها',
               answer: { type: 'TARGET', at, targets: [], label: 'همهٔ گفت‌وگوها', typed: '' },
             },
-            ...this.productChoices(c, at, () => true).slice(0, 6),
+            ...(found.kind === 'CHOOSE'
+              ? found.options.slice(0, 7).map((o) => ({
+                  label: o.label,
+                  answer: {
+                    type: 'TARGET' as const,
+                    at,
+                    targets: o.targets,
+                    label: o.label,
+                    typed: found.typed,
+                  },
+                }))
+              : this.productChoices(c, at, () => true).slice(0, 6)),
           ],
         );
       named = this.targetsOf(
@@ -1489,7 +1517,10 @@ export class OperationsAssistant {
     const before = old.targets as readonly SupportTarget[];
     if (
       !resolved &&
-      (request.names || request.include.months.length || request.include.countries.length)
+      (request.names ||
+        request.include.months.length ||
+        request.include.countries.length ||
+        mine.some((a) => a.type === 'TARGET'))
     ) {
       const found = this.targetsOf(
         c,
@@ -1805,12 +1836,14 @@ export class OperationsAssistant {
     at: number,
     mine: readonly Answer[],
   ): Promise<IncidentRecord | null> {
-    const history = await this.deps.incidentRepository.assistantHistory(c.scope, true);
+    return this.incidentFor(c, request, at, mine, await this.recentlyResolved(c));
+  }
+
+  private async recentlyResolved(c: Context): Promise<readonly IncidentRecord[]> {
     const since = c.now.getTime() - 24 * 60 * minute;
-    const solved = history.filter(
+    return (await this.deps.incidentRepository.assistantHistory(c.scope, true)).filter(
       (i) => i.status === 'RESOLVED' && (i.resolvedAt?.getTime() ?? 0) > since,
     );
-    return this.incidentFor(c, request, at, mine, solved);
   }
 
   // --- instructions ------------------------------------------------------------------------------
@@ -2285,6 +2318,7 @@ export class OperationsAssistant {
     request: OpsRequest,
     at: number,
     mine: readonly Answer[],
+    alone: boolean,
   ): Promise<void> {
     if (request.kind === 'QUERY_INSTRUCTIONS') {
       if (!c.may.has(INSTRUCTIONS_VIEW)) {
@@ -2323,10 +2357,20 @@ export class OperationsAssistant {
     }
     if (request.kind === 'QUERY_WAITING') {
       const open = c.active.filter((i) => i.status === 'ACTIVE');
-      const pool = open.length ? open : [];
-      const incident =
-        this.incidentFor(c, request, at, mine, pool) ??
-        (await this.resolvedIncident(c, request, at, mine));
+      const solved = await this.recentlyResolved(c);
+      // What is open answers a bare question. Something named or chosen may be resolved already.
+      const precise =
+        mine.length > 0 ||
+        request.names !== '' ||
+        request.include.countries.length > 0 ||
+        request.reference?.code;
+      const incident = this.incidentFor(
+        c,
+        request,
+        at,
+        mine,
+        precise || !open.length ? [...open, ...solved] : open,
+      );
       if (!incident) {
         plan.notes.push('رخداد باز یا تازه رفع‌شده‌ای وجود ندارد.');
         return;
@@ -2384,7 +2428,8 @@ export class OperationsAssistant {
     const late = c.active.find(
       (r) => r.status === 'ACTIVE' && (this.deadline(r)?.getTime() ?? Infinity) <= c.now.getTime(),
     );
-    if (late && !history && c.may.has(INCIDENTS_MANAGE)) {
+    // Beside another request the list alone is shown: a question here would discard that plan.
+    if (late && !history && !plan.operations.length && alone && c.may.has(INCIDENTS_MANAGE)) {
       const say = (label: string, text: string) => ({
         label,
         answer: { type: 'SENTENCE' as const, text: `${text} ${reference(late.id)}` },
@@ -2829,12 +2874,13 @@ export class OperationsAssistant {
           actor,
           SUPPORT_OPS_SETTING_KEYS.automationPaused,
         );
-        await this.deps.settingsService.set(scope, actor, {
-          key: SUPPORT_OPS_SETTING_KEYS.automationPaused,
-          value: operation.paused,
-          expectedVersion: current.version,
-          idempotencyKey: key,
-        });
+        if (!resumed || current.value !== operation.paused)
+          await this.deps.settingsService.set(scope, actor, {
+            key: SUPPORT_OPS_SETTING_KEYS.automationPaused,
+            value: operation.paused,
+            expectedVersion: current.version,
+            idempotencyKey: key,
+          });
         return {
           text: operation.paused ? 'پاسخ خودکار متوقف شد.' : 'پاسخ خودکار ادامه پیدا می‌کند.',
         };
@@ -3467,6 +3513,19 @@ function subject(
 ): SessionSubject {
   return { kind, id, label: label.slice(0, 120), at: now.toISOString() };
 }
+/** Words of an exclusion that could name a record: no place, no «اصلا» and no «بقیه». */
+const leftover = (names: string) =>
+  names
+    .split(/\s+/u)
+    .filter(
+      (w) =>
+        w &&
+        !answerScope(w).countries.length &&
+        !/^(?:بقیه|سالمن|سالم|بقیش|باقی|اصلا|کاملا|کلا|واقعا|هیچ|خوب|فعلا|الان|البته|انگار)$/u.test(
+          w,
+        ),
+    )
+    .join(' ');
 /** What is left of an exclusion once its products and places came off the targets. */
 const withoutPlaces = (request: OpsRequest): OpsScopeWords => ({
   ...request.exclude,

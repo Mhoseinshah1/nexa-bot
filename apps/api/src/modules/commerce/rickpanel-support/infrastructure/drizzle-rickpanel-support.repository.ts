@@ -864,8 +864,22 @@ export class DrizzleRickpanelSupportRepository {
           eq(emergencyGrants.threadId, input.threadId),
           eq(emergencyGrants.actorKind, 'SYSTEM'),
           eq(emergencyGrants.state, 'CONFIRMED'),
-          isNull(emergencyGrants.toldAt),
-          gt(emergencyGrants.settledAt, input.since),
+          gt(emergencyGrants.requestedAt, input.since),
+          // Stored for delivery is not told: a newer message may have withdrawn it on the way.
+          or(
+            isNull(emergencyGrants.toldAt),
+            sql`(${emergencyGrants.channel}='BUSINESS' AND NOT EXISTS (
+              SELECT 1 FROM business_outbound_messages o
+               WHERE o.tenant_id=${emergencyGrants.tenantId} AND o.conversation_id=${emergencyGrants.threadId}
+                 AND o.created_at >= ${emergencyGrants.toldAt} - interval '10 seconds'
+                 AND o.state NOT IN ('SUPERSEDED','FAILED')))`,
+            sql`(${emergencyGrants.channel}='TICKET' AND EXISTS (
+              SELECT 1 FROM rickpanel_ticket_messages m
+                JOIN rickpanel_tickets k ON k.tenant_id=m.tenant_id AND k.id=m.rickpanel_ticket_id
+               WHERE k.tenant_id=${emergencyGrants.tenantId} AND k.ticket_id=${emergencyGrants.threadId}
+                 AND m.sender='ASSISTANT' AND m.state='DROPPED'
+                 AND m.created_at BETWEEN ${emergencyGrants.toldAt} - interval '10 seconds' AND ${emergencyGrants.toldAt}))`,
+          ),
         ),
       )
       .orderBy(desc(emergencyGrants.requestedAt))
@@ -875,7 +889,7 @@ export class DrizzleRickpanelSupportRepository {
 
   async grantTold(
     scope: TenantContext,
-    input: { readonly customerId: string; readonly threadId: string },
+    input: { readonly customerId: string; readonly threadId: string; readonly since: Date },
     now: Date,
     tx?: unknown,
   ): Promise<void> {
@@ -888,7 +902,7 @@ export class DrizzleRickpanelSupportRepository {
           eq(emergencyGrants.customerId, input.customerId),
           eq(emergencyGrants.threadId, input.threadId),
           eq(emergencyGrants.state, 'CONFIRMED'),
-          isNull(emergencyGrants.toldAt),
+          gt(emergencyGrants.requestedAt, input.since),
         ),
       );
   }

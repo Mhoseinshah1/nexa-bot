@@ -304,12 +304,14 @@ export class AdminInterpretationService implements AdminInterpreter {
 
   /** One operations entry when a ceiling passes 80 %, in the write that passed it. */
   private async warn(scope: TenantContext, cost: bigint, tx: TransactionScope): Promise<void> {
+    // Two readings that settle together must not both miss the line between them.
+    await this.deps.repository.lockSpending(scope, tx);
     const l = await this.limits(scope, tx);
     for (const [name, limit, from] of [
       ['day', l.day, l.dayFrom],
       ['month', l.month, l.monthFrom],
     ] as const) {
-      const spent = await this.deps.repository.spentSince(scope, from, tx);
+      const spent = await this.deps.repository.settledSince(scope, from, tx);
       const edge = limit * WARNING_PERCENT;
       if (limit > 0n && spent * 100n >= edge && (spent - cost) * 100n < edge)
         await this.deps.opsLog.record(

@@ -1093,4 +1093,44 @@ describe('support operations: administrator to customer', () => {
     const next = await c().incidentFollowups.preview(tenantA, owner, id, null);
     expect(next.recipients).toBe(2);
   });
+
+  it('J20: every question the review found can be answered, and ordinary words do not ask one', async () => {
+    await location('هلند');
+    await location('آلمان');
+    // Words around an understood network are shown, and the proposal still comes.
+    const plain = await ask('مولتی لوکیشن فقط روی همراه اول مشکل داره، ایرانسل اصلا مشکلی نداره');
+    expect(plain.proposal).toBeDefined();
+    const unsold = await ask('لوکیشن آلمان قطعه، ترکیه سالمه');
+    expect(unsold.proposal).toBeDefined();
+    expect(unsold.unused?.join()).toContain('ثبت نشده');
+    // «بگو به مشتری‌ها …»: the message is not a name.
+    const told = await ask('مولتی لوکیشن قطعه، بگو به مشتری‌ها تنظیمات رو تغییر ندن');
+    expect(told.preview?.[0]?.customerText).toContain('تنظیمات');
+    await confirm(await ask('مولتی لوکیشن قطعه'));
+    // A button that answers the question moves on instead of asking it again.
+    const healthy = await ask('هلند سالمه');
+    expect(healthy.proposal).toBeUndefined();
+    const pressed = await ask('-', owner, healthy.choices![0]!.id);
+    expect(pressed.text).not.toBe(healthy.text);
+    // Another request beside an overdue one is never lost to its question.
+    await db().execute(sql`UPDATE incidents SET support_audience = jsonb_set(support_audience,
+      '{reviewAt}', to_jsonb(${new Date(Date.now() - 300_000).toISOString()}::text))`);
+    const both = await ask('لوکیشن هلند قطعه، مشکلات باز رو نشون بده');
+    expect(both.proposal).toBeDefined();
+  });
+
+  it('J21: how many wait is answerable for resolved incidents, and a resumed pause is a success', async () => {
+    await confirm(await ask('مولتی لوکیشن قطعه'));
+    await confirm(await ask('آلمان ویژه قطعه'));
+    await confirm(await ask('مولتی لوکیشن حل شد'));
+    await confirm(await ask('آلمان ویژه حل شد'));
+    const which = await ask('چند نفر منتظرن؟');
+    const answer = which.choices ? await ask('-', owner, which.choices[0]!.id) : which;
+    expect(answer.text).toContain('نفر');
+    const pause = await ask('پاسخ خودکار رو متوقف کن');
+    await confirm(pause);
+    await db().execute(sql`UPDATE support_proposals SET state='APPLYING', result=NULL,
+      decided_at=date_trunc('second', now())-interval '2 minutes' WHERE id=${pause.proposal!.token}`);
+    expect((await confirm(pause)).text).toContain('متوقف شد');
+  });
 });

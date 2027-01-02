@@ -674,7 +674,7 @@ describe('RickPanel support', () => {
         text: 'وصل نمیشه',
       });
       expect(desk.emergencies).toHaveLength(2);
-      desk.say(silent, 'user', 'چی شد؟');
+      desk.say(silent, 'user', 'هنوز وصل نمیشه');
       await sync();
       await assistant();
       await deliver();

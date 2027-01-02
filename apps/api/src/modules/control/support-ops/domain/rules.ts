@@ -269,7 +269,16 @@ function withoutLifetime(raw: string): string {
 function audienceOf(raw: string): string {
   const [, before = '', after = ''] =
     /^(.*?)(?:^|\s)(?:بگو|بگید|بگین|اعلام کن|بنویس)(?:\s+(.*))?$/su.exec(raw) ?? [];
-  return [before, /^(?:به|برای)\s+(?:\S+\s+){1,4}/u.exec(after)?.[0] ?? ''].join(' ');
+  // «بگو به مشتری‌ها X»: everything after «مشتری‌ها» is the message, not who it is for.
+  const everyone =
+    /^(?:به|برای)\s+(?:همه|مشتری[\s\u200c]?(?:ها|هام|هامون|ا)?|اونا|اون[\s\u200c]?ها)\s/u.test(
+      after,
+    );
+  const named = /^(?:به|برای)\s+مشتری[\s\u200c]?(?:های|ای)\s+(?:\S+\s+){1,3}/u.exec(after)?.[0];
+  return [
+    before,
+    named ?? (everyone ? '' : (/^(?:به|برای)\s+(?:\S+\s+){1,4}/u.exec(after)?.[0] ?? '')),
+  ].join(' ');
 }
 /** Whom a rule is for: «به مشتری‌های X بگو …», «برای X دیگه … پیشنهاد نده». */
 function ruleFor(q: string, raw: string): string {
