@@ -1142,4 +1142,54 @@ describe('support operations: administrator to customer', () => {
       decided_at=date_trunc('second', now())-interval '2 minutes' WHERE id=${pause.proposal!.token}`);
     expect((await confirm(pause)).text).toContain('متوقف شد');
   });
+
+  it('J22: a lesson is taught, replaced, restored and retired in chat, and its history stays', async () => {
+    const lesson = async () =>
+      (
+        await rows<{ id: string; body: string; state: string; revision: number }>(
+          sql`SELECT id, body, state, revision FROM support_knowledge_articles`,
+        )
+      )[0]!;
+    await confirm(
+      await ask(
+        'یاد بگیر: عنوان: به‌روزرسانی ساب. برای به‌روزرسانی، دکمهٔ تازه‌سازی برنامه را بزنید.',
+      ),
+    );
+    const first = await lesson();
+    expect(first.state).toBe('APPROVED');
+    const changed = await ask(
+      'اموزش به‌روزرسانی ساب رو عوض کن. متن: اول برنامه را ببندید و بعد دکمهٔ تازه‌سازی را بزنید.',
+    );
+    expect(changed.preview?.[0]?.before).toBe(first.body);
+    await confirm(changed);
+    expect((await lesson()).body).toContain('اول برنامه را ببندید');
+    await confirm(await ask('نسخه قبلی اموزش به‌روزرسانی ساب رو برگردون'));
+    const restored = await lesson();
+    expect(restored.body).toBe(first.body);
+    expect(restored.revision).toBe(first.revision + 2);
+    await confirm(await ask('اموزش به‌روزرسانی ساب رو بردار'));
+    expect((await lesson()).state).toBe('RETIRED');
+    const refused = await ask('اموزش به‌روزرسانی ساب رو بردار', support);
+    expect(refused.proposal).toBeUndefined();
+  });
+
+  it('J23: the digest is one entry a day, and only where it was asked for', async () => {
+    await confirm(await ask('مولتی لوکیشن قطعه'));
+    const late = () =>
+      db().execute(sql`UPDATE incidents SET support_audience = jsonb_set(support_audience,
+        '{reviewAt}', to_jsonb(${new Date(Date.now() - 300_000).toISOString()}::text))`);
+    const entries = () =>
+      rows(
+        sql`SELECT context->>'overdue' AS n FROM operational_events WHERE code='incident.review_digest'`,
+      );
+    await late();
+    await c().incidentReminders.remindDue(tenantA);
+    expect(await entries()).toEqual([]);
+    await setting('support.ops.overdue_digest_enabled', true);
+    await db().execute(sql`DELETE FROM incident_review_reminders`);
+    await c().incidentReminders.remindDue(tenantA);
+    await db().execute(sql`DELETE FROM incident_review_reminders`);
+    await c().incidentReminders.remindDue(tenantA);
+    expect(await entries()).toEqual([{ n: '1' }]);
+  });
 });
