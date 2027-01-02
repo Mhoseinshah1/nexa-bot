@@ -1525,7 +1525,7 @@ export const SETTINGS = [
   {
     key: SUPPORT_OPS_SETTING_KEYS.followupSecondCount,
     description:
-      'A follow-up to more recipients than this needs its count confirmed again. Between 1 and 1000.',
+      'A follow-up at or above this recipient count needs a typed confirmation. Between 1 and 1000.',
     schema: z.number().int().min(1).max(1000),
     defaultValue: 50,
     zeroMeaning: 'NOT_APPLICABLE',

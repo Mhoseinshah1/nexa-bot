@@ -340,6 +340,7 @@ export const affectedCustomerViewSchema = z.object({
     'PENDING',
     'POSSIBLE',
     'WAITING',
+    'NOTIFIED',
     'RECOVERED',
     'HUMAN_OWNED',
     'OPTED_OUT',
