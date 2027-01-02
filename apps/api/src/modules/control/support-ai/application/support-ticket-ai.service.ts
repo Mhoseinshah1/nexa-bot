@@ -167,6 +167,12 @@ interface OverdueTicketHandoff {
 export interface SupportTicketAiServiceDeps {
   /** Records who an incident reached and hands an overdue one to staff. */
   readonly care?: IncidentCareService;
+  /** A mirrored ticket must still be linked to a panel that permits automatic replies. */
+  readonly automaticStillAllowed?: (
+    scope: ScopeContext,
+    ticketId: string,
+    tx: TransactionScope,
+  ) => Promise<boolean>;
   /** The owner's automatic emergency recharge. Absent, or off for the panel: never asked. */
   readonly emergency?: Pick<EmergencyRechargeService, 'forComplaint' | 'told'>;
   readonly reviewedImages?: Pick<
@@ -641,7 +647,7 @@ export class SupportTicketAiService {
       if (grant?.state === 'CONFIRMED' && grant.customerText !== null) {
         const result = await this.reply(
           scope,
-          job,
+          { ...job, undeliveredTicketMessageIds: grant.undeliveredTicketMessageIds ?? [] },
           ticket,
           confirmedDecision(grant.customerText, 'REPLY'),
           null,
@@ -1363,7 +1369,7 @@ export class SupportTicketAiService {
    */
   private async reply(
     scope: ScopeContext,
-    job: SupportAiTicketJobRecord,
+    job: SupportAiTicketJobRecord & { readonly undeliveredTicketMessageIds?: readonly string[] },
     ticket: SupportAiTicketFacts,
     decision: SupportAiDecision,
     produced: { readonly provider: SupportAiProvider; readonly model: string } | null,
@@ -1495,7 +1501,16 @@ export class SupportTicketAiService {
       }
       const repeated = autoRepeatedAdviceGuard(
         decision,
-        linesOf(rows),
+        // A confirmed grant may need its notice re-sent. Exclude only the exact
+        // earlier AI notices whose transport definitively failed, never uncertain ones.
+        linesOf(
+          job.undeliveredTicketMessageIds?.length
+            ? rows.filter(
+                (row) =>
+                  row.senderType !== 'AI' || !job.undeliveredTicketMessageIds?.includes(row.id),
+              )
+            : rows,
+        ),
         since,
         await this.repeatsFailedNativeAdvice(
           scope,
@@ -1768,6 +1783,8 @@ export class SupportTicketAiService {
     ) {
       return 'dropped_state';
     }
+    if ((await this.deps.automaticStillAllowed?.(scope, job.ticketId, tx)) === false)
+      return 'dropped_mode';
     const hold = await this.deps.tickets.hold(scope, job.ticketId, tx);
     if ((hold?.epoch ?? 0) !== job.epoch || hold?.state === 'HANDOFF_REQUIRED') {
       return 'dropped_epoch';
