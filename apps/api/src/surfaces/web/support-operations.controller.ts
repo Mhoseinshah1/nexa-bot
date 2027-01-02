@@ -172,7 +172,15 @@ export class SupportOperationsController {
   async approve(@Req() request: FastifyRequest, @Param('id') id: string, @Body() body: unknown) {
     const { scope, actor } = await this.call(request);
     const command = followupApproveSchema.parse(body);
-    return this.container.incidentFollowups.approve(scope, actor, this.id(id), command);
+    const { view, needsCount } = await this.container.incidentFollowups.approve(
+      scope,
+      actor,
+      this.id(id),
+      command,
+    );
+    // The Web Admin consumes the same view as preview, progress and cancellation.
+    // Keep a count challenge even if the threshold changed again while reading the view.
+    return needsCount && view.state === 'PREVIEW' ? { ...view, secondCount: true } : view;
   }
 
   @Post('followups/:id/cancel')

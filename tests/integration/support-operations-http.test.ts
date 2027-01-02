@@ -6,8 +6,10 @@ import {
   RICKPANEL_SUPPORT_ROUTES,
   SESSION_COOKIE_NAME,
   SUPPORT_OPS_ROUTES,
+  SUPPORT_OPS_SETTING_KEYS,
   affectedListSchema,
   aliasListSchema,
+  followupViewSchema,
   instructionListSchema,
   opsOverviewSchema,
   opsReplySchema,
@@ -126,6 +128,57 @@ describe('support operations HTTP surface', () => {
 
   const say = (text: string, cookie = owner, tenantId = tenantA.tenantId) =>
     post(SUPPORT_OPS_ROUTES.turn, { tenantId, turn: { kind: 'ASK', text } }, cookie);
+
+  it('returns a follow-up view for both a new count challenge and the approved batch', async () => {
+    const { ids, settingsService, database } = api.container;
+    const actor = adminActorFor(ownerAdmin);
+    const configure = async (name: string, value: boolean | number) => {
+      const current = await settingsService.get(tenantA, actor, name);
+      await settingsService.set(tenantA, actor, {
+        key: name,
+        value,
+        expectedVersion: current.version,
+        idempotencyKey: key(),
+      });
+    };
+    await configure(SUPPORT_OPS_SETTING_KEYS.followup, true);
+    const incidentId = ids.uuid();
+    const id = ids.uuid();
+    const tenantId = tenantA.tenantId;
+    // One frozen recipient. This test exercises the HTTP approval without running a sender.
+    await database.db.execute(sql`
+      INSERT INTO incidents (id, tenant_id, kind, severity, status, title, started_at,
+        resolved_at, created_at, updated_at)
+      VALUES (${incidentId}, ${tenantId}, 'INCIDENT', 'MAJOR', 'RESOLVED', 'اختلال اتصال',
+        now() - interval '1 hour', now(), now() - interval '1 hour', now())`);
+    await database.db.execute(sql`
+      INSERT INTO incident_followups (id, tenant_id, incident_id, incident_version, round, body,
+        body_hash, recipient_count, state, created_by_admin_id, created_at, expires_at)
+      VALUES (${id}, ${tenantId}, ${incidentId}, 1, 1, 'اختلال برطرف شد', 'fixture',
+        1, 'PREVIEW', ${ownerAdmin.id}, now(), now() + interval '10 minutes')`);
+    await database.db.execute(sql`
+      WITH person AS (
+        INSERT INTO customers (id, tenant_id, telegram_user_id)
+        VALUES (${ids.uuid()}, ${tenantId}, '783342') RETURNING id, tenant_id
+      )
+      INSERT INTO incident_followup_recipients (id, tenant_id, followup_id, incident_id,
+        customer_id, round, channel, thread_id, updated_at)
+      SELECT ${ids.uuid()}, tenant_id, ${id}, ${incidentId}, id, 1, 'TICKET', ${ids.uuid()}, now()
+      FROM person`);
+    const initial = followupViewSchema.parse((await get(SUPPORT_OPS_ROUTES.followup(id))).json());
+    expect(initial).toMatchObject({ state: 'PREVIEW', recipients: 1, secondCount: false });
+    await configure(SUPPORT_OPS_SETTING_KEYS.followupSecondCount, 1);
+    const approve = async (count?: number) => {
+      const response = await post(SUPPORT_OPS_ROUTES.followupApprove(id), {
+        idempotencyKey: key(),
+        count,
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return followupViewSchema.parse(response.json());
+    };
+    expect(await approve()).toMatchObject({ id, state: 'PREVIEW', secondCount: true });
+    expect(await approve(1)).toMatchObject({ id, state: 'RUNNING', results: { queued: 1 } });
+  });
 
   it('previews, confirms and lists an instruction, then withdraws it by version', async () => {
     const overview = opsOverviewSchema.parse((await get(SUPPORT_OPS_ROUTES.overview)).json());

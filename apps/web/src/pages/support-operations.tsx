@@ -18,7 +18,6 @@ import {
   cancelFollowup,
   fetchAffected,
   fetchFollowup,
-  fetchIncident,
   fetchInstructions,
   fetchOpsReport,
   fetchSettings,
@@ -223,19 +222,18 @@ export function BudgetCard({ budget }: { budget: OpsOverview['budget'] }) {
 
 // --- incidents, affected customers and follow-up ----------------------------------------------
 
+type ReviewedIncident = Pick<OpsOverview['incidents'][number], 'id' | 'title' | 'version'>;
+
 export function IncidentsPanel({
   info,
   mayManage,
   mayNotify,
-  followIncident,
 }: {
   info: OpsOverview;
   mayManage: boolean;
   mayNotify: boolean;
-  /** An incident resolved in the chat, offered for its separately approved follow-up. */
-  followIncident: string | null;
 }) {
-  const [resolved, setResolved] = useState<string | null>(followIncident);
+  const [resolved, setResolved] = useState<ReviewedIncident | null>(null);
   if (info.incidents.length === 0 && resolved === null)
     return (
       <Empty
@@ -246,13 +244,15 @@ export function IncidentsPanel({
     );
   return (
     <div className="stack">
-      {resolved !== null && mayNotify && <Followup incidentId={resolved} />}
+      {resolved !== null && mayNotify && (
+        <Followup key={resolved.id} incidentId={resolved.id} incidentTitle={resolved.title} />
+      )}
       {info.incidents.map((incident) => (
         <IncidentCard
           key={incident.id}
           incident={incident}
           mayManage={mayManage}
-          onResolved={() => setResolved(incident.id)}
+          onResolved={setResolved}
         />
       ))}
     </div>
@@ -266,10 +266,11 @@ function IncidentCard({
 }: {
   incident: OpsOverview['incidents'][number];
   mayManage: boolean;
-  onResolved: () => void;
+  onResolved: (reviewed: ReviewedIncident) => void;
 }) {
   const [minutes, setMinutes] = useState<30 | 60 | 180>(60);
-  const [asking, setAsking] = useState(false);
+  // The overview refreshes in the background. Only resolve the version the operator saw.
+  const [asking, setAsking] = useState<ReviewedIncident | null>(null);
   const [open, setOpen] = useState(false);
   const act = useAction(['incident-assistant', 'incidents', 'affected']);
   const resolution = useSubmissionKey();
@@ -304,7 +305,7 @@ function IncidentCard({
             >
               {t('web.ops_still_active')}
             </Button>
-            <Button disabled={act.isPending} onClick={() => setAsking(true)}>
+            <Button disabled={act.isPending} onClick={() => setAsking(incident)}>
               {t('web.ops_resolved')}
             </Button>
             <Button onClick={() => navigate(`/incidents/${incident.id}`)}>
@@ -337,23 +338,23 @@ function IncidentCard({
       {asking && (
         <ConfirmDialog
           title={t('web.ops_resolved')}
-          question={fill('web.ops_resolve_confirm', { title: incident.title })}
+          question={fill('web.ops_resolve_confirm', { title: asking.title })}
           confirmLabel={t('web.ops_resolved')}
           cancelLabel={t('web.assistant_cancel')}
-          onCancel={() => setAsking(false)}
+          onCancel={() => setAsking(null)}
           onConfirm={() => {
-            setAsking(false);
-            const idempotencyKey = resolution.current({ id: incident.id });
+            setAsking(null);
+            const command = { id: asking.id, expectedVersion: asking.version };
+            const idempotencyKey = resolution.current(command);
             act.mutate(async () => {
-              const { incident: current } = await fetchIncident(incident.id);
-              await actOnIncident({
-                id: incident.id,
-                action: 'resolve',
-                idempotencyKey,
-                expectedVersion: current.version,
-              });
+              try {
+                await actOnIncident({ ...command, action: 'resolve', idempotencyKey });
+              } catch (error) {
+                resolution.settleOn(error);
+                throw error;
+              }
               resolution.settle();
-              onResolved();
+              onResolved(asking);
             });
           }}
         />
@@ -408,7 +409,13 @@ function Affected({ incidentId }: { incidentId: string }) {
 }
 
 /** The second, separate approval. What is approved is this list and this text, nothing wider. */
-export function Followup({ incidentId }: { incidentId: string }) {
+export function Followup({
+  incidentId,
+  incidentTitle,
+}: {
+  incidentId: string;
+  incidentTitle: string;
+}) {
   const [text, setText] = useState('');
   const [view, setView] = useState<FollowupView | null>(null);
   const [count, setCount] = useState('');
@@ -418,7 +425,8 @@ export function Followup({ incidentId }: { incidentId: string }) {
     queryKey: ['followup', view?.id],
     queryFn: () => fetchFollowup(view!.id),
     enabled: view?.state === 'RUNNING',
-    refetchInterval: 4_000,
+    refetchInterval: (query) =>
+      (query.state.data?.state ?? view?.state) === 'RUNNING' ? 4_000 : false,
   });
   // A cancellation answers at once. The cached progress of a running batch is older than it.
   const shown = view !== null && view.state !== 'RUNNING' ? view : (live.data ?? view);
@@ -438,7 +446,13 @@ export function Followup({ incidentId }: { incidentId: string }) {
   });
   const needed = shown?.secondCount === true;
   return (
-    <Card title={t('web.ops_followup')}>
+    <Card
+      title={
+        <>
+          {t('web.ops_followup')} · <bdi>{incidentTitle}</bdi>
+        </>
+      }
+    >
       <div className="stack">
         {fault !== null && (
           <Banner tone="danger" role="alert">
@@ -512,7 +526,10 @@ export function Followup({ incidentId }: { incidentId: string }) {
                       run.mutate(() =>
                         approveFollowup(
                           shown.id,
-                          key.current({ id: shown.id }),
+                          key.current({
+                            id: shown.id,
+                            count: needed ? shown.recipients : undefined,
+                          }),
                           needed ? shown.recipients : undefined,
                         ),
                       )

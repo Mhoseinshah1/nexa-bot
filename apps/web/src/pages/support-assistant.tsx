@@ -117,10 +117,10 @@ export function SupportAssistantPage({
                 </div>
                 {tab === 'incidents' && (
                   <IncidentsPanel
+                    key={info.tenantId}
                     info={info}
                     mayManage={canManage}
                     mayNotify={mayNotify}
-                    followIncident={null}
                   />
                 )}
                 {tab === 'rules' && <InstructionsPanel mayManage={mayRules} />}
