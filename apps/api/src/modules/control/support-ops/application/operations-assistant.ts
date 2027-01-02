@@ -850,15 +850,16 @@ export class OperationsAssistant {
           )
         )
           return;
-        const current = await this.deps.settings.valueOf<boolean>(
+        const current = await this.deps.settingsService.get(
           c.scope,
+          c.actor,
           SUPPORT_OPS_SETTING_KEYS.automationPaused,
         );
-        if (current === paused) {
+        if (current.value === paused) {
           plan.notes.push(paused ? 'پاسخ خودکار از قبل متوقف است.' : 'پاسخ خودکار متوقف نیست.');
           return;
         }
-        plan.operations.push({ op: 'AUTOMATION', paused });
+        plan.operations.push({ op: 'AUTOMATION', paused, version: current.version });
         plan.preview.push(
           section({
             title: paused ? 'توقف پاسخ خودکار این فروشگاه' : 'ادامهٔ پاسخ خودکار این فروشگاه',
@@ -2927,18 +2928,14 @@ export class OperationsAssistant {
           await this.saveAlias(scope, actor, operation.name, operation.targets);
         return { text: `نام «${operation.name}» ذخیره شد.` };
       case 'AUTOMATION': {
-        const current = await this.deps.settingsService.get(
-          scope,
-          actor,
-          SUPPORT_OPS_SETTING_KEYS.automationPaused,
-        );
-        if (!resumed || current.value !== operation.paused)
-          await this.deps.settingsService.set(scope, actor, {
-            key: SUPPORT_OPS_SETTING_KEYS.automationPaused,
-            value: operation.paused,
-            expectedVersion: current.version,
-            idempotencyKey: key,
-          });
+        // A retry replays the original write. A fresh confirmation cannot override a newer pause.
+        const saved = await this.deps.settingsService.set(scope, actor, {
+          key: SUPPORT_OPS_SETTING_KEYS.automationPaused,
+          value: operation.paused,
+          expectedVersion: operation.version,
+          idempotencyKey: key,
+        });
+        if (!saved.changed) throw stale();
         return {
           text: operation.paused ? 'پاسخ خودکار متوقف شد.' : 'پاسخ خودکار ادامه پیدا می‌کند.',
         };

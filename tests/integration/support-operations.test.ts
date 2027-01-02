@@ -1279,6 +1279,44 @@ describe('support operations: administrator to customer', () => {
     expect(both.proposal).toBeDefined();
   });
 
+  it('requires automatic reply authority on resume, including after a preview', async () => {
+    const admin = await createAdmin(c(), tenantA, { username: 'ops-pauser', roleKeys: ['owner'] });
+    const actor = adminActorFor(admin);
+    const name = 'support.ops.automation_paused';
+    await setting(name, true);
+    const resume = await ask('پاسخ خودکار رو دوباره روشن کن', actor);
+    await db().execute(sql`INSERT INTO admin_permission_overrides
+      (tenant_id, admin_id, permission_key, effect, reason, created_by_admin_id)
+      VALUES (${SEED_IDS.tenantA}, ${admin.id}, 'support_ai.auto_reply', 'DENY', 'test', ${owner.id})`);
+    const set = async (value: boolean) =>
+      c().settingsService.set(tenantA, actor, {
+        key: name,
+        value,
+        expectedVersion: (await c().settingsService.get(tenantA, actor, name)).version,
+        idempotencyKey: key('resume'),
+      });
+    await expect(confirm(resume, actor)).rejects.toMatchObject({ kind: 'PERMISSION_DENIED' });
+    await expect(set(false)).rejects.toMatchObject({ kind: 'PERMISSION_DENIED' });
+    expect(
+      await rows(sql`SELECT id FROM audit_logs WHERE entity_id=${name}
+      AND action='settings.set' AND result='DENIED'
+      AND after->>'deniedPermission'='support_ai.auto_reply'`),
+    ).toHaveLength(2);
+    expect((await c().settingsService.get(tenantA, owner, name)).value).toBe(true);
+    await setting(name, false);
+    expect((await set(true)).changed).toBe(true);
+  });
+
+  it('refuses an older resume preview after another administrator paused again', async () => {
+    const name = 'support.ops.automation_paused';
+    await setting(name, true);
+    const resume = await ask('پاسخ خودکار رو دوباره روشن کن');
+    await setting(name, false);
+    await setting(name, true);
+    await expect(confirm(resume)).rejects.toMatchObject({ code: 'support_ai.proposal_stale' });
+    expect((await c().settingsService.get(tenantA, owner, name)).value).toBe(true);
+  });
+
   it('J21: how many wait is answerable for resolved incidents, and a resumed pause is a success', async () => {
     await confirm(await ask('مولتی لوکیشن قطعه'));
     await confirm(await ask('آلمان ویژه قطعه'));

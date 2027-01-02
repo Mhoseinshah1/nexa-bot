@@ -74,7 +74,7 @@ export type OpsOperation =
       readonly name: string;
       readonly targets: readonly SupportTarget[];
     }
-  | { readonly op: 'AUTOMATION'; readonly paused: boolean }
+  | { readonly op: 'AUTOMATION'; readonly paused: boolean; readonly version: number | null }
   /** `count` is set only on the second confirmation a large list needs. */
   | { readonly op: 'FOLLOWUP_SEND'; readonly followupId: string; readonly count: number | null };
 
