@@ -446,6 +446,7 @@ export class DrizzleRickpanelSupportRepository {
         customerId: services.customerId,
         panelId: services.panelId,
         username: services.providerUsername,
+        missingOnPanelAt: services.missingOnPanelAt,
         subscriptionUrl: services.subscriptionUrl,
         state: services.state,
       })
@@ -647,8 +648,8 @@ export class DrizzleRickpanelSupportRepository {
       );
   }
 
-  /** A person answered: every automatic reply still waiting on this ticket is withdrawn. */
-  async dropAssistantReplies(
+  /** Withdraw automatic replies on takeover and all pending replies on a changed identity. */
+  async dropReplies(
     scope: TenantContext,
     ticketId: string,
     reason: string,
@@ -662,7 +663,7 @@ export class DrizzleRickpanelSupportRepository {
         and(
           eq(rickpanelTicketMessages.tenantId, requireTenantId(scope)),
           eq(rickpanelTicketMessages.rickpanelTicketId, ticketId),
-          eq(rickpanelTicketMessages.sender, 'ASSISTANT'),
+          reason === 'IDENTITY' ? undefined : eq(rickpanelTicketMessages.sender, 'ASSISTANT'),
           eq(rickpanelTicketMessages.state, 'PENDING'),
         ),
       )
@@ -852,7 +853,15 @@ export class DrizzleRickpanelSupportRepository {
   /** A grant the assistant spent in this conversation and never managed to say. */
   async untoldGrant(
     scope: TenantContext,
-    input: { readonly customerId: string; readonly threadId: string; readonly since: Date },
+    input: {
+      readonly customerId: string;
+      readonly serviceId: string;
+      readonly panelId: string;
+      readonly entitlementKey: string;
+      readonly channel: string;
+      readonly threadId: string;
+      readonly since: Date;
+    },
   ): Promise<{ readonly id: string } | null> {
     const [row] = await this.exec()
       .select({ id: emergencyGrants.id })
@@ -861,6 +870,10 @@ export class DrizzleRickpanelSupportRepository {
         and(
           eq(emergencyGrants.tenantId, requireTenantId(scope)),
           eq(emergencyGrants.customerId, input.customerId),
+          eq(emergencyGrants.serviceId, input.serviceId),
+          eq(emergencyGrants.panelId, input.panelId),
+          eq(emergencyGrants.entitlementKey, input.entitlementKey),
+          eq(emergencyGrants.channel, input.channel),
           eq(emergencyGrants.threadId, input.threadId),
           eq(emergencyGrants.actorKind, 'SYSTEM'),
           eq(emergencyGrants.state, 'CONFIRMED'),

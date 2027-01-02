@@ -164,6 +164,7 @@ export class RickpanelSyncService {
         return (
           row === undefined ||
           row.ticket.status === 'unavailable' ||
+          row.ticket.username !== (ticket.username?.slice(0, 200) ?? null) ||
           row.uncertain ||
           row.ticket.syncedUpdatedAt?.getTime() !== ticket.updated_at.getTime() ||
           // Two messages inside one second leave `updated_at` where it was.
@@ -185,7 +186,8 @@ export class RickpanelSyncService {
         if (detail.status === 404) continue;
         return { failure: detail.failure, retryAfterMs: detail.retryAfterMs ?? null };
       }
-      if (detail.value.messages === undefined) return { failure: 'MALFORMED_RESPONSE' };
+      if (detail.value.id !== ticket.id || detail.value.messages === undefined)
+        return { failure: 'MALFORMED_RESPONSE' };
       await this.ticket(scope, config, connection, detail.value, askedAt);
     }
     return { failure: null };
@@ -210,7 +212,7 @@ export class RickpanelSyncService {
           { status: 'unavailable', missingSince: ticket.missingSince ?? now, updatedAt: now },
           tx,
         );
-        await this.deps.repository.dropAssistantReplies(scope, ticket.id, 'UNAVAILABLE', now, tx);
+        await this.deps.repository.dropReplies(scope, ticket.id, 'UNAVAILABLE', now, tx);
       }
     });
   }
@@ -302,7 +304,7 @@ export class RickpanelSyncService {
             tx,
           );
       if (person) {
-        await this.deps.repository.dropAssistantReplies(scope, ticket.id, 'HUMAN_REPLIED', now, tx);
+        await this.deps.repository.dropReplies(scope, ticket.id, 'HUMAN_REPLIED', now, tx);
         if (ticket.ticketId === null)
           await this.deps.repository.patchTicket(
             scope,
@@ -318,9 +320,21 @@ export class RickpanelSyncService {
         last !== undefined &&
         !isCustomerMessage(last) &&
         local.some((m) => m.sender === 'ASSISTANT' && sameText(m.body, last.body));
+      const username = remote.username?.slice(0, 200) ?? null;
+      const changed = username !== ticket.username;
+      if (changed) await this.deps.repository.dropReplies(scope, ticket.id, 'IDENTITY', now, tx);
       const patch = {
+        ...(changed
+          ? {
+              identity: 'UNLINKED',
+              customerId: null,
+              serviceId: null,
+              ticketId: null,
+              linkedByAdminId: null,
+            }
+          : {}),
         subject: remote.subject.slice(0, 300),
-        username: remote.username?.slice(0, 200) ?? null,
+        username,
         status: remote.status === 'closed' ? 'closed' : 'open',
         missingSince: null,
         remoteUpdatedAt: remote.updated_at,
@@ -380,7 +394,7 @@ export class RickpanelSyncService {
     ticket: RickpanelTicketRow,
   ): Promise<{ done: boolean; error: string | null }> {
     const waiting = await this.waiting(scope, ticket.id, config.syncFrom ?? this.deps.clock.now());
-    if (waiting.length === 0 && ticket.identity !== 'UNLINKED')
+    if (waiting.length === 0 && ticket.identity !== 'UNLINKED' && ticket.linkedByAdminId === null)
       return { done: true, error: ticket.syncError };
     const identity = await this.identify(scope, connection, ticket);
     if (identity === null) return { done: false, error: 'IDENTITY_UNAVAILABLE' };
@@ -389,7 +403,17 @@ export class RickpanelSyncService {
       identity.state === 'VERIFIED' &&
       identity.customerId === ticket.customerId &&
       identity.serviceId === ticket.serviceId;
-    await this.deps.uow.run(scope, async (tx) => {
+    const current = await this.deps.uow.run(scope, async (tx) => {
+      const row = await this.deps.repository.ticket(scope, ticket.id, tx, true);
+      if (
+        row === null ||
+        row.username !== ticket.username ||
+        row.customerId !== ticket.customerId ||
+        row.serviceId !== ticket.serviceId ||
+        row.ticketId !== ticket.ticketId ||
+        row.linkedByAdminId !== ticket.linkedByAdminId
+      )
+        return false;
       await this.deps.repository.patchTicket(
         scope,
         ticket.id,
@@ -398,14 +422,15 @@ export class RickpanelSyncService {
           customerId: identity.customerId,
           serviceId: identity.serviceId,
           // Another owner never inherits the previous owner's conversation.
-          ...(same ? {} : { ticketId: null }),
+          ...(same ? {} : { ticketId: null, linkedByAdminId: null }),
           updatedAt: now,
         },
         tx,
       );
-      if (!same)
-        await this.deps.repository.dropAssistantReplies(scope, ticket.id, 'IDENTITY', now, tx);
+      if (!same) await this.deps.repository.dropReplies(scope, ticket.id, 'IDENTITY', now, tx);
+      return true;
     });
+    if (!current) return { done: false, error: 'IDENTITY_UNAVAILABLE' };
     if (identity.state !== 'VERIFIED' || identity.customerId === null)
       return { done: true, error: null };
     let ticketId = same ? ticket.ticketId : null;
@@ -429,8 +454,19 @@ export class RickpanelSyncService {
         text,
       });
       if (typeof posted === 'string') return { done: true, error: posted };
-      ticketId = posted.ticketId;
-      await this.deps.uow.run(scope, async (tx) => {
+      const previousTicketId = ticketId;
+      const linked = await this.deps.uow.run(scope, async (tx) => {
+        // A manual reassignment or sync can win while the NEXA ticket is being posted.
+        const row = await this.deps.repository.ticket(scope, ticket.id, tx, true);
+        if (
+          row === null ||
+          row.identity !== 'VERIFIED' ||
+          row.username !== ticket.username ||
+          row.customerId !== identity.customerId ||
+          row.serviceId !== identity.serviceId ||
+          row.ticketId !== previousTicketId
+        )
+          return false;
         await this.deps.repository.mirrored(scope, message.id, posted.messageId, now, tx);
         await this.deps.repository.patchTicket(
           scope,
@@ -440,7 +476,10 @@ export class RickpanelSyncService {
         );
         if (person || message.attachments.length > 0)
           await this.deps.humanTookOver(scope, posted.ticketId, now, tx);
+        return true;
       });
+      if (!linked) return { done: false, error: 'IDENTITY_UNAVAILABLE' };
+      ticketId = posted.ticketId;
     }
     return { done: true, error: null };
   }
@@ -506,18 +545,26 @@ export class RickpanelSyncService {
       customerId: null,
       serviceId: null,
     });
-    if (ticket.linkedByAdminId !== null && ticket.serviceId !== null) {
-      const service = await this.deps.repository.service(scope, ticket.serviceId);
-      return service !== null &&
-        service.customerId === ticket.customerId &&
-        service.panelId === ticket.panelId &&
-        service.state !== 'TERMINATED'
-        ? { state: 'VERIFIED', customerId: service.customerId, serviceId: service.id }
-        : no('STALE');
-    }
     if (ticket.username === null || !isSendableProviderUsername(ticket.username))
       return no('MISSING');
-    const named = await this.deps.repository.servicesNamed(scope, ticket.panelId, ticket.username);
+    // A manual selection disambiguates local rows. It cannot replace current provider proof.
+    const manual =
+      ticket.linkedByAdminId !== null && ticket.serviceId !== null
+        ? await this.deps.repository.service(scope, ticket.serviceId)
+        : null;
+    if (
+      ticket.linkedByAdminId !== null &&
+      (manual === null ||
+        manual.customerId !== ticket.customerId ||
+        manual.panelId !== ticket.panelId ||
+        manual.state === 'TERMINATED' ||
+        manual.username.toLowerCase() !== ticket.username.toLowerCase())
+    )
+      return no('STALE');
+    const named =
+      manual === null
+        ? await this.deps.repository.servicesNamed(scope, ticket.panelId, ticket.username)
+        : [manual];
     const [service] = named;
     if (service === undefined) return no('MISSING');
     if (named.length > 1) return no('AMBIGUOUS');
@@ -525,15 +572,62 @@ export class RickpanelSyncService {
     if (connection === null || !(await this.deps.connector.admit(scope, true))) return null;
     const account = await this.deps.adapter.account(connection, ticket.username);
     if (!account.ok) return account.status === 404 ? no('STALE') : null;
-    return sameSubscription(account.value, service.subscriptionUrl)
+    return account.value.username.toLowerCase() === ticket.username.toLowerCase() &&
+      sameSubscription(account.value, service.subscriptionUrl)
       ? { state: 'VERIFIED', customerId: service.customerId, serviceId: service.id }
       : no('STALE');
   }
 
-  /** A person verified the owner. Only a live service on the ticket's own panel qualifies. */
+  /** Read the provider outside the write transaction. Never log or persist the proof. */
+  async proveLink(scope: TenantContext, ticketId: string, serviceId: string, adminId: string) {
+    const ticket = await this.deps.repository.ticket(scope, ticketId);
+    const service = await this.deps.repository.service(scope, serviceId);
+    if (ticket === null || service === null || service.state === 'TERMINATED')
+      throw errors.notFound('rickpanel_support.not_found', 'No such ticket or service.');
+    const config = await this.deps.repository.config(scope, ticket.panelId);
+    if (!config?.readSideEffectAcknowledgedAt)
+      throw errors.conflict('rickpanel_support.link_refused', 'Ticket read not acknowledged.');
+    const connection = await this.deps.connector.connect(scope, ticket.panelId);
+    if (connection === null || !(await this.deps.connector.admit(scope, false)))
+      throw errors.conflict('rickpanel_support.link_refused', 'Panel unavailable.');
+    const remote = await this.deps.adapter.detail(connection, ticket.remoteId);
+    if (
+      !remote.ok ||
+      remote.value.id !== ticket.remoteId ||
+      ticket.username === null ||
+      remote.value.username !== ticket.username
+    )
+      throw errors.conflict(
+        'rickpanel_support.link_refused',
+        'Ticket owner could not be verified.',
+      );
+    const identity = await this.identify(scope, connection, {
+      ...ticket,
+      linkedByAdminId: adminId,
+      serviceId,
+      customerId: service.customerId,
+    });
+    if (identity?.state !== 'VERIFIED')
+      throw errors.conflict(
+        'rickpanel_support.link_refused',
+        'Could not verify the current subscription.',
+      );
+    return {
+      connection,
+      ticketId,
+      serviceId,
+      adminId,
+      customerId: service.customerId,
+      subscriptionUrl: service.subscriptionUrl,
+      username: ticket.username,
+      panelId: ticket.panelId,
+    };
+  }
+
+  /** Revalidate the chosen account against the exact records checked before the lock. */
   async link(
     scope: TenantContext,
-    input: { readonly ticketId: string; readonly serviceId: string; readonly adminId: string },
+    input: Awaited<ReturnType<RickpanelSyncService['proveLink']>>,
     tx: TransactionScope,
   ): Promise<RickpanelTicketRow> {
     const ticket = await this.deps.repository.ticket(scope, input.ticketId, tx, true);
@@ -542,7 +636,13 @@ export class RickpanelSyncService {
       throw errors.notFound('rickpanel_support.not_found', 'No such ticket or service.');
     if (
       service.panelId !== ticket.panelId ||
-      (ticket.username !== null && ticket.username.toLowerCase() !== service.username.toLowerCase())
+      ticket.panelId !== input.panelId ||
+      service.customerId !== input.customerId ||
+      service.subscriptionUrl !== input.subscriptionUrl ||
+      service.missingOnPanelAt !== null ||
+      ticket.username !== input.username ||
+      ticket.username === null ||
+      ticket.username.toLowerCase() !== service.username.toLowerCase()
     )
       throw errors.conflict(
         'rickpanel_support.link_refused',
@@ -554,13 +654,15 @@ export class RickpanelSyncService {
       customerId: service.customerId,
       serviceId: service.id,
       linkedByAdminId: input.adminId,
-      ...(ticket.customerId === service.customerId ? {} : { ticketId: null }),
+      ...(ticket.customerId === service.customerId && ticket.serviceId === service.id
+        ? {}
+        : { ticketId: null }),
       updatedAt: now,
     };
     await this.deps.repository.patchTicket(scope, ticket.id, set, tx);
     // An answer written from the previous owner's facts is never delivered to the new one.
     if (ticket.customerId !== service.customerId || ticket.serviceId !== service.id)
-      await this.deps.repository.dropAssistantReplies(scope, ticket.id, 'IDENTITY', now, tx);
+      await this.deps.repository.dropReplies(scope, ticket.id, 'IDENTITY', now, tx);
     return { ...ticket, ...set };
   }
 }

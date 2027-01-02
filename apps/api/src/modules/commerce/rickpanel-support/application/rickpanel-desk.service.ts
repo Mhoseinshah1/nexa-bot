@@ -19,6 +19,7 @@ import {
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { runAuthorizedMutation } from '../../../platform/access/application/authorized-mutation.js';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
+import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { SessionRepository } from '../../../platform/identity/application/ports.js';
 import type { RickpanelSupportAdapter } from '../../../platform/providers/infrastructure/rickpanel-support.adapter.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
@@ -45,6 +46,20 @@ const REPLY = 'tickets.reply' satisfies PermissionKey;
 const CLOSE = 'tickets.close' satisfies PermissionKey;
 const ASSIGN = 'tickets.assign' satisfies PermissionKey;
 const CONFIGURE = 'rickpanel_support.configure' satisfies PermissionKey;
+
+/** Bind a NEXA message to the route that was authorized when it was written. */
+function linkedReplyKey(ticket: RickpanelTicketRow, messageId: string): string {
+  const route = hashRequest({
+    tenant: ticket.tenantId,
+    panel: ticket.panelId,
+    remote: ticket.remoteId,
+    account: ticket.username,
+    customer: ticket.customerId,
+    service: ticket.serviceId,
+    origin: ticket.ticketId,
+  });
+  return `ticket:${messageId}:${route}`;
+}
 
 const SEND_LEASE_MS = 60_000;
 const SEND_ATTEMPTS = 5;
@@ -77,7 +92,7 @@ export interface RickpanelDeskDeps {
   readonly repository: DrizzleRickpanelSupportRepository;
   readonly connector: RickpanelConnector;
   readonly adapter: RickpanelSupportAdapter;
-  readonly sync: Pick<RickpanelSyncService, 'link' | 'deliver'>;
+  readonly sync: Pick<RickpanelSyncService, 'link' | 'deliver' | 'proveLink' | 'identify'>;
   readonly tickets: () => Pick<
     TicketService,
     'reply' | 'canStampReplyNotification' | 'attachmentFacts' | 'setStatus'
@@ -333,6 +348,16 @@ export class RickpanelDeskService implements TicketExternalChannel {
         if (before.rickpanelTicketId === id && before.body === input.body) return;
         throw errors.conflict(RICKPANEL_SUPPORT_ERRORS.CHANGED, 'That key was already used.');
       }
+      const current = await this.deps.repository.ticket(scope, id, tx, true);
+      if (
+        current === null ||
+        current.status !== 'open' ||
+        current.ticketId !== null ||
+        current.username !== ticket.username ||
+        current.customerId !== ticket.customerId ||
+        current.serviceId !== ticket.serviceId
+      )
+        throw errors.conflict(RICKPANEL_SUPPORT_ERRORS.CHANGED, 'The conversation changed.');
       const messageId = this.deps.ids.uuid();
       const now = this.deps.clock.now();
       await this.deps.repository.queueReply(
@@ -393,7 +418,7 @@ export class RickpanelDeskService implements TicketExternalChannel {
       const row = await this.deps.repository.ticket(scope, id, tx);
       if (row === null) throw this.notFound();
       if (action === 'TAKE_OVER' || action === 'CLOSE') {
-        await this.deps.repository.dropAssistantReplies(scope, id, 'HUMAN_OWNED', now, tx);
+        await this.deps.repository.dropReplies(scope, id, 'HUMAN_OWNED', now, tx);
         if (row.ticketId !== null) await this.deps.control.takeOver(scope, row.ticketId, now, tx);
         else if (action === 'TAKE_OVER')
           await this.deps.repository.patchTicket(
@@ -449,13 +474,11 @@ export class RickpanelDeskService implements TicketExternalChannel {
       entityType: 'RickpanelTicket',
       entityId: id,
     };
+    await this.deps.guard.check(scope, actor, ASSIGN);
+    const proof = await this.deps.sync.proveLink(scope, id, serviceId, this.adminOf(actor));
     const { ticket, config } = await this.mutate(scope, actor, ASSIGN, entity, async (tx) => {
       const before = await this.deps.repository.ticket(scope, id, tx, true);
-      const linked = await this.deps.sync.link(
-        scope,
-        { ticketId: id, serviceId, adminId: this.adminOf(actor) },
-        tx,
-      );
+      const linked = await this.deps.sync.link(scope, proof, tx);
       await this.deps.audit.record(
         scope,
         actor,
@@ -473,7 +496,8 @@ export class RickpanelDeskService implements TicketExternalChannel {
       };
     });
     // A question that was waiting only for its owner becomes an ordinary NEXA ticket now.
-    if (config?.syncEnabled === true) await this.deps.sync.deliver(scope, config, null, ticket);
+    if (config?.syncEnabled === true)
+      await this.deps.sync.deliver(scope, config, proof.connection, ticket);
   }
 
   // --- TicketExternalChannel ---------------------------------------------------------------
@@ -562,19 +586,13 @@ export class RickpanelDeskService implements TicketExternalChannel {
             }),
         ticketMessageId: input.messageId,
         adminId: input.adminId,
-        idempotencyKey: `ticket:${input.messageId}`,
+        idempotencyKey: linkedReplyKey(route.row, input.messageId),
         now: input.now,
       },
       tx,
     );
     if (input.sender !== 'ADMIN') return;
-    await this.deps.repository.dropAssistantReplies(
-      scope,
-      route.row.id,
-      'HUMAN_REPLIED',
-      input.now,
-      tx,
-    );
+    await this.deps.repository.dropReplies(scope, route.row.id, 'HUMAN_REPLIED', input.now, tx);
     await this.deps.repository.patchTicket(
       scope,
       route.row.id,
@@ -611,6 +629,13 @@ export class RickpanelDeskService implements TicketExternalChannel {
           .then(() => 'SETTLED' as const);
       const ticket = await this.deps.repository.ticket(scope, message.rickpanelTicketId, tx);
       if (ticket === null) return settle('FAILED', 'NOT_FOUND');
+      if (
+        message.ticketMessageId !== null &&
+        (ticket.identity !== 'VERIFIED' ||
+          ticket.ticketId === null ||
+          message.idempotencyKey !== linkedReplyKey(ticket, message.ticketMessageId))
+      )
+        return settle('DROPPED', 'IDENTITY');
       if (message.sender === 'ASSISTANT') {
         // Everything that could have changed since it was written: the switch, the owner, the
         // incident, a person's reply, a newer question. Checked under the NEXA ticket's lock.
@@ -639,11 +664,12 @@ export class RickpanelDeskService implements TicketExternalChannel {
     if (claim === 'SETTLED') return true;
     const { message, ticket } = claim;
     const connection = await this.deps.connector.connect(scope, ticket.panelId);
-    const file =
+    const attachment =
       !claim.file || message.ticketMessageId === null
         ? null
-        : ((await this.deps.tickets().attachmentFacts(scope, message.ticketMessageId))?.file ??
-          null);
+        : await this.deps.tickets().attachmentFacts(scope, message.ticketMessageId);
+    const file =
+      attachment !== null && attachment.ticketId === ticket.ticketId ? attachment.file : null;
     const seen = new Set(
       (await this.deps.repository.messages(scope, ticket.id)).flatMap((m) =>
         m.remoteId === null ? [] : [m.remoteId],
@@ -657,6 +683,52 @@ export class RickpanelDeskService implements TicketExternalChannel {
     if (!ready) {
       await this.retry(scope, message, 'PANEL_UNAVAILABLE', null);
       return true;
+    }
+    // The remote ticket itself may have changed owner before the next sync. Detail marks
+    // the ticket read, so require the store's recorded acknowledgement for this read too.
+    const config = await this.deps.repository.config(scope, ticket.panelId);
+    if (!config?.readSideEffectAcknowledgedAt) {
+      await this.settle(scope, message, { state: 'DROPPED', failureCode: 'NOT_ACKNOWLEDGED' });
+      return true;
+    }
+    if (!(await this.deps.connector.admit(scope, true))) {
+      await this.retry(scope, message, 'PANEL_UNAVAILABLE', null);
+      return true;
+    }
+    const remote = await this.deps.adapter.detail(connection, ticket.remoteId);
+    if (!remote.ok) {
+      if (remote.status === 404)
+        await this.settle(scope, message, { state: 'FAILED', failureCode: 'TICKET_GONE' });
+      else await this.retry(scope, message, remote.failure, remote.retryAfterMs ?? null);
+      return true;
+    }
+    if (
+      remote.value.id !== ticket.remoteId ||
+      (remote.value.username ?? null) !== ticket.username ||
+      remote.value.status === 'closed'
+    ) {
+      await this.settle(scope, message, { state: 'DROPPED', failureCode: 'IDENTITY' });
+      return true;
+    }
+    // Every retry, including staff attachments, checks the current provider identity.
+    if (message.ticketMessageId !== null) {
+      const identity = await this.deps.sync.identify(scope, connection, ticket);
+      if (identity === null) {
+        await this.retry(scope, message, 'IDENTITY_UNAVAILABLE', null);
+        return true;
+      }
+      const current = await this.deps.repository.ticket(scope, ticket.id);
+      if (
+        identity.state !== 'VERIFIED' ||
+        identity.customerId !== ticket.customerId ||
+        identity.serviceId !== ticket.serviceId ||
+        current?.status !== 'open' ||
+        current.identity !== 'VERIFIED' ||
+        message.idempotencyKey !== linkedReplyKey(current, message.ticketMessageId)
+      ) {
+        await this.settle(scope, message, { state: 'DROPPED', failureCode: 'IDENTITY' });
+        return true;
+      }
     }
     const answer = await this.deps.adapter.reply(
       connection,
@@ -698,7 +770,7 @@ export class RickpanelDeskService implements TicketExternalChannel {
     scope: TenantContext,
     message: RickpanelMessageRow,
     set: {
-      readonly state: 'SENT' | 'FAILED' | 'UNKNOWN';
+      readonly state: 'SENT' | 'FAILED' | 'UNKNOWN' | 'DROPPED';
       readonly failureCode: string | null;
       readonly remoteId?: number;
     },

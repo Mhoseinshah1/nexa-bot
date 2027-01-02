@@ -126,13 +126,6 @@ export class EmergencyRechargeService {
     },
   ): Promise<EmergencyGrantResult | null> {
     if (!reportsDisconnection(input.text)) return null;
-    // The panel was already changed for them, and a newer message or a restart kept the answer.
-    const untold = await this.deps.repository.untoldGrant(scope, {
-      customerId: input.customerId,
-      threadId: input.threadId,
-      since: new Date(this.deps.clock.now().getTime() - UNTOLD_MS),
-    });
-    if (untold !== null) return this.result(scope, 'CONFIRMED', 'GRANTED');
     const services = await this.deps.repository.automaticEmergencyServices(scope, input.customerId);
     if (services.length === 0) return null;
     const ticket =
@@ -202,6 +195,7 @@ export class EmergencyRechargeService {
     if (
       service === null ||
       service.customerId !== input.customerId ||
+      service.missingOnPanelAt !== null ||
       service.state === 'TERMINATED'
     )
       return refuse('NOT_OWNED');
@@ -218,10 +212,32 @@ export class EmergencyRechargeService {
     const before = await read();
     if (before === null) return refuse('UNAVAILABLE');
     const token = subscriptionTokenOf(service.subscriptionUrl);
-    if (token === null || !sameSubscription(before, service.subscriptionUrl))
+    if (
+      token === null ||
+      before.username.toLowerCase() !== service.username.toLowerCase() ||
+      !sameSubscription(before, service.subscriptionUrl)
+    )
       return refuse('IDENTITY_UNCONFIRMED');
-    const earlier = await this.reconcile(scope, service.id, before);
+    const earlier = await this.reconcile(scope, service, before);
     if (earlier !== null) return earlier;
+    // A previous reply may have been lost. Only announce it on the same thread while the
+    // same subscription is still active, after rechecking ownership and the panel switch.
+    if (
+      input.threadId !== null &&
+      before.status === 'active' &&
+      before.emergency_eligible === false
+    ) {
+      const untold = await this.deps.repository.untoldGrant(scope, {
+        customerId: input.customerId,
+        threadId: input.threadId,
+        serviceId: service.id,
+        panelId: service.panelId,
+        channel: input.channel,
+        entitlementKey: entitlementKeyOf(before),
+        since: new Date(this.deps.clock.now().getTime() - UNTOLD_MS),
+      });
+      if (untold !== null) return this.result(scope, 'CONFIRMED', 'GRANTED');
+    }
     const refusal = emergencyRefusal(before);
     if (refusal !== null) return refuse(refusal);
 
@@ -241,6 +257,9 @@ export class EmergencyRechargeService {
       if (
         current?.customerId !== input.customerId ||
         current.subscriptionUrl !== service.subscriptionUrl ||
+        current.panelId !== service.panelId ||
+        current.username !== service.username ||
+        current.missingOnPanelAt !== null ||
         current.state === 'TERMINATED'
       )
         return 'NOT_OWNED';
@@ -292,7 +311,12 @@ export class EmergencyRechargeService {
 
     const answer = await this.deps.adapter.emergency(connection, token);
     const after = await read();
-    const [state, code] = settledBy(answer, after);
+    const matched =
+      after !== null &&
+      after.created_at === before.created_at &&
+      after.username.toLowerCase() === before.username.toLowerCase() &&
+      sameSubscription(after, service.subscriptionUrl);
+    const [state, code] = settledBy(answer, matched ? after : null);
     await this.settle(scope, actor, entity, id, state, code);
     return this.result(scope, state, code);
   }
@@ -300,17 +324,24 @@ export class EmergencyRechargeService {
   /** What an unfinished earlier request came to, when the account now says so. */
   private async reconcile(
     scope: TenantContext,
-    serviceId: string,
+    service: { readonly id: string; readonly customerId: string; readonly panelId: string },
     account: RickpanelAccount,
   ): Promise<EmergencyGrantResult | null> {
     const now = this.deps.clock.now();
-    const open = (await this.deps.repository.grants(scope, serviceId)).filter(
+    const open = (await this.deps.repository.grants(scope, service.id)).filter(
       (grant: EmergencyGrantRow) => grant.state === 'REQUESTED' || grant.state === 'UNCERTAIN',
     );
     for (const grant of open) {
       if (grant.state === 'REQUESTED' && grant.requestedAt.getTime() > now.getTime() - IN_FLIGHT_MS)
         return this.result(scope, 'UNCERTAIN', 'IN_PROGRESS');
-      const spent = account.emergency_eligible === false;
+      // Never infer success from ineligibility alone or use a renewal as proof of a past grant.
+      const samePeriod = grant.entitlementKey === entitlementKeyOf(account);
+      const spent =
+        samePeriod &&
+        grant.customerId === service.customerId &&
+        grant.panelId === service.panelId &&
+        account.status === 'active' &&
+        account.emergency_eligible === false;
       await this.deps.uow.run(scope, (tx) =>
         this.deps.repository.settleGrant(
           scope,
@@ -321,6 +352,7 @@ export class EmergencyRechargeService {
           tx,
         ),
       );
+      if (samePeriod && !spent) return this.result(scope, 'UNCERTAIN', 'UNCONFIRMED');
     }
     return null;
   }

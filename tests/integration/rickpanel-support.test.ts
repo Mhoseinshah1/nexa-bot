@@ -325,10 +325,106 @@ describe('RickPanel support', () => {
       c().rickpanelDesk.link(tenantA, owner, missing.id, buyer.serviceId),
     ).rejects.toMatchObject({ code: 'rickpanel_support.link_refused' });
     const stale = list.find((t) => t.identity === 'STALE')!;
+    await expect(
+      c().rickpanelDesk.link(tenantA, owner, stale.id, reused.serviceId),
+    ).rejects.toMatchObject({ code: 'rickpanel_support.link_refused' });
+    expect(await rows(sql`SELECT 1 FROM tickets`)).toEqual([]);
+    // Manual selection is valid once the panel corroborates the chosen service again.
+    panel.user(reused.username)!.subToken = reused.token;
     await c().rickpanelDesk.link(tenantA, owner, stale.id, reused.serviceId);
     const linked = (await inbox()).find((t) => t.id === stale.id)!;
     expect(linked).toMatchObject({ identity: 'VERIFIED' });
     expect(linked.ticketId).not.toBeNull();
+  });
+
+  it('binding guard drops queued staff text and files when a manually linked owner changes', async () => {
+    const buyer = await customer('901101');
+    await configure({ ...ON, autoReplyEnabled: false });
+    const remote = desk.open(buyer.username, 'سلام');
+    await sync();
+    const [ticket] = await inbox();
+    await c().rickpanelDesk.link(tenantA, owner, ticket!.id, buyer.serviceId);
+    await c().rickpanelDesk.reply(tenantA, support, ticket!.id, {
+      body: 'پاسخ خصوصی',
+      idempotencyKey: key(),
+    });
+    await c().tickets.reply(tenantA, owner, {
+      ticketId: ticket!.ticketId!,
+      text: 'پیوست خصوصی',
+      attachment: {
+        fileName: 'instructions.txt',
+        mimeType: 'text/plain',
+        contentBase64: Buffer.from('synthetic guidance').toString('base64'),
+      },
+      idempotencyKey: key(),
+    });
+    expect(
+      await rows(sql`SELECT 1 FROM rickpanel_ticket_messages WHERE state='PENDING'`),
+    ).toHaveLength(2);
+    panel.user(buyer.username)!.subToken = 'changed-service-token';
+    desk.say(remote, 'user', 'پیام تازه');
+    await sync();
+    await deliver();
+    expect((await inbox())[0]).toMatchObject({ identity: 'STALE', ticketId: null });
+    expect(
+      await rows(sql`SELECT 1 FROM rickpanel_ticket_messages WHERE state='DROPPED'
+      AND failure_code='IDENTITY'`),
+    ).toHaveLength(2);
+    expect(desk.replies).toEqual([]);
+  });
+
+  it('binding guard rechecks provider ownership even when a pending reply retries before sync', async () => {
+    const buyer = await customer('901102');
+    await configure({ ...ON, autoReplyEnabled: false });
+    desk.open(buyer.username, 'سلام');
+    await sync();
+    const [ticket] = await inbox();
+    await c().rickpanelDesk.reply(tenantA, support, ticket!.id, {
+      body: 'پیام ویژه',
+      idempotencyKey: key(),
+    });
+    desk.nextReply = '429';
+    await deliver();
+    expect(
+      await rows(sql`SELECT 1 FROM rickpanel_ticket_messages WHERE state='PENDING'`),
+    ).toHaveLength(1);
+    panel.user(buyer.username)!.subToken = 'recycled-service-token';
+    await deliver();
+    expect(desk.replies).toEqual([]);
+    expect(
+      await rows(sql`SELECT 1 FROM rickpanel_ticket_messages WHERE state='DROPPED'
+      AND failure_code='IDENTITY'`),
+    ).toHaveLength(1);
+  });
+
+  it('binding guard stops a staff reply when the remote ticket moves before the next sync', async () => {
+    const buyer = await customer('901104');
+    const other = await customer('901105');
+    await configure({ ...ON, autoReplyEnabled: false });
+    const remote = desk.open(buyer.username, 'سلام');
+    await sync();
+    const [ticket] = await inbox();
+    await c().rickpanelDesk.reply(tenantA, support, ticket!.id, {
+      body: 'پاسخ اولیه',
+      idempotencyKey: key(),
+    });
+    desk.tickets.set(remote, { ...desk.tickets.get(remote)!, username: other.username });
+    await expect(
+      c().rickpanelDesk.link(tenantA, owner, ticket!.id, buyer.serviceId),
+    ).rejects.toMatchObject({ code: 'rickpanel_support.link_refused' });
+    await deliver();
+    expect(desk.replies).toEqual([]);
+    expect(
+      await rows(sql`SELECT 1 FROM rickpanel_ticket_messages WHERE state='DROPPED'
+      AND failure_code='IDENTITY'`),
+    ).toHaveLength(1);
+    // The remote username was the only change. There was no timestamp or message-count bump.
+    await sync();
+    expect((await inbox())[0]).toMatchObject({
+      username: other.username,
+      ticketId: null,
+      serviceId: other.serviceId,
+    });
   });
 
   it('a person answering on the panel stops the assistant, even for a reply about to leave', async () => {
@@ -641,6 +737,48 @@ describe('RickPanel support', () => {
       desk.emergency = 'grants';
       expect(await ask(slow.serviceId)).toMatchObject({ state: 'CONFIRMED' });
     });
+
+    it.each(['limited', 'expired'])(
+      'binding guard never confirms an inactive %s grant after a lost response',
+      async (status) => {
+        await configure({ ...ON, emergencyMode: 'AUTOMATIC' });
+        const buyer = await eligible('901103', status);
+        const threadId = c().ids.uuid();
+        const complain = () =>
+          c().emergencyRecharge.forComplaint(tenantA, {
+            customerId: buyer.customerId,
+            channel: 'BUSINESS',
+            threadId,
+            text: 'اینترنت قطع شده',
+          });
+        desk.emergency = 'drops';
+        expect(await complain()).toMatchObject({ state: 'UNCERTAIN', customerText: null });
+        desk.eligible.set(buyer.username, false);
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          expect(await complain()).toMatchObject({
+            state: 'UNCERTAIN',
+            code: 'UNCONFIRMED',
+            customerText: null,
+          });
+        }
+        expect(
+          await rows(sql`SELECT state FROM emergency_grants WHERE service_id=${buyer.serviceId}`),
+        ).toEqual([{ state: 'UNCERTAIN' }]);
+        // Only a live, active account of this same period now corroborates the grant.
+        panel.user(buyer.username)!.status = 'active';
+        expect(await complain()).toMatchObject({ state: 'CONFIRMED', code: 'GRANTED' });
+        // A renewal with an unchanged account and token must not inherit the previous notice.
+        panel.user(buyer.username)!.expire = 2_000_000_000;
+        expect(await complain()).toMatchObject({
+          state: 'DENIED',
+          code: 'STATE_NOT_ELIGIBLE',
+          customerText: null,
+        });
+        panel.user(buyer.username)!.status = status;
+        expect((await complain())?.state).not.toBe('CONFIRMED');
+        expect(desk.emergencies).toHaveLength(1);
+      },
+    );
 
     it('automatic mode answers a real disconnection on the same ticket, and nothing else', async () => {
       await configure({ ...ON, emergencyMode: 'AUTOMATIC' });
