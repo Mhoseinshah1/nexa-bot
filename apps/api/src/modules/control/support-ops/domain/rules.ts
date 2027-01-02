@@ -28,9 +28,27 @@ const TROUBLE =
 const HEALTHY =
   /سالم|مشکلی? ندار|مشکلی نیست|اوکیه|اوکی است|درسته|وصله|خوبه|قطع نیست|قطع نشد|کار میکنه|کار می کنه|کار میکند/u;
 const SOLVED =
-  /حل شد|رفع شد|درست شد|برطرف شد|اوکی شد|وصل شد|حلش کرد|رفعش کرد|hal shod|dorost shod/u;
+  /حل شد|رفع شد|درست شد|برطرف شد|اوکی شد|وصل شد|حلش کرد|رفعش کرد|hal shod|dorost shod|(?:قطعی|اختلال|مشکل) (?:تموم شد|تمام شد|پایان یافت)/u;
 const NOT_SOLVED =
-  /همچنان (?:برقرار|مشکل|قطع|اختلال)|(?:حل|رفع|درست|برطرف) نشد|هنوز (?:مشکل|قطع|اختلال|برقرار|هست|ادامه|باز)|ادامه داره|ادامه دارد/u;
+  /همچنان (?:برقرار|مشکل|قطع|اختلال)|(?:حل|رفع|درست|برطرف) نشد|(?:قطعی|اختلال|مشکل) (?:تموم نشد|تمام نشد|پایان نیافت)|هنوز (?:مشکل|قطع|اختلال|برقرار|هست|ادامه|باز)|ادامه داره|ادامه دارد/u;
+export const statusQuestion = (q: string) =>
+  /[؟?]|(?:^| )(?:ایا|یا نه|یا خیر|کی|چرا)(?= |$)/u.test(q) &&
+  (SOLVED.test(q) || NOT_SOLVED.test(q) || TROUBLE.test(q) || HEALTHY.test(q)) &&
+  !instructionKind(q);
+
+/** Do not promote reported speech or a request for a private alert to a customer instruction.
+ * Check before splitting: the quote and its retraction can be in separate clauses. */
+export function needsContext(text: string): boolean {
+  const { command } = labelled(text);
+  const q = fold(command);
+  const personal = /(?:^| )(?:بهم|به من|به خودم|به ما|بهمون) (?:بگو|خبر بده|اطلاع بده)(?= |$)/u;
+  const reported =
+    /(?:^| )(?:مشتری|کاربر)(?: ?ها|ا)? (?:گفت|گفته|گفتن|می ?گه|می ?گن|نوشت|نوشته|گزارش داد)(?= |:|$)/u;
+  const conditional = /(?:^| )(?:اگر|اگه|هر وقت|هروقت|در صورتی که)(?= |$)/u.test(q);
+  if (personal.test(q)) return true;
+  if (conditional) return !instructionKind(q) || /[،,؛;]/u.test(command);
+  return reported.test(q);
+}
 /** A guess is not a report. It is handed back as unread, so the administrator decides. */
 const UNSURE =
   /(?:^| )(?:شاید|احتمالا|ممکنه|فکر (?:کنم|نکنم|میکنم)|گمونم|به نظرم|مطمئن نیستم)(?= |$)/u;
@@ -84,14 +102,14 @@ const ordersElse = (left: string, right: string) =>
   ORDER.test(fold(right)) && !(instructionKind(fold(left)) === 'SAY' && !/ن$/u.test(fold(left)));
 const standsAlone = (q: string) => kindOf(q) !== null || healthy(q);
 /** «با چه برنامه‌ای کار می‌کنه» is a question to ask, not a report that something works. */
-const healthy = (q: string) => HEALTHY.test(q) && !SOLVED.test(q) && instructionKind(q) === null;
+const healthy = (q: string) =>
+  HEALTHY.test(q) && !SOLVED.test(q) && !statusQuestion(q) && instructionKind(q) === null;
 
 /** «همون مشکل برگشت»، «#a1b2 را دوباره باز کن»: the same outage again, as a new record. */
 export const RECURS = /(?:^| )(?:برگشت|برگشته|عود کرد\S*|دوباره|reopen)(?= |$)/u;
 const REOPEN = /(?:^| )(?:reopen|دوباره بازش? کن|باز دوباره|از نو بازش? کن)(?= |$)/u;
 
 function kindOf(q: string): OpsRequestKind | null {
-  if (REOPEN.test(q)) return 'INCIDENT_REPORT';
   const asks =
     /[؟?]|(?:^| )(?:چه|چند|کدوم|کدام|چیا|ایا)(?= |$)|(?:نشون|نشان) بده|لیست|بگو (?:چند|چه|کدوم)/u.test(
       q,
@@ -106,6 +124,8 @@ function kindOf(q: string): OpsRequestKind | null {
     if (/بیشتر|پرتکرار|امار|موضوع|چه مشکلی داشتن|چه مشکلاتی/u.test(q)) return 'QUERY_TOPICS';
     if (/مشکل|اختلال|رخداد|قطع|باز|وضعیت/u.test(q)) return 'QUERY_INCIDENTS';
   }
+  if (statusQuestion(q)) return 'QUERY_INCIDENTS';
+  if (REOPEN.test(q)) return 'INCIDENT_REPORT';
   if (/^(?:مشکلات|رخدادها?ی?|اختلال ?ها?ی?|موارد)(?: های?)? (?:باز|فعال)|^وضعیت|^چه خبر/u.test(q))
     return 'QUERY_INCIDENTS';
   if (/^(?:دستور ?ها?ی?|قوانین)(?: های?)? فعال/u.test(q)) return 'QUERY_INSTRUCTIONS';
@@ -212,7 +232,7 @@ const COMMON = new Set(
    داریم زمان رفع نداریم و یه یک یکی ساعت دقیقه پیش قبل قبلی همون همان همین حل درست اوکی سالم سالمه نداره ندارن بگو بگید
    توی تو ایراد خراب خرابه کند کنده کندی خیلی هنوز مدت شروع اعلام جز بجز غیر ماهه ماه شماره شناسه ویرایش محدود برگشت
    عود کرد بعضیا چنتا تعدادی چه چیه کسی کسایی افراد کاربرا کاربر دچار دارای نفر سه دو چهار شش دوازده
-   میخوره پایین پایینه moshkel ghat down service server`.split(/\s+/u),
+   سالمن سالمند تموم پایان یافت میخوره پایین پایینه moshkel ghat down service server`.split(/\s+/u),
 );
 /** The words of a clause that could name something the store configured. */
 export function nameWords(q: string): string {
@@ -304,13 +324,14 @@ function instructionTopics(q: string): string[] {
 
 export function interpretByRules(text: string, now: Date, zone: string): OpsInterpretation {
   const { command, body, note } = labelled(text);
+  const whole = fold(command);
+  if (needsContext(text)) return { requests: [], overflow: [], unused: [text], source: 'RULES' };
   const clauses = clausesOf(command);
   const requests: OpsRequest[] = [];
   const unused: string[] = [];
   const patch = (next: OpsRequest) => {
     requests[requests.length - 1] = next;
   };
-  const whole = fold(command);
   const overall = lifetimeIn(whole, now, zone);
   for (const source of clauses) {
     let { raw, q } = source;

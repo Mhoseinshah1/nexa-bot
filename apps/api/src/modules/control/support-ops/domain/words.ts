@@ -77,6 +77,9 @@ export function scopeWords(typed: string): OpsScopeWords {
   const text = `${typed} ${stems(typed)}`;
   const q = fold(text);
   const known = answerScope(text);
+  // A city immediately naming a panel is part of its catalogue name. Keep any geography
+  // stated separately (for example «پنل لندن برای آلمان»), and preserve the original span.
+  const places = q.replace(/(?:^| )(?:پنل|panel) [\p{L}\p{N}]+/gu, ' ');
   const platforms = PLATFORM_WORDS.filter(([p]) => p.test(q)).map(([, code]) => code as string);
   const single = knowledgePlatformInText(text);
   if (single && !platforms.includes(single)) platforms.push(single);
@@ -87,7 +90,7 @@ export function scopeWords(typed: string): OpsScopeWords {
     (m) => numberOf(m[1]!),
   );
   return {
-    countries: known.countries,
+    countries: places === q ? known.countries : answerScope(places).countries,
     networks: NETWORK_WORDS.filter(([p]) => p.test(q)).map(([, code]) => code),
     apps: [...apps],
     platforms,

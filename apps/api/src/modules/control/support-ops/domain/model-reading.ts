@@ -8,7 +8,7 @@ import {
   type OpsRequest,
   type OpsScopeWords,
 } from './interpretation.js';
-import { clausesOf } from './rules.js';
+import { clausesOf, needsContext, statusQuestion } from './rules.js';
 import { toCustomerQuestion, toCustomerSentence } from './customer-wording.js';
 import { hoursAgoIn, lifetimeIn, minutesIn } from './persian-time.js';
 import { APP_ALIASES, NETWORK_LABELS, fold, scopeLabels, scopeWords } from './words.js';
@@ -142,6 +142,10 @@ export function readingFrom(
   const parsed = modelReadingSchema.safeParse(output);
   if (!parsed.success) return null;
   const original = squash(sentence);
+  // A shortened model span can omit the attribution or the private recipient.
+  if (needsContext(original)) return null;
+  const clauses = clausesOf(sentence);
+  const questions = clauses.filter((clause) => statusQuestion(clause.q)).map((c) => squash(c.raw));
   const named = scopeWords(sentence);
   const used: string[] = [];
   const refused: string[] = [];
@@ -150,6 +154,13 @@ export function readingFrom(
     const spans = raw.spans.map(squash).filter((span) => original.includes(span));
     if (!spans.length) {
       refused.push(...raw.spans.map((s) => `«${squash(s).slice(0, 80)}» در پیام شما نبود`));
+      continue;
+    }
+    if (
+      !raw.kind.startsWith('QUERY_') &&
+      questions.some((question) => spans.some((s) => question.includes(s) || s.includes(question)))
+    ) {
+      refused.push(...spans);
       continue;
     }
     const text = spans.join('، ');
@@ -221,7 +232,7 @@ export function readingFrom(
     });
   }
   const covered = fold(used.join(' '));
-  const unused = clausesOf(sentence)
+  const unused = clauses
     .filter((c) => c.q.length > 3 && !/^(?:خب|سلام|ممنون|مرسی|لطفا)$/u.test(c.q))
     .filter((c) => {
       const words = c.q.split(' ').filter((w) => w.length > 2);
