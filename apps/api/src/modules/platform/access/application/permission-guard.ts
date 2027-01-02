@@ -6,6 +6,8 @@ import {
   INSTALLATION_ONLY_PERMISSIONS,
   isSystemContext,
   PLATFORM_ERROR_CODES,
+  RICKPANEL_EMERGENCY_RECHARGE_JOB,
+  RICKPANEL_EMERGENCY_RECHARGE_JOB_PERMISSION,
   SYSTEM_JOB_PERMISSIONS,
   type ActorContext,
   type AdminId,
@@ -241,6 +243,13 @@ export class PermissionGuard {
         !isSystemContext(scope)
       ) {
         held.add(DIGITAL_REFUND_RECONCILIATION_JOB_PERMISSION);
+      }
+      if (
+        actor.id === RICKPANEL_EMERGENCY_RECHARGE_JOB &&
+        actor.surface === 'WORKER' &&
+        !isSystemContext(scope)
+      ) {
+        held.add(RICKPANEL_EMERGENCY_RECHARGE_JOB_PERMISSION);
       }
       return held;
     }

@@ -74,6 +74,8 @@ export interface SubscriptionFileDeps {
   readonly services: Pick<ProvisioningService, 'getForCustomer'>;
   readonly serviceRecords: Pick<ServiceRepository, 'findById'>;
   readonly panels: Pick<PanelRepository, 'find' | 'takeProbeBudget'>;
+  /** A RickPanel in connection-words mode also withholds the link from file metadata. */
+  readonly wordsInsteadOfLink?: (scope: TenantContext, panelId: string) => Promise<boolean>;
   readonly credentials: Pick<PanelCredentialStore, 'read'>;
   readonly adapters: (type: ProviderType) => ProviderAdapter;
   readonly implementedProviderTypes: readonly ProviderType[];
@@ -461,7 +463,6 @@ export class SubscriptionFileService {
     const fetched = await this.fetchFiles(scope, service);
     if (fetched.outcome === 'UNAVAILABLE') return { outcome: 'UNAVAILABLE' };
     if (fetched.outcome !== 'FILES') return fetched;
-    const view = fetched.view;
     /*
      * Round N (F2): the files as ALBUMS, in the panel's order. `planMediaBatches` cuts
      * the list into the fewest consecutive albums Telegram
@@ -478,7 +479,7 @@ export class SubscriptionFileService {
      * renderer drops a line made only of absent facts. Provider captions are already omitted
      * from files-only results in `fetchFiles`.
      */
-    const captionService: ServiceRecord = view.panel.filesOnlyDelivery
+    const captionService: ServiceRecord = fetched.withholdLink
       ? { ...service, subscriptionUrl: null }
       : service;
     const captionFor = await this.captionPlan(scope, captionService, files);
@@ -538,7 +539,7 @@ export class SubscriptionFileService {
         readonly outcome: 'FILES';
         readonly files: readonly ProviderSubscriptionFile[];
         readonly failed: number;
-        readonly view: NonNullable<Awaited<ReturnType<SubscriptionFileDeps['panels']['find']>>>;
+        readonly withholdLink: boolean;
       }
   > {
     if (!SUBSCRIPTION_FILE_STATES.includes(service.state)) {
@@ -628,10 +629,12 @@ export class SubscriptionFileService {
       // Provider captions can contain the link in plain text or in a link entity. Files-only
       // omits the entire provider caption and allows plain attachment names, for both Telegram
       // and the in-memory downloads. Attachment bytes and media types are preserved.
-      const files = view.panel.filesOnlyDelivery
-        ? fetched.files.map(filesOnlyMetadata)
-        : fetched.files;
-      return { outcome: 'FILES', files, failed: fetched.failed, view };
+      const withholdLink =
+        view.panel.filesOnlyDelivery ||
+        (view.panel.providerType === 'rickpanel' &&
+          (await this.deps.wordsInsteadOfLink?.(scope, service.panelId)) === true);
+      const files = withholdLink ? fetched.files.map(filesOnlyMetadata) : fetched.files;
+      return { outcome: 'FILES', files, failed: fetched.failed, withholdLink };
     } finally {
       this.reading.delete(key);
     }

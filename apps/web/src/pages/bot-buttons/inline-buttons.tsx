@@ -193,6 +193,7 @@ export const INLINE_BUTTON_NAME: Readonly<Record<InlineButtonKey, WebKey>> = {
   'service.rotate': 'web.ib_button_service_rotate',
   'service.rotate_confirm': 'web.ib_button_service_rotate_confirm',
   'service.files_new': 'web.ib_button_service_files_new',
+  'service.words': 'web.ib_button_service_words',
   'service.files_new_confirm': 'web.ib_button_service_files_new_confirm',
   'service.blocks': 'web.rickpanel_blocks_entry',
   'service.blocks_inherited': 'web.rickpanel_blocks_inherited',

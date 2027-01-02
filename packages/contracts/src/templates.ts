@@ -3169,6 +3169,12 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.admin.assistant_cancel',
+    description: 'Cancels the previewed change. Nothing is stored.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.admin.assistant_confirm',
     description: 'Confirms the displayed proposal.',
     format: 'PLAIN_TEXT',
@@ -7149,6 +7155,106 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.service.delivered_words',
+    description:
+      'The delivery card of a RickPanel service whose store hands over connection words instead of a link. Carries neither; the words are shown only after the customer asks.',
+    format: 'TELEGRAM_HTML',
+    placeholders: [
+      {
+        token: 'serviceUsername',
+        type: 'STRING',
+        description: 'The service’s username on the panel.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'productName',
+        type: 'STRING',
+        description: 'The product’s public name, frozen on the order.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'serviceLocation',
+        type: 'STRING',
+        description: 'The product’s service-location label, when configured.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'durationDays',
+        type: 'DURATION_DAYS',
+        description: 'The plan’s validity in days; 0 is unlimited.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'trafficBytes',
+        type: 'TRAFFIC_LIMIT',
+        description: 'The plan’s traffic allowance; 0 is unlimited.',
+        required: false,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.service.words_renewed',
+    description:
+      'The answer to a link change where the store hands over connection words: the old words stopped working. Carries neither link nor words.',
+    format: 'TELEGRAM_HTML',
+    placeholders: [
+      {
+        token: 'serviceUsername',
+        type: 'STRING',
+        description: 'The service’s username on the panel.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.service.words_button',
+    description:
+      'The button on a RickPanel service card that privately shows its connection words.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.service.words',
+    description:
+      'The ten connection words of the customer’s own service, in the panel’s order, and where to enter them. Shown in place of the card, in a private chat only.',
+    format: 'TELEGRAM_HTML',
+    placeholders: [
+      {
+        token: 'serviceUsername',
+        type: 'STRING',
+        description: 'The service’s username on the panel.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'phrase',
+        type: 'STRING',
+        description: 'The ten connection words, in order.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.service.words_unavailable',
+    description:
+      'The panel did not confirm this service’s connection words just now. Offers no other credential.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.service.words_unavailable_link',
+    description: 'As above, where the store also hands over the ordinary link.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.service.files_renewed',
     description:
       'R11 A4: the answer to a customer’s «دریافت فایل‌های جدید» on a files-only panel, ' +
@@ -10827,6 +10933,65 @@ export const TEMPLATES = [
     key: 'bot.support.ai_incident_active',
     description:
       'Support incident response for default public notice for a matched connection incident.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_overdue',
+    description:
+      'One cautious notice when an open incident is past its review time. Claims no current status.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_ask_both',
+    description:
+      'Appended to the overdue notice: the application and the error, when neither is known.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_ask_app',
+    description: 'Appended to the overdue notice: the application only.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_ask_error',
+    description: 'Appended to the overdue notice: the error only.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_followup',
+    description:
+      'Default text of an administrator-approved follow-up after an incident is resolved.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_optout',
+    description: 'How to stop incident follow-up. Appended to every follow-up.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_optout_done',
+    description: 'Confirms that incident follow-up was stopped.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.emergency_granted',
+    description:
+      'The panel confirmed the one-time emergency recharge. Promises no amount, duration or connection.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.emergency_used',
+    description:
+      'The one-time emergency recharge is not available for this period. The next step is a renewal.',
     format: 'PLAIN_TEXT',
     placeholders: [],
   },

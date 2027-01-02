@@ -1,4 +1,5 @@
 import type { SupportAiDecision, TemplateKey } from '@nexa/contracts';
+import type { SupportCare } from '../../../commerce/support-context/application/support-context.builder.js';
 import {
   assistantDispatchCanWrite,
   assistantDispatchEnded,
@@ -130,6 +131,8 @@ export interface SupportContextSource {
     readonly incidentSnapshot?: unknown;
     readonly incidentReply?: SupportAiDecision;
     readonly incidentTemplate?: TemplateKey | null;
+    /** What confirmed incidents and instructions decide before a model is asked. */
+    readonly care?: SupportCare;
     readonly knowledgeStillCurrent?: (tx?: TransactionScope) => Promise<boolean>;
     readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[];
     readonly knowledgeArticleRevisions?: readonly SupportKnowledgeRevisionRef[];

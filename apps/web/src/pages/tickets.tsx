@@ -59,6 +59,7 @@ import { mayRequest } from '../view-state';
 import { messageFor } from './settings';
 // The FAQ's sort-order reader: the same bounds (0..100 000) and the same digit rules.
 import { sortOrderOf } from './support';
+import { RickpanelTicketLink, TicketSourceTabs } from './rickpanel-tickets';
 import { SourceBadge } from '../ui/source-badge';
 import {
   Badge,
@@ -163,6 +164,7 @@ const STATUS_ACTIONS: Readonly<Record<TicketStatus, WebKey>> = {
 /** The refusals this page can name better than the server's English sentence. */
 const FAULTS: Readonly<Record<string, WebKey>> = {
   'ticket.closed': 'web.ticket_fault_closed',
+  'ticket.channel_refused': 'web.err_ticket_channel_refused',
   'ticket.transition_invalid': 'web.ticket_fault_transition',
   'ticket.message_invalid': 'web.ticket_fault_message',
   'ticket.message_limit': 'web.ticket_fault_message_limit',
@@ -469,6 +471,11 @@ export function TicketsPage({
                 </span>
               )}
               <SourceBadge source={row.source} />
+              {row.rickpanel === true && (
+                <Badge tone="info" outline>
+                  {t('web.rick_source')}
+                </Badge>
+              )}
               {row.resolutionSignal === 'POSITIVE_FEEDBACK' && (
                 <Badge tone="info">{t('web.ticket_feedback')}</Badge>
               )}
@@ -569,6 +576,7 @@ export function TicketsPage({
         title={t('web.tickets_title')}
         actions={<ListFreshness query={tickets} hidden={!requestable} labelled />}
       />
+      {requestable && <TicketSourceTabs current="native" />}
 
       <Card className="r3-tickets">
         {requestable && (
@@ -1235,6 +1243,9 @@ export function TicketDetailPage({
               }
               meta={
                 <>
+                  {data.rickpanelTicketId !== undefined && (
+                    <RickpanelTicketLink id={data.rickpanelTicketId} />
+                  )}
                   {data.ticket.subject !== null && (
                     <span className="ca-meta strong">{data.ticket.subject}</span>
                   )}

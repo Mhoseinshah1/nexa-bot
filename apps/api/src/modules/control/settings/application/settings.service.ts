@@ -11,6 +11,7 @@ import {
   CUSTOMER_NOTICES_RESUMED_CODE,
   OWNER_ONLY_SETTING_KEYS,
   SETTING_ENABLE_PERMISSIONS,
+  SUPPORT_OPS_SETTING_KEYS,
   PLATFORM_ERROR_CODES,
   type ActorContext,
   type AuditWriter,
@@ -288,16 +289,22 @@ export class SettingsService {
     // Phase 4 PR-4 (review of PR #371): turning ON a setting that lets the support AI answer
     // customers on its own takes the permission that widening takes everywhere else. Checked here,
     // in the write path, so no page or caller can skip it; a refusal is audited like any other.
-    const enabling = SETTING_ENABLE_PERMISSIONS[key];
-    if (enabling !== undefined && value === true) {
+    // The pause switch is inverted. Clearing it restores the owner's automatic reply mode.
+    const enabling =
+      key === SUPPORT_OPS_SETTING_KEYS.automationPaused && value === false
+        ? 'support_ai.auto_reply'
+        : value === true
+          ? (SETTING_ENABLE_PERMISSIONS[key] as PermissionKey | undefined)
+          : undefined;
+    if (enabling !== undefined) {
       try {
-        await this.guard.check(scope, actor, enabling as PermissionKey);
+        await this.guard.check(scope, actor, enabling);
       } catch (denial) {
         await recordMutationDenial(
           { guard: this.guard, audit: this.audit, opsLog: this.opsLog },
           scope,
           actor,
-          enabling as PermissionKey,
+          enabling,
           { action: 'settings.set', entityType: 'Setting', entityId: key },
           denial,
         );
@@ -335,15 +342,20 @@ export class SettingsService {
       scope,
       actor,
       SETTINGS_EDIT,
-      { action: 'settings.set', entityType: 'Setting', entityId: key },
+      {
+        action: 'settings.set',
+        entityType: 'Setting',
+        entityId: key,
+        ...(enabling === undefined ? {} : { relatedPermissions: [enabling] }),
+      },
       async (tx) => {
         // R12 F2 (Codex P2 on #359): the CRITICAL permission again, INSIDE the transaction
         // and on its connection, as `settings.edit` is checked by the helper above. The
         // early check alone left a window: an owner's `settings.destructive` revoked after it
         // and before this commit would still widen the outbound allow-list.
         if (ownerOnly) await this.guard.check(scope, actor, SETTINGS_DESTRUCTIVE, tx);
-        if (enabling !== undefined && value === true) {
-          await this.guard.check(scope, actor, enabling as PermissionKey, tx);
+        if (enabling !== undefined) {
+          await this.guard.check(scope, actor, enabling, tx);
         }
         if (!(await this.scopeActivity.scopeIsActive(scope, tx))) {
           throw errors.notFound(

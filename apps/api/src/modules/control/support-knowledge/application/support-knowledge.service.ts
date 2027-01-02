@@ -63,6 +63,7 @@ import type {
   LearningCandidateRecord,
 } from '../infrastructure/drizzle-support-knowledge.repository.js';
 
+const SUPPORT_KNOWLEDGE_PROPOSE_PERMISSION = 'support_knowledge.propose' satisfies PermissionKey;
 export const SUPPORT_KNOWLEDGE_VIEW_PERMISSION = 'support_knowledge.view' satisfies PermissionKey;
 export const SUPPORT_KNOWLEDGE_REVIEW_PERMISSION =
   'support_knowledge.review' satisfies PermissionKey;
@@ -520,6 +521,7 @@ export class SupportKnowledgeService {
     scope: ScopeContext,
     actor: ActorContext,
     body: unknown,
+    suggested = false,
   ): Promise<KnowledgeArticleRecord> {
     const command = supportKnowledgeCreateRequestSchema.parse(body);
     const id = this.deps.ids.uuid();
@@ -577,6 +579,7 @@ export class SupportKnowledgeService {
           audit: { entityId: id, before: null, after: articleAudit(created) },
         };
       },
+      suggested ? SUPPORT_KNOWLEDGE_PROPOSE_PERMISSION : SUPPORT_KNOWLEDGE_REVIEW_PERMISSION,
     );
   }
 
@@ -584,6 +587,19 @@ export class SupportKnowledgeService {
    * Edits an article's content. APPROVED: a new revision, published in the same statement.
    * DRAFT: the draft changes, nothing is published. RETIRED: refused.
    */
+  /**
+   * A lesson from somebody who may propose but not publish: a DRAFT nobody reads until a
+   * reviewer publishes it. It can never be created approved, whatever the body says.
+   */
+  async suggestArticle(
+    scope: ScopeContext,
+    actor: ActorContext,
+    body: unknown,
+  ): Promise<KnowledgeArticleRecord> {
+    const command = supportKnowledgeCreateRequestSchema.parse(body);
+    return this.createArticle(scope, actor, { ...command, publish: false }, true);
+  }
+
   async updateArticle(
     scope: ScopeContext,
     actor: ActorContext,
@@ -1091,19 +1107,13 @@ export class SupportKnowledgeService {
     spec: CommandSpec,
     reread: (id: string) => Promise<T | null>,
     apply: (tx: TransactionScope, now: Date) => Promise<Applied<T>>,
+    permission: PermissionKey = SUPPORT_KNOWLEDGE_REVIEW_PERMISSION,
   ): Promise<T> {
     const denial = { action: spec.action, entityType: spec.entityType, entityId: spec.entityId };
     try {
-      await this.deps.guard.check(scope, actor, SUPPORT_KNOWLEDGE_REVIEW_PERMISSION);
+      await this.deps.guard.check(scope, actor, permission);
     } catch (error) {
-      await recordMutationDenial(
-        this.mutationDeps(),
-        scope,
-        actor,
-        SUPPORT_KNOWLEDGE_REVIEW_PERMISSION,
-        denial,
-        error,
-      );
+      await recordMutationDenial(this.mutationDeps(), scope, actor, permission, denial, error);
       throw error;
     }
     const requestHash = hashRequest({ action: spec.action, ...spec.request });
@@ -1121,7 +1131,7 @@ export class SupportKnowledgeService {
       this.mutationDeps(),
       scope,
       actor,
-      SUPPORT_KNOWLEDGE_REVIEW_PERMISSION,
+      permission,
       denial,
       async (tx) => {
         if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {

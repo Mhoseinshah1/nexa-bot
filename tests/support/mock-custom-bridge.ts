@@ -345,7 +345,10 @@ export class MockCustomBridge {
             ? JSON.stringify(request.body.value)
             : request.body.kind === 'json-text'
               ? request.body.text
-              : new URLSearchParams(request.body.value).toString();
+              : request.body.kind === 'form'
+                ? new URLSearchParams(request.body.value).toString()
+                : // No bridge route takes files.
+                  '';
       const headers: Record<string, string> = {};
       for (const [key, value] of Object.entries(request.headers ?? {})) {
         headers[key.toLowerCase()] = value;

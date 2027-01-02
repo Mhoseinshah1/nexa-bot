@@ -98,6 +98,12 @@ export interface IncidentView {
 
 /** The fields, validated against the clock and the tenant (targets resolved by the caller). */
 type BeforeIncidentWrite = (tx: TransactionScope) => Promise<void>;
+/** Records written beside an incident, in its own transaction or not at all. */
+export interface IncidentCompanions {
+  /** A caller that previewed linked records already knows the incident's id. */
+  readonly id?: string;
+  readonly alongside?: (tx: TransactionScope, incidentId: string, now: Date) => Promise<void>;
+}
 export interface IncidentInput {
   readonly kind: IncidentFields['kind'];
   readonly severity: IncidentFields['severity'];
@@ -189,6 +195,7 @@ export class IncidentService {
     actor: ActorContext,
     input: IncidentInput & { readonly idempotencyKey: string },
     verify?: BeforeIncidentWrite,
+    companions: IncidentCompanions = {},
   ): Promise<IncidentView> {
     const denial = { action: 'incident.create', entityType: 'Incident', entityId: null };
     await this.authorize(scope, actor, INCIDENTS_MANAGE, denial);
@@ -203,7 +210,7 @@ export class IncidentService {
     );
     if (replay !== null) return this.viewOf(scope, await this.require(scope, replay.result.id));
 
-    const id = this.deps.ids.uuid();
+    const id = companions.id ?? this.deps.ids.uuid();
     const status: IncidentStatus = fields.scheduledStartAt === null ? 'ACTIVE' : 'SCHEDULED';
     await runAuthorizedMutation(
       this.mutationDeps(),
@@ -226,6 +233,7 @@ export class IncidentService {
           },
           tx,
         );
+        await companions.alongside?.(tx, id, now);
         await this.event(
           scope,
           actor,
@@ -300,6 +308,7 @@ export class IncidentService {
     id: string,
     input: IncidentInput & { readonly idempotencyKey: string; readonly expectedVersion: number },
     verify?: BeforeIncidentWrite,
+    companions: Pick<IncidentCompanions, 'alongside'> = {},
   ): Promise<IncidentView> {
     const denial = { action: 'incident.update', entityType: 'Incident', entityId: id };
     await this.authorize(scope, actor, INCIDENTS_MANAGE, denial);
@@ -349,6 +358,7 @@ export class IncidentService {
           tx,
         );
         if (!updated) throw this.versionConflict(before.version);
+        await companions.alongside?.(tx, id, now);
         status = before.status;
         const scopeChanged =
           !sameTargets(before.targets, effective.targets) ||

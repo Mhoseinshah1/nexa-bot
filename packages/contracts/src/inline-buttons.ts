@@ -304,6 +304,7 @@ export const INLINE_BUTTONS = [
   button('service.support', 'SERVICE_ACTIONS', 'bot.service.support_button'),
   button('service.files', 'SERVICE_ACTIONS', 'bot.service.files_button'),
   button('service.link', 'SERVICE_ACTIONS', 'bot.service.link_button'),
+  button('service.words', 'SERVICE_ACTIONS', 'bot.service.words_button'),
   button('service.rotate', 'SERVICE_ACTIONS', 'bot.service.rotate_button'),
   button('service.rotate_confirm', 'SERVICE_ACTIONS', 'bot.service.rotate_confirm_button'),
   // R11 A4: on a files-only panel «تغییر لینک» is «دریافت فایل‌های جدید» (same slot, same tap).

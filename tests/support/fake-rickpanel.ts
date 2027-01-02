@@ -123,6 +123,22 @@ export interface FakeRickpanelRequest {
   readonly body: string;
 }
 
+/** Extra routes, given the raw body and whether the management bearer was presented. */
+export type FakeRickpanelRoutes = (request: {
+  readonly method: string;
+  readonly path: string;
+  readonly query: URLSearchParams;
+  readonly body: Buffer;
+  readonly contentType: string;
+  readonly bearer: boolean;
+  readonly hasAuthorization: boolean;
+  readonly users: ReadonlyMap<string, FakeRickpanelUser>;
+}) =>
+  | { readonly status: number; readonly json: unknown; readonly headers?: Record<string, string> }
+  | { readonly status: number; readonly bytes: Uint8Array; readonly contentType: string }
+  | 'drop'
+  | null;
+
 export interface FakeRickpanel {
   readonly baseUrl: string;
   readonly username: string;
@@ -184,6 +200,8 @@ export interface FakeRickpanel {
    */
   intercept: ((request: FakeRickpanelRequest) => FakeRickpanelInterception | null) | null;
   /** Put an account on the panel directly, as an operator's own panel would hold it. */
+  /** The live record, for a change made on the panel behind NEXA's back. */
+  user(name: string): FakeRickpanelUser | undefined;
   seedUser(name: string, fields?: Partial<Omit<FakeRickpanelUser, 'username'>>): void;
   /** An account deleted on the panel by its own operator (between two reads, or mid-walk). */
   removeUser(name: string): void;
@@ -226,6 +244,8 @@ export interface FakeRickpanel {
    * so a test that exercises the customer's own tap starts from here.
    */
   forgetFileReads(): void;
+  /** The support desk, connection words and emergency recharge (`fake-rickpanel-desk.ts`). */
+  desk: FakeRickpanelRoutes | null;
   close(): Promise<void>;
 }
 
@@ -290,6 +310,7 @@ export async function startFakeRickpanel(
   let listMode: RickpanelListMode = 'documented';
   let listPageCap = 10;
   let beforeListPage: ((offset: number) => void) | null = null;
+  let desk: FakeRickpanelRoutes | null = null;
   let intercept: ((request: FakeRickpanelRequest) => FakeRickpanelInterception | null) | null =
     null;
 
@@ -348,6 +369,29 @@ export async function startFakeRickpanel(
         response.end(JSON.stringify(value));
       };
       const path = rawUrl.split('?')[0] ?? '/';
+      const handled =
+        desk?.({
+          method,
+          path,
+          query: new URLSearchParams(rawUrl.split('?')[1] ?? ''),
+          body: Buffer.concat(chunks),
+          contentType: String(request.headers['content-type'] ?? ''),
+          bearer: tokens.has(String(request.headers['authorization'] ?? '').slice(7)),
+          hasAuthorization: request.headers['authorization'] !== undefined,
+          users,
+        }) ?? null;
+      if (handled === 'drop') return void response.destroy();
+      if (handled !== null) {
+        if ('bytes' in handled) {
+          response.writeHead(handled.status, { 'content-type': handled.contentType });
+          return void response.end(Buffer.from(handled.bytes));
+        }
+        response.writeHead(handled.status, {
+          'content-type': 'application/json',
+          ...(handled.headers ?? {}),
+        });
+        return void response.end(JSON.stringify(handled.json));
+      }
 
       if (path === '/api/admin/token') {
         const form = new URLSearchParams(body);
@@ -552,6 +596,12 @@ export async function startFakeRickpanel(
     baseUrl: `http://${host}:${String(address.port)}`,
     username,
     password,
+    get desk() {
+      return desk;
+    },
+    set desk(next: FakeRickpanelRoutes | null) {
+      desk = next;
+    },
     get behaviour() {
       return behaviour;
     },
@@ -696,6 +746,7 @@ export async function startFakeRickpanel(
       users.delete(name);
       createdAt.delete(name);
     },
+    user: (name: string) => users.get(name),
     seedUser: (name: string, fields: Partial<Omit<FakeRickpanelUser, 'username'>> = {}) => {
       userCounter += 1;
       stampCreated(name);

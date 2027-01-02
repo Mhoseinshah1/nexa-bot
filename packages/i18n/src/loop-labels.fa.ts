@@ -41,6 +41,7 @@ export const LOOP_LABELS_FA: Readonly<Record<string, string>> = {
   'support-knowledge-refresh': 'به‌روزرسانی خودکار دانش پشتیبان',
   broadcasts: 'ارسال همگانی',
   'incident-scheduler': 'زمان‌بندی دورهٔ نگهداری',
+  'rickpanel-support': 'تیکت‌های ریک‌پنل',
   'bulk-operations': 'عملیات گروهی',
   'receipt-review-push': 'اعلان رسیدهای در انتظار بررسی',
   'ops-group': 'گروه گزارش عملیات',

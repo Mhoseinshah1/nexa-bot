@@ -470,6 +470,9 @@ export const SERVICE_REFRESH_CALLBACK_PREFIX = 'rs:';
 /** `sf:<service id>` — the panel's connection files for that service (Package E). */
 export const SERVICE_FILES_CALLBACK_PREFIX = 'sf:';
 
+/** `sw:<service id>` — that RickPanel service's connection words, in a private chat only. */
+export const SERVICE_WORDS_CALLBACK_PREFIX = 'sw:';
+
 export const SERVICE_BLOCKS_CALLBACK_PREFIX = 'sb:';
 export const SERVICE_NOTE_CALLBACK_PREFIX = 'nt:';
 /** Before category browsing, this callback quoted the original plan. It now opens the catalogue. */

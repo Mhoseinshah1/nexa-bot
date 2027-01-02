@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   DIGITAL_REFUND_RECONCILIATION_JOB,
   isPermissionKey,
+  RICKPANEL_EMERGENCY_RECHARGE_JOB,
   SYSTEM_JOB_PERMISSIONS,
   systemContext,
   systemJobActor,
@@ -135,6 +136,22 @@ describe('SYSTEM_JOB is no longer a bypass', () => {
     await expect(
       g.check(tenantScope, { ...reconciler, surface: 'TELEGRAM' }, 'digital.reconcile'),
     ).rejects.toThrow();
+  });
+
+  it('reserves automatic emergency recharge for its named worker in tenant scope', async () => {
+    const { guard: g } = guard();
+    const tenant: TenantContext = {
+      tenantId: '01900000-0000-7000-8000-000000000001' as TenantContext['tenantId'],
+      botInstanceId: null,
+    };
+    const worker = systemJobActor(RICKPANEL_EMERGENCY_RECHARGE_JOB, CORRELATION);
+    const grant = 'services.emergency_recharge';
+    await expect(g.check(tenant, worker, grant)).resolves.toBeUndefined();
+    await expect(g.check(scope, worker, grant)).rejects.toThrow();
+    await expect(g.check(tenant, { ...worker, surface: 'WEB' }, grant)).rejects.toThrow();
+    await expect(g.check(tenant, systemJobActor('nightly', CORRELATION), grant)).rejects.toThrow();
+    await expect(g.check(tenant, worker, 'rickpanel_support.configure')).rejects.toThrow();
+    await expect(g.check(tenant, worker, 'digital.reconcile')).rejects.toThrow();
   });
 });
 

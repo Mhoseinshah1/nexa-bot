@@ -370,6 +370,17 @@ export const MINIAPP_FA = {
 
   'miniapp.service_guide': 'آموزش اتصال',
   'miniapp.service_support': 'مشکل دارم، پشتیبانی',
+  'miniapp.words_title': 'کلمات اتصال',
+  'miniapp.words_intro': 'به‌جای لینک می‌توانید این ده کلمه را در برنامهٔ اتصال وارد کنید.',
+  'miniapp.words_show': 'نمایش کلمات',
+  'miniapp.words_hint':
+    'در برنامه، گزینهٔ ورود با کلمات را بزنید و هر ده کلمه را به همین ترتیب وارد کنید. این کلمات مثل رمز سرویس شماست و با تغییر لینک عوض می‌شوند.',
+  'miniapp.words_copy': 'کپی کلمات',
+  'miniapp.words_hide': 'پنهان کردن',
+  'miniapp.words_unavailable':
+    'الان نتوانستیم کلمات اتصال را بگیریم. چند دقیقه دیگر دوباره امتحان کنید یا به پشتیبانی پیام بدهید.',
+  'miniapp.words_unavailable_link':
+    'الان نتوانستیم کلمات اتصال را بگیریم. چند دقیقه دیگر دوباره امتحان کنید یا از لینک اشتراک همین صفحه استفاده کنید.',
   'miniapp.service_qr_title': 'QR و لینک اشتراک',
   'miniapp.service_qr_sublink': 'QR لینک اشتراک',
   'miniapp.service_qr_singbox': 'QR مخصوص sing-box',

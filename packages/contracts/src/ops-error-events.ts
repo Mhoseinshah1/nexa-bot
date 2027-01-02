@@ -729,6 +729,8 @@ export const OPS_ERROR_EVENTS: readonly OpsErrorEventDefinition[] = [
   // the cleanup waits for a person and deletes nothing.
   failure(LEGACY_CLEANUP_RECONCILIATION_DIFFERS_CODE, 'SYSTEM', 'CONDITION'),
   failure(LEGACY_CLEANUP_SERVICES_UNSETTLED_CODE, 'SYSTEM', 'CONDITION'),
+  // Once per day or 30-day period: the administrator assistant's own ceiling passed 80 %.
+  fact('support_ops.admin_ai_budget_warning', 'SYSTEM', 'CONDITION'),
   fact('system.ping', 'SYSTEM', 'PER_OCCURRENCE'),
 
   // --- BEGIN phase 6A PR-2: capacity guards (owner only; recorded on the installation tenant)

@@ -86,6 +86,7 @@ import type {
   TicketReplyFileRecord,
   TicketAiReplyResult,
   TicketRepository,
+  TicketExternalChannel,
   TicketSupportAiHooks,
 } from './ports.js';
 import { classifyNativeTicketReply, SAME_ISSUE_RETURN_RULE } from './same-issue-return.js';
@@ -170,6 +171,8 @@ export interface TicketServiceDeps {
   readonly replyNotices?: {
     wanted(scope: TenantContext, customerId: UserId, tx: unknown): Promise<boolean>;
   };
+  /** A ticket the customer writes in from outside the bot. Absent: every answer uses the bot. */
+  readonly channel?: TicketExternalChannel;
   readonly outbox: OutboxWriter;
   readonly audit: AuditWriter;
   readonly opsLog: OperationalEventRecorder;
@@ -186,6 +189,12 @@ export interface TicketServiceDeps {
    * Absent: nothing is ever enqueued.
    */
   readonly supportAi?: TicketSupportAiHooks;
+  readonly customerText?: (
+    scope: TenantContext,
+    customerId: string,
+    text: string,
+    tx: TransactionScope,
+  ) => Promise<void>;
 }
 
 /**
@@ -583,6 +592,8 @@ export class TicketService {
           },
           tx,
         );
+        if (message.body)
+          await this.deps.customerText?.(scope, ticket.customerId, message.body, tx);
         await this.deps.supportAi?.customerMessagePosted(
           scope,
           { ticket, message, ...(previous === null ? {} : { previousTicket: previous }) },
@@ -650,6 +661,8 @@ export class TicketService {
           requestHash,
           audit: 'ticket.customer_message',
         });
+        if (!posted.replayed && posted.message.body)
+          await this.deps.customerText?.(scope, posted.ticket.customerId, posted.message.body, tx);
         if (!posted.replayed && posted.message.alertSuppressed !== true) {
           await this.deps.supportAi?.customerMessagePosted(
             scope,
@@ -1262,6 +1275,17 @@ export class TicketService {
         if (ticket === null) throw this.notFound();
         const replay = await this.replayOf(scope, key, requestHash, ticket, tx);
         if (replay !== null) return replay;
+        const channel =
+          (await this.deps.channel?.accepts(
+            scope,
+            { ticketId: ticket.id, sender: 'ADMIN', body, file },
+            tx,
+          )) ?? 'NATIVE';
+        if (channel === 'REFUSED')
+          throw errors.conflict(
+            TICKET_ERROR_CODES.TICKET_CHANNEL_REFUSED,
+            'The place the customer wrote from does not take this answer.',
+          );
         if (file !== null) {
           /*
            * The staging bound, under the tenant's staging lock so two replies cannot each
@@ -1311,7 +1335,22 @@ export class TicketService {
          * the earlier UUIDv7 — is handed to the dispatcher before the file.
          */
         const enqueuedAt = this.deps.clock.now();
-        const told = await this.replyNoticeWanted(scope, ticket.customerId, tx);
+        if (channel === 'EXTERNAL')
+          await this.deps.channel?.enqueue(
+            scope,
+            {
+              ticketId: ticket.id,
+              messageId: posted.message.id,
+              sender: 'ADMIN',
+              adminId,
+              body,
+              file,
+              now: enqueuedAt,
+            },
+            tx,
+          );
+        const told =
+          channel === 'NATIVE' && (await this.replyNoticeWanted(scope, ticket.customerId, tx));
         if (told) {
           await this.deps.notifier.notifyThrough(
             scope,
@@ -1382,7 +1421,8 @@ export class TicketService {
       readonly body: string;
       readonly jobId: string;
       readonly now: Date;
-      readonly purpose?: 'FOLLOWUP_INVITE' | 'PAYMENT_HANDOFF';
+      readonly purpose?:
+        'FOLLOWUP_INVITE' | 'PAYMENT_HANDOFF' | 'INCIDENT_INTAKE' | 'INCIDENT_FOLLOWUP';
       readonly observeTechnicalOutcome?: boolean;
     },
     tx: unknown,
@@ -1413,7 +1453,11 @@ export class TicketService {
         ? 'payment-handoff'
         : input.purpose === 'FOLLOWUP_INVITE'
           ? 'followup'
-          : 'reply';
+          : input.purpose === 'INCIDENT_INTAKE'
+            ? 'incident-intake'
+            : input.purpose === 'INCIDENT_FOLLOWUP'
+              ? 'incident-followup'
+              : 'reply';
     const key = `support-ai:ticket-${kind}:${input.jobId}`;
     const requestHash = hashRequest({ op: 'ai-reply', ticketId: ticket.id, body });
     const written = await this.deps.tickets.findMessageByKey(scope, key, scoped);
@@ -1427,6 +1471,13 @@ export class TicketService {
     ) {
       return { outcome: 'REFUSED', reason: 'FULL' };
     }
+    const channel =
+      (await this.deps.channel?.accepts(
+        scope,
+        { ticketId: ticket.id, sender: 'AI', body },
+        scoped,
+      )) ?? 'NATIVE';
+    if (channel === 'REFUSED') return { outcome: 'REFUSED', reason: 'CHANNEL' };
     const policy = this.deps.intentRouting;
     const checkedEvidence =
       input.observeTechnicalOutcome === true &&
@@ -1452,7 +1503,20 @@ export class TicketService {
       audit: 'ticket.ai_reply',
       ...(checkedEvidence === undefined ? {} : { checkedAiEvidence: checkedEvidence }),
     });
-    if (await this.replyNoticeWanted(scope, ticket.customerId, scoped)) {
+    if (channel === 'EXTERNAL')
+      await this.deps.channel?.enqueue(
+        scope,
+        {
+          ticketId: ticket.id,
+          messageId: posted.message.id,
+          sender: 'AI',
+          adminId: null,
+          body,
+          now: input.now,
+        },
+        scoped,
+      );
+    else if (await this.replyNoticeWanted(scope, ticket.customerId, scoped)) {
       await this.deps.notifier.notifyThrough(
         scope,
         ticket.customerId,

@@ -156,6 +156,7 @@ const EXPECTED: Readonly<Record<string, OpsLogTopicCategory>> = {
   'maintenance.legacy_cleanup_backup_destination_ready': 'SYSTEM',
   'maintenance.legacy_cleanup_reconciliation_differs': 'SYSTEM',
   'maintenance.legacy_cleanup_services_unsettled': 'SYSTEM',
+  'support_ops.admin_ai_budget_warning': 'SYSTEM',
   'system.ping': 'SYSTEM',
   // Phase 6A PR-2: capacity guards, beside the other installation facts.
   'capacity.bot_limit_pressure': 'SYSTEM',

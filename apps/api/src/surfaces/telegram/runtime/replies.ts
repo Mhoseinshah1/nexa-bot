@@ -86,6 +86,8 @@ export interface PendingReply {
    * turn still has ONE answer, with a note after it.
    */
   readonly followUpKey?: TemplateKey;
+  /** Told the id of the message this reply became, once Telegram accepted it. */
+  readonly onDelivered?: (messageId: number) => Promise<void>;
   /**
    * The lane kind this reply falls back to when Telegram rate-limits it.
    *

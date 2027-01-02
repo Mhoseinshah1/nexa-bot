@@ -228,6 +228,8 @@ export interface DeliveryServiceDeps {
    * wiring that forgot it cannot compile into a delivery that shows a link it should not.
    */
   readonly filesOnly: PanelFilesOnlyGate;
+  /** RickPanel connection words chosen instead of the link, per panel. Absent: never. */
+  readonly wordsOnly?: (scope: TenantContext, panelId: string) => Promise<boolean>;
   /**
    * R11 A4, «نوع بارکد»: which QR(s) a service on this panel is shown and what each encodes
    * (RickPanel panels only; every other panel reads as the plain link). Required for the
@@ -581,6 +583,22 @@ export class DeliveryService {
      * customer a second message.
      */
     return { state: to, recorded, ...(sentTo === undefined ? {} : { sentTo }) };
+  }
+
+  /** The store hands this service's customer connection words instead of the link. */
+  async isWordsOnly(
+    scope: TenantContext,
+    service: Pick<ServiceRecord, 'panelId'>,
+  ): Promise<boolean> {
+    return (await this.deps.wordsOnly?.(scope, service.panelId)) ?? false;
+  }
+
+  /** The link is hidden because the FILES are the configuration, not the words. */
+  async isFilesAnswer(
+    scope: TenantContext,
+    service: Pick<ServiceRecord, 'panelId'>,
+  ): Promise<boolean> {
+    return (await this.isFilesOnly(scope, service)) && !(await this.isWordsOnly(scope, service));
   }
 
   /**
@@ -1051,7 +1069,9 @@ export class DeliveryService {
       return this.deps.messenger.send(scope, {
         chatId,
         botInstanceId,
-        templateKey: 'bot.service.delivered_files_only',
+        templateKey: (await this.isWordsOnly(scope, service))
+          ? 'bot.service.delivered_words'
+          : 'bot.service.delivered_files_only',
         values: {
           serviceUsername: service.providerUsername,
           ...(facts === null
@@ -1257,9 +1277,11 @@ export class DeliveryService {
     const values: TemplateValues = filesOnly
       ? { serviceUsername: service.providerUsername }
       : { serviceUsername: service.providerUsername, subscriptionUrl: sentUrl };
-    const rotatedKey: 'bot.service.files_renewed' | 'bot.service.link_rotated' = filesOnly
-      ? 'bot.service.files_renewed'
-      : 'bot.service.link_rotated';
+    const rotatedKey = !filesOnly
+      ? ('bot.service.link_rotated' as const)
+      : (await this.isWordsOnly(scope, service))
+        ? ('bot.service.words_renewed' as const)
+        : ('bot.service.files_renewed' as const);
     const buttons = deliveryCardButtons(service.id);
     /*
      * Round N (F4): a link change asked from the service card is answered ON that card —
@@ -1578,7 +1600,7 @@ export class DeliveryService {
     if (
       record.recorded &&
       record.state === 'DELIVERED' &&
-      (await this.isFilesOnly(scope, service))
+      (await this.isFilesAnswer(scope, service))
     ) {
       await this.sendFilesAfter(scope, service, record.sentTo ?? lookup.contact);
     }

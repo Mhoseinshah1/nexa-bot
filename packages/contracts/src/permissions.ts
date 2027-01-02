@@ -521,6 +521,35 @@ export const PERMISSIONS = [
   ),
 
   /*
+   * Conversational support operations. A temporary instruction changes what customers are
+   * told while an incident or a date lasts; a permanent rule outlives both, so approving one
+   * is separate and granted to no preset role but `owner`. RickPanel support reads and
+   * answers tickets on a remote panel under the operator's own account. An emergency
+   * recharge spends a customer's one-time grant.
+   */
+  p('support_instructions.view', 'View the support instructions and target aliases', 'LOW'),
+  p(
+    'support_instructions.manage',
+    'Create and withdraw temporary support instructions and target aliases',
+    'HIGH',
+  ),
+  p(
+    'support_instructions.approve_permanent',
+    'Approve a support instruction that has no end',
+    'HIGH',
+  ),
+  p(
+    'rickpanel_support.configure',
+    'Configure RickPanel ticket synchronisation, replies, connection words and emergency recharge',
+    'HIGH',
+  ),
+  p(
+    'services.emergency_recharge',
+    "Use a customer's one-time emergency recharge on a verified service",
+    'HIGH',
+  ),
+
+  /*
    * Campaigns (round N, C1, `docs/round-n-campaigns-audit.md` D10). A campaign composes
    * engines that already have their own permissions, and MANAGE is charged together with
    * each of those — a campaign is never a way to do what its operator could not do
@@ -869,6 +898,9 @@ export const ROLE_SEEDS: readonly RoleSeed[] = [
       'incidents.view',
       'incidents.manage',
       'incidents.notify',
+      'support_instructions.view',
+      'support_instructions.manage',
+      'services.emergency_recharge',
       // Whether this installation's backups are working is an operational
       // question, and an operator who cannot see the answer is an operator who
       // finds out during a disaster. Viewing is LOW; nothing else here is.
@@ -962,6 +994,7 @@ export const ROLE_SEEDS: readonly RoleSeed[] = [
       'users.message.view',
       // Phase E3: support answers "is something down" from the incident list.
       'incidents.view',
+      'support_instructions.view',
     ],
   },
   {
@@ -1061,6 +1094,11 @@ export const SYSTEM_JOB_PERMISSIONS = [
 export const DIGITAL_REFUND_RECONCILIATION_JOB = 'digital-refund-reconciliation';
 export const DIGITAL_REFUND_RECONCILIATION_JOB_PERMISSION =
   'digital.reconcile' satisfies PermissionKey;
+
+/** Only this tenant worker can spend an automatic grant for a verified complaint. */
+export const RICKPANEL_EMERGENCY_RECHARGE_JOB = 'rickpanel-emergency-recharge';
+export const RICKPANEL_EMERGENCY_RECHARGE_JOB_PERMISSION =
+  'services.emergency_recharge' satisfies PermissionKey;
 
 /**
  * ADR-0039 finding F1 (Phase 6B): the keys that act on the WHOLE installation — its backup
@@ -1280,6 +1318,10 @@ export const PERMISSION_REQUIRES: Readonly<Partial<Record<PermissionKey, Permiss
   // Phase E3: both are taken from the incident's page, which `incidents.view` reads.
   'incidents.manage': 'incidents.view',
   'incidents.notify': 'incidents.view',
+  'support_instructions.manage': 'support_instructions.view',
+  'support_instructions.approve_permanent': 'support_instructions.view',
+  'rickpanel_support.configure': 'tickets.view',
+  'services.emergency_recharge': 'services.view',
 };
 
 /**

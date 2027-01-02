@@ -161,6 +161,7 @@ import {
   SERVICE_CALLBACK_PREFIX,
   SERVICE_CHANGE_LOCATION_CALLBACK_PREFIX,
   SERVICE_FILES_CALLBACK_PREFIX,
+  SERVICE_WORDS_CALLBACK_PREFIX,
   SERVICE_LOCATION_CONFIRM_CALLBACK_PREFIX,
   SERVICE_LOCATION_TARGET_CALLBACK_PREFIX,
   SERVICE_NOTE_CALLBACK_PREFIX,
@@ -909,6 +910,9 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
      * prefix of another routes every tap to whichever branch comes first, and the
      * customer gets the wrong screen with nothing anywhere saying so.
      */
+    if (data.startsWith(SERVICE_WORDS_CALLBACK_PREFIX)) {
+      return callbackCommand('SERVICE_WORDS', data.slice(SERVICE_WORDS_CALLBACK_PREFIX.length), id);
+    }
     if (data.startsWith(SERVICE_FILES_CALLBACK_PREFIX)) {
       return callbackCommand('SERVICE_FILES', data.slice(SERVICE_FILES_CALLBACK_PREFIX.length), id);
     }
@@ -1192,12 +1196,19 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
       return { intent: 'ADMIN_ASSISTANT', targetId: null, callbackQueryId: id };
     if (
       data.startsWith(ADMIN_ASSISTANT_CALLBACKS.confirm) ||
-      data.startsWith(ADMIN_ASSISTANT_CALLBACKS.choose)
+      data.startsWith(ADMIN_ASSISTANT_CALLBACKS.choose) ||
+      data.startsWith(ADMIN_ASSISTANT_CALLBACKS.cancel)
     ) {
       const command = callbackCommand('ADMIN_ASSISTANT', data.slice(data.lastIndexOf(':') + 1), id);
       return {
         ...command,
-        args: [data.startsWith(ADMIN_ASSISTANT_CALLBACKS.choose) ? 'choose' : 'confirm'],
+        args: [
+          data.startsWith(ADMIN_ASSISTANT_CALLBACKS.choose)
+            ? 'choose'
+            : data.startsWith(ADMIN_ASSISTANT_CALLBACKS.cancel)
+              ? 'cancel'
+              : 'confirm',
+        ],
       };
     }
     if (data === ADMIN_PANEL_CALLBACK_PREFIX) {

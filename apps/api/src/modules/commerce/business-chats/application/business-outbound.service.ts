@@ -26,6 +26,9 @@ import type {
   BusinessOutboundRepository,
 } from './ports.js';
 
+/** `IncidentFollowupService` keys: the row is an administrator-approved follow-up. */
+export const FOLLOWUP_KEY_PREFIX = 'incident-followup:';
+
 /** How long a claimed row is leased before another pass may claim it. */
 export const BUSINESS_OUTBOUND_LEASE_MS = 60_000;
 /** A stamped row older than this, never recorded, is resolved UNCONFIRMED. */
@@ -182,7 +185,7 @@ export class BusinessOutboundService {
           if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return false;
           const row = await this.deps.outbound.reapStrandedRow(scope, id, staleBefore, now, tx);
           if (row === null) return false;
-          if (row.origin === 'AUTO') {
+          if (row.origin === 'AUTO' && !row.idempotencyKey.startsWith(FOLLOWUP_KEY_PREFIX)) {
             await this.deps.control.handOff(
               scope,
               row.conversationId,
@@ -234,8 +237,12 @@ export class BusinessOutboundService {
         });
       // TB7: an automatic reply that waited too long (the tenant was stopped and resumed, or the
       // lane was down) is never sent late; a person answers instead (`REPLY_STALE`).
+      // An approved follow-up is not a reply: a withdrawn or late one is dropped in silence and
+      // never hands a conversation over.
+      const followup = row.idempotencyKey.startsWith(FOLLOWUP_KEY_PREFIX);
       const stale =
         sendable &&
+        !followup &&
         row.origin === 'AUTO' &&
         now.getTime() - row.createdAt.getTime() > SUPPORT_AI_AUTO_STALE_SECONDS * 1000;
       if (stale) {
@@ -316,8 +323,9 @@ export class BusinessOutboundService {
             fromStamped: false,
             lease: row.nextAttemptAt,
             checkedAt: this.deps.clock.now(),
-            failureCode:
-              paymentReview !== null
+            failureCode: followup
+              ? 'support_ops.followup_withdrawn'
+              : paymentReview !== null
                 ? 'support_ai.payment_review_required'
                 : financeRejected
                   ? 'support_ai.payment_proof_unverified'
@@ -331,7 +339,7 @@ export class BusinessOutboundService {
           },
           tx,
         );
-        if (superseded && !financeRejected && row.origin === 'AUTO') {
+        if (superseded && !financeRejected && !followup && row.origin === 'AUTO') {
           if (imageRejected) {
             await this.deps.control.handOff(
               scope,
@@ -538,7 +546,7 @@ export class BusinessOutboundService {
             tx,
           );
           if (!resolved) return this.lost(row, 'UNKNOWN');
-          if (row.origin === 'AUTO') {
+          if (row.origin === 'AUTO' && !row.idempotencyKey.startsWith(FOLLOWUP_KEY_PREFIX)) {
             await this.deps.control.handOff(
               scope,
               row.conversationId,
@@ -563,7 +571,7 @@ export class BusinessOutboundService {
             tx,
           );
           if (!resolved) return this.lost(row, 'REFUSED');
-          if (row.origin === 'AUTO') {
+          if (row.origin === 'AUTO' && !row.idempotencyKey.startsWith(FOLLOWUP_KEY_PREFIX)) {
             await this.deps.control.handOff(
               scope,
               row.conversationId,

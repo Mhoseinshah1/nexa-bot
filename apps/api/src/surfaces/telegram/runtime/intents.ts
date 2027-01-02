@@ -11,6 +11,7 @@ export const ADMIN_ASSISTANT_CALLBACKS = {
   open: 'nxa:open',
   choose: 'nxa:choose:',
   confirm: 'nxa:confirm:',
+  cancel: 'nxa:cancel:',
 } as const;
 
 /**
@@ -150,6 +151,8 @@ export const BOT_INTENTS = [
   'SERVICE_RESEND',
   /** Package E: the panel's ready-made connection files, sent as documents. */
   'SERVICE_FILES',
+  /** The ten connection words of the customer's own RickPanel service. */
+  'SERVICE_WORDS',
   /*
    * B8: `SERVICE_SUSPEND` / `SERVICE_RESUME` (`u:` / `e:`) only ASK; the two confirms are
    * the only taps that plan the operation.

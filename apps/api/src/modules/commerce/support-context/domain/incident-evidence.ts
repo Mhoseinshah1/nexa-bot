@@ -9,6 +9,7 @@ import {
 import { answerScope } from './answer-scope.js';
 import { normalizePersian } from './persian-text.js';
 import { knowledgePlatformInText } from './knowledge-relevance.js';
+import type { ActiveRule } from './instruction-rules.js';
 
 export interface IncidentEvidence {
   readonly id: string;
@@ -29,11 +30,17 @@ export interface OwnedService {
   readonly label: string;
   /** Tenant/customer-bound selector, never the service login itself. */
   readonly selector?: string;
+  /** What the service's own current card says. Stale usage never makes one exhausted. */
+  readonly account?: 'EXPIRED' | 'EXHAUSTED' | null;
+  /** Its window closed and it no longer serves. Considered only when nothing else is live. */
+  readonly ended?: boolean;
 }
 export interface IncidentInputs {
   readonly incidents: readonly IncidentEvidence[];
   readonly services: readonly OwnedService[];
   readonly gateways: readonly { provider: string; code: string; order: string | null }[];
+  /** Confirmed instructions in force now, read in the same statement as the incidents. */
+  readonly rules?: readonly ActiveRule[];
 }
 export interface IncidentSnapshot {
   readonly customerId: string | null;
@@ -149,6 +156,10 @@ interface IncidentSelection {
   readonly clarify: Clarification | null;
   readonly pending: readonly Pick<IncidentEvidence, 'id' | 'version'>[];
   readonly isPayment: boolean;
+  /** An open incident past its review time that this request matches. A person decides. */
+  readonly overdue: readonly Pick<IncidentEvidence, 'id' | 'version'>[];
+  /** The one matched service does not serve for its own reason, explained before any outage. */
+  readonly account: 'EXPIRED' | 'EXHAUSTED' | null;
   readonly subjects: IncidentInputs['services'] | IncidentInputs['gateways'];
 }
 
@@ -167,9 +178,12 @@ export function relevantIncidents(
     requested,
     codes,
   } = filter;
+  const live = input.services.filter((s) => s.ended !== true);
   const owned = filter.service
     ? input.services.filter((s) => s.selector === filter.service)
-    : input.services;
+    : live.length
+      ? live
+      : input.services;
   const serviceSet =
     filter.service && owned.length !== 1
       ? []
@@ -183,6 +197,8 @@ export function relevantIncidents(
   let clarify: Clarification | null = null;
   const facts: IncidentEvidence[] = [];
   const pending: Pick<IncidentEvidence, 'id' | 'version'>[] = [];
+  const overdue: Pick<IncidentEvidence, 'id' | 'version'>[] = [];
+  let account: 'EXPIRED' | 'EXHAUSTED' | null = null;
   // The reader orders active notices before resolutions. A pending question about a
   // current incident takes precedence over any older recovery for the same service.
   const ask = (row: IncidentEvidence, question: Clarification) => {
@@ -230,11 +246,25 @@ export function relevantIncidents(
       if (serviceSet.length !== matching.length || scope.countries.length > 1) {
         clarification = 'service';
       }
+      // An expired or used-up subscription explains itself, and no outage text replaces that.
+      // Two subscriptions in different states are a question, never a guess.
+      const ended = matching.filter((s) => s.account != null);
+      if (!clarification && ended.length) {
+        if (ended.length === matching.length) {
+          account = ended[0]!.account!;
+          break;
+        }
+        clarification = 'service';
+      }
     }
     // An overdue active incident is still open. Neither its old claim nor the
     // resolution of a preceding incident is evidence of the current status.
     if (!resolved && expires <= now.getTime()) {
-      pending.push({ id: row.id, version: row.version });
+      if (clarification) ask(row, clarification);
+      else {
+        pending.push({ id: row.id, version: row.version });
+        overdue.push({ id: row.id, version: row.version });
+      }
       continue;
     }
     if (clarification) {
@@ -259,11 +289,14 @@ export function relevantIncidents(
     if (facts.length >= limit) break;
   }
   return {
-    facts,
-    clarify: facts.length ? null : clarify,
+    facts: account ? [] : facts,
+    clarify: facts.length || account ? null : clarify,
     pending,
     isPayment,
-    subjects: facts.length || clarify ? (isPayment ? eligible : serviceSet) : [],
+    // A current, in-date notice answers the customer. Only without one is a person needed.
+    overdue: facts.length || account ? [] : overdue,
+    account,
+    subjects: facts.length || clarify || account ? (isPayment ? eligible : serviceSet) : [],
   };
 }
 
@@ -273,6 +306,8 @@ export function incidentDecision(
   messages: IncidentMessages,
   selection: ReturnType<typeof relevantIncidents>,
   question: string,
+  /** Confirmed sentences of this incident, and of rules that fit this customer. */
+  lines: readonly string[] = [],
 ): SupportAiDecision | undefined {
   const current = selection.facts[0];
   const resolved = current?.resolved != null;
@@ -285,7 +320,7 @@ export function incidentDecision(
         : messages.RECOVERY_MESSAGES.error
       : selection.isPayment
         ? messages.GATEWAY_PUBLIC_NOTICE
-        : current!.message;
+        : [current!.message, ...lines].join(' ');
   return {
     decision: selection.clarify ? 'ASK_CLARIFYING_QUESTION' : 'REPLY',
     replyText: text,

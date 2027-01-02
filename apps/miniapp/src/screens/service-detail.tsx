@@ -36,6 +36,7 @@ import {
   useLoad,
   useReloadWhenVisible,
 } from '../ui.js';
+import { ConnectionWords } from './connection-words.js';
 import { ServiceBlocks } from './service-blocks.js';
 import { ServiceCard } from './service-card.js';
 import { ResellerSavings } from './reseller-savings.js';
@@ -76,6 +77,7 @@ export function ServiceDetail({ serviceId }: { serviceId: string }) {
               service.subscriptionUrl,
               service.connectionFiles,
               service.connectionFilesDownload,
+              service.connectionWords,
               service.qr,
               service.qrKinds,
               service.working,
@@ -411,6 +413,7 @@ function Detail({
           )}
         </Card>
       )}
+      {service.connectionWords === true && <ConnectionWords serviceId={service.id} />}
       {service.working && <p className="muted">{t('miniapp.service_working')}</p>}
       {service.actions.length > 0 && (
         <Card>

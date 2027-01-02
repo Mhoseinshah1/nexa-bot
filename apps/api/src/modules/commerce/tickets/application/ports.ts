@@ -1,3 +1,4 @@
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type {
   AdminId,
   BotInstanceId,
@@ -533,6 +534,45 @@ export interface TicketSupportAiHooks {
 }
 
 /** Phase 4 PR-4 — the result of writing the support AI's answer into a ticket. */
+/**
+ * Where a ticket's answer is delivered when the customer wrote from somewhere other than the
+ * bot. The ticket, its messages, its holds and its audit stay the ticket service's own.
+ */
+export interface TicketExternalChannel {
+  /** `NATIVE`: the bot's lane, as always. `REFUSED`: this answer must not be written. */
+  accepts(
+    scope: TenantContext,
+    input: {
+      readonly ticketId: string;
+      readonly sender: 'ADMIN' | 'AI' | 'CUSTOMER';
+      readonly body: string;
+      readonly file?: {
+        readonly fileName: string;
+        readonly mimeType: string;
+        readonly bytes: Uint8Array;
+      } | null;
+    },
+    tx: TransactionScope,
+  ): Promise<'NATIVE' | 'EXTERNAL' | 'REFUSED'>;
+  enqueue(
+    scope: TenantContext,
+    input: {
+      readonly ticketId: string;
+      readonly messageId: string;
+      readonly sender: 'ADMIN' | 'AI';
+      readonly adminId: string | null;
+      readonly body: string;
+      readonly file?: {
+        readonly fileName: string;
+        readonly mimeType: string;
+        readonly bytes: Uint8Array;
+      } | null;
+      readonly now: Date;
+    },
+    tx: TransactionScope,
+  ): Promise<void>;
+}
+
 export type TicketAiReplyResult =
   | {
       readonly outcome: 'POSTED';
@@ -541,5 +581,6 @@ export type TicketAiReplyResult =
     }
   | {
       readonly outcome: 'REFUSED';
-      readonly reason: 'SCOPE_INACTIVE' | 'NOT_FOUND' | 'CLOSED' | 'BLOCKED' | 'INVALID' | 'FULL';
+      readonly reason:
+        'SCOPE_INACTIVE' | 'NOT_FOUND' | 'CLOSED' | 'BLOCKED' | 'INVALID' | 'FULL' | 'CHANNEL';
     };

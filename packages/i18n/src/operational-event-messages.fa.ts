@@ -186,6 +186,8 @@ export const OPERATIONAL_EVENT_MESSAGES_FA: Readonly<Record<string, string>> = {
     'آرشیو تأییدشدهٔ بکاپ در فضای ذخیره‌سازی بیرون از سرور بارگذاری نشد؛ نسخهٔ روی سرور نگه داشته شد.',
   'backup.offsite_ok': 'آرشیو بکاپ دوباره در فضای ذخیره‌سازی بیرون از سرور بارگذاری شد.',
   'admin.second_factor_reset': 'ورود دومرحله‌ای یک مدیر بازنشانی شد.',
+  'support_ops.admin_ai_budget_warning':
+    'مدل دستیار مدیر ۸۰ درصد سقف خود را مصرف کرده است. پس از پر شدن سقف، قواعد ثابت پاسخ می‌دهند.',
   'system.ping': 'پینگ سامانه دریافت شد.',
   'payments.gateway_create_unknown': 'پاسخ درگاه به ساخت فاکتور گم شد؛ دوباره ارسال نمی‌شود.',
   'payments.gateway_link_create_failed': 'ساخت لینک پرداخت در درگاه ناموفق بود.',

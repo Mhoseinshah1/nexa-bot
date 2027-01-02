@@ -160,6 +160,8 @@ export const MINIAPP_ROUTES = {
   serviceQrKind: '/services/:serviceId/qr/:kind',
   serviceFiles: '/services/:serviceId/connection-files',
   serviceFilesSend: '/services/:serviceId/connection-files/send',
+  /** POST: the ten connection words of the caller's own RickPanel service, read now. */
+  serviceWords: '/services/:serviceId/words',
   serviceFilesGrant: '/services/:serviceId/connection-files/grant',
   serviceFilesRedeem: '/connection-files/redeem',
   serviceFilesZip: '/services/:serviceId/connection-files.zip',
@@ -974,6 +976,12 @@ export const miniAppFilesSentSchema = z.strictObject({
   delivered: z.boolean(),
 });
 
+/** A secret like the link: shown on request, never cached, stored or logged. */
+export const miniAppServiceWordsSchema = z.object({
+  phrase: z.string().nullable(),
+  linkAllowed: z.boolean(),
+});
+
 export const miniAppServiceDetailSchema = miniAppServiceSummarySchema.extend({
   lastConnection: serviceLastConnectionSchema.optional(),
   /** The subscription link when deliverable and allowed by the panel. A secret: never logged. */
@@ -982,6 +990,8 @@ export const miniAppServiceDetailSchema = miniAppServiceSummarySchema.extend({
   blockManagement: z.literal(true).optional(),
   connectionFiles: z.enum(['TELEGRAM', 'UNAVAILABLE']).optional(),
   connectionFilesDownload: z.literal(true).optional(),
+  /** The store hands over connection words for this service, instead of or beside the link. */
+  connectionWords: z.literal(true).optional(),
   /** Whether a change is still being applied; the actions wait until it has its answer. */
   working: z.boolean(),
   /** The actions offered now, re-decided by every quote. */

@@ -289,6 +289,8 @@ export const SUPPORT_AI_OPERATIONS = [
   'LEARNING_EXTRACT',
   /** Phase 4 PR-5: the Web Admin's test console — a paid call that sends nothing to anyone. */
   'TEST_CONSOLE',
+  /** An administrator's own sentence, interpreted for a preview. It can change nothing. */
+  'ADMIN_INTERPRET',
 ] as const;
 export type SupportAiOperation = (typeof SUPPORT_AI_OPERATIONS)[number];
 

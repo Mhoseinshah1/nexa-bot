@@ -706,6 +706,25 @@ export class DrizzleSupportAiRunRecorder {
     });
   }
 
+  /**
+   * Measured cost of one operation since an instant; null when a call that may have been
+   * billed has no price. A refused key or a rate limit was never billed.
+   */
+  async operationCostSince(
+    scope: ScopeContext,
+    operation: SupportAiOperation,
+    since: Date,
+  ): Promise<bigint | null> {
+    const result = await this.db.execute(sql`
+      SELECT count(*) FILTER (WHERE est_cost_micros IS NULL
+               AND outcome NOT IN ('RATE_LIMITED', 'AUTH_FAILED'))::int AS unpriced,
+             coalesce(sum(est_cost_micros),0)::text AS cost
+        FROM support_ai_runs WHERE tenant_id=${requireTenantId(scope)} AND operation=${operation}
+         AND created_at >= ${since}`);
+    const row = result.rows[0] as { unpriced: number; cost: string };
+    return row.unpriced === 0 ? BigInt(row.cost) : null;
+  }
+
   async runtimeBudgetPrice(scope: ScopeContext, step: SupportAiProviderStep, at: Date) {
     requireTenantId(scope);
     const prices = supportAiModelPrices;

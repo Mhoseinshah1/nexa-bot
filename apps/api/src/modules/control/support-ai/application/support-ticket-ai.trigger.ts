@@ -81,6 +81,16 @@ export interface SupportTicketAiTriggerDeps {
     evidence: PaymentReviewAtDispatch,
     tx: TransactionScope,
   ) => Promise<void>;
+  readonly followupStillCurrent?: (
+    scope: TenantContext,
+    recipientId: string,
+    tx: TransactionScope,
+  ) => Promise<boolean>;
+  readonly intakeStillOpen?: (
+    scope: TenantContext,
+    ticketMessageId: string,
+    tx: TransactionScope,
+  ) => Promise<boolean>;
   readonly paymentHandoffFacts?: (
     scope: TenantContext,
     ticket: TicketRecord,
@@ -119,8 +129,15 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
   ): Promise<boolean> {
     if (ticket.origin !== 'BOT' || ticket.status === 'CLOSED' || ticket.assignedAdminId !== null)
       return false;
+    const followupId = message.idempotencyKey?.match(
+      /^support-ai:ticket-incident-followup:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu,
+    )?.[1];
+    if (followupId !== undefined)
+      return (
+        (await this.deps.followupStillCurrent?.(scope, followupId, tx as TransactionScope)) === true
+      );
     const key = message.idempotencyKey?.match(
-      /^support-ai:ticket-(reply|followup|payment-handoff):([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu,
+      /^support-ai:ticket-(reply|followup|payment-handoff|incident-intake):([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu,
     );
     const jobId = key?.[2];
     if (jobId === undefined) return false;
@@ -141,6 +158,15 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
     if ((await this.deps.tickets.activity(scope, ticket.id, tx)).newest?.id !== message.id)
       return false;
     const hold = await this.deps.tickets.hold(scope, ticket.id, tx);
+    if (key?.[1] === 'incident-intake') {
+      // The notice belongs to one handoff. A person who took the ticket, a new question or an
+      // incident that is no longer open and unconfirmed means it is not sent.
+      return (
+        hold?.state === 'HANDOFF_REQUIRED' &&
+        hold.epoch === job.epoch + 1 &&
+        (await this.deps.intakeStillOpen?.(scope, message.id, tx as TransactionScope)) === true
+      );
+    }
     if (key?.[1] === 'payment-handoff') {
       if (dispatch.kind !== 'LEGACY') return false;
       if (

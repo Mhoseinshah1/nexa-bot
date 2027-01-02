@@ -1405,6 +1405,11 @@ describe('profile metadata, normalised before it is ever stored', () => {
        * removing one is a contract change of its own — and nothing here sends them.
        */
       'bot.service.tutorial_button',
+      // RickPanel connection words: the button, the words, and the two honest «not now» answers.
+      'bot.service.words',
+      'bot.service.words_button',
+      'bot.service.words_unavailable',
+      'bot.service.words_unavailable_link',
       /*
        * The digital shop. Reviewed against this case's rule: it promises an invoice in this chat
        * (the Stars lane sends one for every open attempt), the Mini App for a form and for what was
@@ -1694,6 +1699,7 @@ describe('profile metadata, normalised before it is ever stored', () => {
       // Confirm and select are served only by the authenticated assistant callbacks.
       'bot.admin.assistant',
       'bot.admin.assistant_button',
+      'bot.admin.assistant_cancel',
       'bot.admin.assistant_confirm',
       /*
        * WP10 follow-up's twelve, Block User from the receipt. Reviewed against the same rule:

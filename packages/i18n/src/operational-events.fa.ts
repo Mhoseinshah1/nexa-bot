@@ -181,6 +181,7 @@ export const OPERATIONAL_EVENT_LABELS_FA: Readonly<Record<string, string>> = {
   'support.business_update_failed': 'پردازش پیام حساب تجاری انجام نشد',
   'support.handoff_required': 'گفت‌وگو به پاسخ انسانی نیاز دارد',
   'support.handoff_resolved': 'گفت‌وگو به پاسخ انسانی رسید',
+  'support_ops.admin_ai_budget_warning': 'هشدار ۸۰ درصد سقف مدل دستیار مدیر',
   'system.ping': 'آزمون سامانه',
   'telegram.appearance_decoration_failed': 'آرایش ظاهری پیام در تلگرام انجام نشد',
   'telegram.appearance_decoration_ok': 'آرایش ظاهری پیام در تلگرام برگشت',

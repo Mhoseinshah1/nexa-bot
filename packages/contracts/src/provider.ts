@@ -1017,8 +1017,27 @@ export interface ProviderHttpRequest {
      * Same content type as `json`; the client never re-encodes it.
      */
     | { readonly kind: 'json-text'; readonly text: string }
-    | { readonly kind: 'form'; readonly value: Readonly<Record<string, string>> };
+    | { readonly kind: 'form'; readonly value: Readonly<Record<string, string>> }
+    /*
+     * `multipart/form-data`, for a contract that takes files. The client writes the boundary
+     * and the headers; a part's name, file name and type are bounded and carry no newline.
+     */
+    | { readonly kind: 'multipart'; readonly parts: readonly ProviderMultipartPart[] };
+  /**
+   * The bytes of a file answer, in `bodyBytes`, up to `maxBytes` and never above 3 MiB.
+   * Everything else about the request — origin, redirects, time — is unchanged.
+   */
+  readonly file?: { readonly maxBytes: number };
 }
+
+export type ProviderMultipartPart =
+  | { readonly name: string; readonly value: string }
+  | {
+      readonly name: string;
+      readonly fileName: string;
+      readonly contentType: string;
+      readonly bytes: Uint8Array;
+    };
 
 export type ProviderHttpResult =
   | {
@@ -1027,6 +1046,8 @@ export type ProviderHttpResult =
       readonly headers: Readonly<Record<string, string>>;
       /** Bounded by the client. An adapter never sees more than the cap. */
       readonly bodyText: string;
+      /** Present only for a request that asked for a `file`. */
+      readonly bodyBytes?: Uint8Array;
       /**
        * `Set-Cookie` values, one entry per header, exactly as sent.
        *
