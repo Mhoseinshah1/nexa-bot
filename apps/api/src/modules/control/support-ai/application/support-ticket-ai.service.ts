@@ -635,6 +635,20 @@ export class SupportTicketAiService {
       const grant = await this.deps.emergency.forComplaint(scope, {
         ...thread,
         text: triggerText,
+        stillCurrent: async (tx) => {
+          if ((await this.stillOurs(scope, job, tx)) !== null) return false;
+          const expiry = await this.deps.tickets.lockAutoClaim(scope, job, tx);
+          const { config } = await this.deps.configs.get(scope, tx);
+          const enabled = await this.enabled(scope, tx);
+          const now = this.deps.clock.now();
+          return (
+            enabled &&
+            config.mode === 'AUTO_REPLY_SAFE' &&
+            expiry !== null &&
+            expiry > now &&
+            !isStale(job, now)
+          );
+        },
       });
       if (grant?.state === 'UNCERTAIN')
         return this.handOff(

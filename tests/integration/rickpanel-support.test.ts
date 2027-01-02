@@ -815,6 +815,46 @@ describe('RickPanel support', () => {
       },
     );
 
+    it('drops the older answer while the newest panel question is cached but not mirrored', async () => {
+      const { remote } = await pendingNotice();
+      desk.say(remote, 'user', 'سوال تازه');
+      const identify = vi.spyOn(c().rickpanelSync, 'identify').mockResolvedValue(null);
+      try {
+        await sync();
+        expect(identify).toHaveBeenCalled();
+      } finally {
+        identify.mockRestore();
+      }
+      await deliver();
+      expect(desk.replies).toEqual([]);
+      expect(
+        await rows(sql`SELECT state FROM rickpanel_ticket_messages WHERE sender='ASSISTANT'`),
+      ).toEqual([{ state: 'DROPPED' }]);
+    });
+
+    it('a staff takeover during automatic recharge preparation cancels the reservation', async () => {
+      const buyer = await eligible('902500');
+      await configure({ ...ON, emergencyMode: 'AUTOMATIC' });
+      desk.open(buyer.username, 'اینترنتم قطع شده و وصل نمیشه');
+      await sync();
+      const [ticket] = await inbox();
+      const charge = c().emergencyRecharge.forComplaint.bind(c().emergencyRecharge);
+      const spy = vi
+        .spyOn(c().emergencyRecharge, 'forComplaint')
+        .mockImplementationOnce(async (...args) => {
+          await c().rickpanelDesk.action(tenantA, owner, ticket!.id, 'TAKE_OVER', key('late-take'));
+          return charge(...args);
+        });
+      try {
+        await assistant();
+        expect(spy).toHaveBeenCalledOnce();
+        expect(desk.emergencies).toEqual([]);
+        expect(await rows(sql`SELECT 1 FROM emergency_grants`)).toEqual([]);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('checks the panel switch again after the last account read', async () => {
       await pendingNotice();
       const identify = c().rickpanelSync.identify.bind(c().rickpanelSync);

@@ -941,6 +941,34 @@ export class SupportAutoReplyService {
       if (stop !== null)
         return stop === 'KNOWLEDGE_CHANGED' || stop === 'IMAGE_UNAVAILABLE' ? 'GONE' : stop;
       const grant = await this.deps.emergency.forComplaint(thread.scope, {
+        stillCurrent: async (tx) => {
+          const chat = await this.deps.conversations.lockById(scope, job.conversationId, tx);
+          if (
+            chat?.controlEpoch !== job.controlEpoch ||
+            chat.state !== 'AI_ACTIVE' ||
+            chat.customerId !== thread.customerId
+          )
+            return false;
+          const expiry = await this.deps.jobs.lockAutoClaim(scope, job, tx);
+          if (!expiry || !(await this.deps.control.autoSendPossible(scope, job.conversationId, tx)))
+            return false;
+          const latest = await this.deps.messages.findByTelegramId(
+            scope,
+            job.conversationId,
+            job.triggerTelegramMessageId ?? -1,
+            tx,
+          );
+          const { config } = await this.deps.configs.get(scope, tx);
+          const now = this.deps.clock.now();
+          return (
+            config.mode === 'AUTO_REPLY_SAFE' &&
+            latest?.origin === 'INBOUND' &&
+            latest.contentVersion === job.triggerContentVersion &&
+            latest.deletedAt === null &&
+            expiry > now &&
+            !isStale(job, now)
+          );
+        },
         customerId: thread.customerId,
         channel: 'BUSINESS',
         threadId: thread.threadId,

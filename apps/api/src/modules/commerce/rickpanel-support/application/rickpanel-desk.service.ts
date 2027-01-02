@@ -753,11 +753,8 @@ export class RickpanelDeskService implements TicketExternalChannel {
         : await this.deps.tickets().attachmentFacts(scope, message.ticketMessageId);
     const file =
       attachment !== null && attachment.ticketId === ticket.ticketId ? attachment.file : null;
-    const seen = new Set(
-      (await this.deps.repository.messages(scope, ticket.id)).flatMap((m) =>
-        m.remoteId === null ? [] : [m.remoteId],
-      ),
-    );
+    const cached = await this.deps.repository.messages(scope, ticket.id);
+    const seen = new Set(cached.flatMap((m) => (m.remoteId === null ? [] : [m.remoteId])));
     const ready = connection !== null && (await this.deps.connector.admit(scope, false));
     if (claim.file && file === null) {
       await this.settle(scope, message, { state: 'FAILED', failureCode: 'FILE_GONE' });
@@ -824,7 +821,12 @@ export class RickpanelDeskService implements TicketExternalChannel {
         (remote.value.message_count !== undefined &&
           remote.value.message_count !== messages.length) ||
         !last ||
-        last !== Math.max(...seen)
+        last !== Math.max(...seen) ||
+        // Sync caches the remote question before verifying its identity. Until the
+        // mirror is complete, the local ticket cannot prove the answer is current.
+        cached.some(
+          (m) => m.remoteId === last && m.sender === 'CUSTOMER' && m.ticketMessageId === null,
+        )
       ) {
         await this.settle(scope, message, { state: 'DROPPED', failureCode: 'NO_LONGER_CURRENT' });
         return true;

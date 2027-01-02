@@ -155,6 +155,7 @@ export class EmergencyRechargeService {
       readonly text: string;
       readonly channel: SupportThreadChannel;
       readonly threadId: string;
+      readonly stillCurrent?: (tx: TransactionScope) => Promise<boolean>;
     },
   ): Promise<ComplaintResult | null> {
     if (!reportsDisconnection(input.text)) return null;
@@ -197,6 +198,7 @@ export class EmergencyRechargeService {
       readonly customerId: string;
       readonly channel: SupportThreadChannel;
       readonly threadId: string;
+      readonly stillCurrent?: (tx: TransactionScope) => Promise<boolean>;
     },
   ): Promise<ComplaintResult | null> {
     const service = await this.deps.repository.service(scope, input.serviceId);
@@ -220,6 +222,7 @@ export class EmergencyRechargeService {
       readonly channel: string;
       readonly threadId: string | null;
       readonly modes: readonly string[];
+      readonly stillCurrent?: (tx: TransactionScope) => Promise<boolean>;
     },
   ): Promise<ComplaintResult> {
     const refuse = (code: EmergencyResultCode) => this.result(scope, 'DENIED', code);
@@ -284,6 +287,9 @@ export class EmergencyRechargeService {
     const entity = grantEntity(service.id);
     const open = async (tx: TransactionScope): Promise<EmergencyResultCode | null> => {
       if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'UNAVAILABLE';
+      // The panel read can outlive a takeover. Hold the conversation and job locks
+      // through reservation, never over the remote request.
+      if ((await input.stillCurrent?.(tx)) === false) return 'OFF';
       await this.deps.repository.lockGrant(scope, service.id, tx);
       // Everything that authorised this is read again beside the row that spends it.
       const now = this.deps.clock.now();
