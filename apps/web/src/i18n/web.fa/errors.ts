@@ -911,6 +911,19 @@ export const WEB_FA_ERRORS = {
   'web.err_terms_version_published': 'این نسخه منتشر شده و قابل ویرایش نیست.',
   'web.err_ticket_assignee_invalid': 'این مدیر را نمی‌توان مسئول تیکت کرد.',
   'web.err_ticket_attachment_refused': 'پیوست پذیرفته نشد. نوع و اندازهٔ فایل را بررسی کنید.',
+  'web.err_rick_not_found': 'این تیکت یا سرویس ریک‌پنل پیدا نشد.',
+  'web.err_rick_acknowledge':
+    'اول بپذیرید که خواندن تیکت‌ها آن‌ها را در ریک‌پنل خوانده‌شده می‌کند.',
+  'web.err_rick_file': 'فایل با نوع اعلام‌شده نمی‌خواند و باز نشد.',
+  'web.err_ops_thread': 'مشتری این گفت‌وگو مشخص نیست.',
+  'web.err_ops_followup_text':
+    'متن پیگیری نباید لینک، درخواست پرداخت، تخفیف یا اطلاعات خصوصی داشته باشد.',
+  'web.err_ops_followup_missing':
+    'این پیگیری پیدا نشد یا دیگر معتبر نیست. فهرست را دوباره آماده کنید.',
+  'web.err_ops_snooze': 'زمان یادآوری معتبر نیست. یکی از گزینه‌ها را انتخاب کنید.',
+  'web.err_ops_alias': 'این نام قبلاً به مورد دیگری اشاره می‌کند.',
+  'web.err_ops_not_found': 'این مورد پیدا نشد.',
+  'web.err_ops_stopped': 'این فروشگاه فعلاً متوقف است و تغییری ثبت نمی‌شود.',
   'web.err_ticket_channel_refused':
     'این پاسخ در ریک‌پنل قابل ارسال نیست. تیکت بسته است، سرویس آن تأیید نشده یا نوع فایل مجاز نیست.',
   'web.err_ticket_attachment_storage_full': 'فضای ذخیرهٔ پیوست‌ها پر است.',
