@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import {
   DEFAULT_RICKPANEL_SUPPORT_CONFIG,
   EMPTY_PRODUCT_DISPLAY,
+  RICKPANEL_EMERGENCY_RECHARGE_JOB,
   money,
   systemJobActor,
   type ActorContext,
@@ -527,6 +528,19 @@ describe('RickPanel support', () => {
     expect(await c().rickpanelSync.pass(tenantA)).toBe(false);
   });
 
+  it('drains more than one batch of remote changes without rereading unchanged tickets', async () => {
+    await configure(ON);
+    for (let n = 0; n < 11; n += 1) desk.open(null, 'سلام');
+    await sync();
+    expect(await inbox()).toHaveLength(10);
+    await sync();
+    expect(await inbox()).toHaveLength(11);
+    await sync();
+    expect(desk.calls.filter((path) => path.startsWith('GET /api/support/tickets/'))).toHaveLength(
+      11,
+    );
+  });
+
   it('serves only an allowed file this conversation listed', async () => {
     const buyer = await customer('900009');
     await configure(ON);
@@ -656,6 +670,173 @@ describe('RickPanel support', () => {
       desk.eligible.set(buyer.username, true);
       return buyer;
     };
+
+    it('checks and audits automatic grant authority inside the reservation transaction', async () => {
+      const buyer = await eligible('902101');
+      await configure({ emergencyMode: 'AUTOMATIC' });
+      const guard = c().guard;
+      const check = guard.check.bind(guard);
+      const spy = vi
+        .spyOn(guard, 'check')
+        .mockImplementation((scope, actor, permission, tx) =>
+          check(
+            scope,
+            permission === 'services.emergency_recharge' && tx ? system() : actor,
+            permission,
+            tx,
+          ),
+        );
+      try {
+        await expect(
+          c().emergencyRecharge.forComplaint(tenantA, {
+            customerId: buyer.customerId,
+            channel: 'BUSINESS',
+            threadId: c().ids.uuid(),
+            text: 'اینترنت قطع شده',
+          }),
+        ).rejects.toMatchObject({ kind: 'PERMISSION_DENIED' });
+        expect(
+          await rows(sql`SELECT 1 FROM audit_logs WHERE result='DENIED'
+          AND actor_id=${RICKPANEL_EMERGENCY_RECHARGE_JOB} AND action='rickpanel_support.emergency_recharge'`),
+        ).toHaveLength(1);
+        expect(await rows(sql`SELECT 1 FROM emergency_grants`)).toEqual([]);
+        expect(desk.emergencies).toEqual([]);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('does not let the automatic worker claim a staff-only grant', async () => {
+      const buyer = await eligible('902102');
+      await configure({ emergencyMode: 'STAFF' });
+      const actor = systemJobActor(RICKPANEL_EMERGENCY_RECHARGE_JOB, 'job' as CorrelationId);
+      await expect(
+        c().emergencyRecharge.byStaff(tenantA, actor, buyer.serviceId),
+      ).rejects.toMatchObject({ kind: 'PERMISSION_DENIED' });
+      expect(desk.emergencies).toEqual([]);
+    });
+
+    it.each(['syncEnabled', 'autoReplyEnabled'] as const)(
+      'does not spend a queued complaint after %s is disabled',
+      async (flag) => {
+        const buyer = await eligible('902103');
+        await configure({ ...ON, emergencyMode: 'AUTOMATIC' });
+        desk.open(buyer.username, 'اینترنت قطع شده');
+        await sync();
+        const [ticket] = await inbox();
+        expect(
+          await rows(sql`SELECT 1 FROM support_ai_ticket_jobs WHERE state='QUEUED'`),
+        ).toHaveLength(1);
+        await configure({ [flag]: false });
+        await assistant();
+        // A revocation even after the job's own check must still stop the reservation.
+        await expect(
+          c().emergencyRecharge.forComplaint(tenantA, {
+            customerId: buyer.customerId,
+            channel: 'TICKET',
+            threadId: ticket!.ticketId!,
+            text: 'اینترنت قطع شده',
+          }),
+        ).resolves.toMatchObject({ state: 'DENIED', code: 'OFF' });
+        expect(await rows(sql`SELECT 1 FROM emergency_grants`)).toEqual([]);
+        expect(desk.emergencies).toEqual([]);
+      },
+    );
+
+    async function pendingNotice() {
+      const buyer = await eligible('902104');
+      await configure({ ...ON, emergencyMode: 'AUTOMATIC' });
+      const remote = desk.open(buyer.username, 'اینترنتم قطع شده و وصل نمیشه');
+      await sync();
+      await assistant();
+      const [ticket] = await inbox();
+      expect(
+        await rows(
+          sql`SELECT 1 FROM rickpanel_ticket_messages WHERE sender='ASSISTANT' AND state='PENDING'`,
+        ),
+      ).toHaveLength(1);
+      return { buyer, remote, ticket: ticket! };
+    }
+
+    it.each(['admin', 'user'])(
+      'drops an AI reply when %s wrote on the panel before the next sync',
+      async (sender) => {
+        const { remote } = await pendingNotice();
+        desk.say(remote, sender, 'پیام تازه');
+        await deliver();
+        expect(desk.replies).toEqual([]);
+        expect(
+          await rows(
+            sql`SELECT 1 FROM rickpanel_ticket_messages WHERE sender='ASSISTANT' AND state='DROPPED'`,
+          ),
+        ).toHaveLength(1);
+      },
+    );
+
+    it('checks the panel switch again after the last account read', async () => {
+      await pendingNotice();
+      const identify = c().rickpanelSync.identify.bind(c().rickpanelSync);
+      const spy = vi
+        .spyOn(c().rickpanelSync, 'identify')
+        .mockImplementationOnce(async (...args) => {
+          const identity = await identify(...args);
+          await configure({ autoReplyEnabled: false });
+          return identity;
+        });
+      try {
+        await deliver();
+        expect(spy).toHaveBeenCalledOnce();
+        expect(desk.replies).toEqual([]);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it.each(['FAILED', 'DROPPED'])(
+      'recovers a %s grant notice once without granting again',
+      async (state) => {
+        const { buyer, remote, ticket } = await pendingNotice();
+        if (state === 'FAILED') desk.nextReply = '404';
+        else desk.say(remote, 'user', 'هنوز وصل نمیشه');
+        await deliver();
+        expect(
+          await rows(sql`SELECT state FROM rickpanel_ticket_messages WHERE sender='ASSISTANT'`),
+        ).toEqual([{ state }]);
+        if (state === 'FAILED') desk.say(remote, 'user', 'هنوز وصل نمیشه');
+        await sync();
+        await assistant();
+        await deliver();
+        expect(outbound(remote)).toHaveLength(1);
+        expect(outbound(remote)[0]).toContain('شارژ اضطراری سرویس شما فعال شد');
+        await expect(
+          c().emergencyRecharge.forComplaint(tenantA, {
+            customerId: buyer.customerId,
+            channel: 'TICKET',
+            threadId: ticket.ticketId!,
+            text: 'وصل نمیشه',
+          }),
+        ).resolves.toMatchObject({ state: 'DENIED', customerText: null });
+        expect(desk.emergencies).toHaveLength(1);
+      },
+    );
+
+    it('does not repeat a grant notice whose delivery is uncertain', async () => {
+      const { buyer, ticket } = await pendingNotice();
+      desk.nextReply = 'posted-then-drops';
+      await deliver();
+      expect(
+        await rows(sql`SELECT state FROM rickpanel_ticket_messages WHERE sender='ASSISTANT'`),
+      ).toEqual([{ state: 'UNKNOWN' }]);
+      await expect(
+        c().emergencyRecharge.forComplaint(tenantA, {
+          customerId: buyer.customerId,
+          channel: 'TICKET',
+          threadId: ticket.ticketId!,
+          text: 'وصل نمیشه',
+        }),
+      ).resolves.toMatchObject({ state: 'DENIED', customerText: null });
+      expect(desk.emergencies).toHaveLength(1);
+    });
 
     it('grants once after a staff confirmation, from two tabs at the same moment', async () => {
       const buyer = await eligible('900020');
@@ -950,6 +1131,16 @@ describe('RickPanel support', () => {
       await expect(c().rickpanelDrafts.request(tenantA, support, id)).rejects.toMatchObject({
         kind: 'CONFLICT',
       });
+    });
+
+    it('does not send a queued draft to the model after assistance is disabled', async () => {
+      const { id } = await waiting();
+      const spy = answers('از فروشگاه برنامه، نسخهٔ جدید را نصب کنید.');
+      await c().rickpanelDrafts.request(tenantA, support, id);
+      await configure({ assistEnabled: false });
+      await c().rickpanelDrafts.pass(tenantA);
+      expect(spy).not.toHaveBeenCalled();
+      expect(await view(id)).toMatchObject({ state: 'FAILED', body: null });
     });
   });
 

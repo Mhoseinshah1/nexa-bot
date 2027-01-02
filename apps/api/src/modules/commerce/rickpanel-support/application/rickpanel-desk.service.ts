@@ -555,6 +555,16 @@ export class RickpanelDeskService implements TicketExternalChannel {
     );
   }
 
+  /** After mirroring, an unlinked remote ticket is no longer authorized to use the assistant. */
+  async automaticStillAllowed(
+    scope: TenantContext,
+    ticketId: string,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const route = await this.deps.repository.routeOf(scope, ticketId, tx);
+    return route === null || (route.linked && this.mayAnswer(scope, route.row, '', tx));
+  }
+
   async enqueue(
     scope: TenantContext,
     input: Parameters<TicketExternalChannel['enqueue']>[1],
@@ -727,6 +737,40 @@ export class RickpanelDeskService implements TicketExternalChannel {
         message.idempotencyKey !== linkedReplyKey(current, message.ticketMessageId)
       ) {
         await this.settle(scope, message, { state: 'DROPPED', failureCode: 'IDENTITY' });
+        return true;
+      }
+    }
+    if (message.sender === 'ASSISTANT') {
+      // The worker delivers before it syncs. A newer question or a human reply can already
+      // be visible on the panel even while the NEXA ticket still authorizes our old answer.
+      const messages = remote.value.messages;
+      const last = messages?.reduce<number>((id, next) => Math.max(id, next.id), 0);
+      if (
+        remote.value.status !== 'open' ||
+        messages === undefined ||
+        (remote.value.message_count !== undefined &&
+          remote.value.message_count !== messages.length) ||
+        !last ||
+        last !== Math.max(...seen)
+      ) {
+        await this.settle(scope, message, { state: 'DROPPED', failureCode: 'NO_LONGER_CURRENT' });
+        return true;
+      }
+      // Local control can change during the detail and account calls too.
+      const allowed = await this.deps.uow.run(scope, async (tx) => {
+        if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return null;
+        const current = await this.deps.repository.ticket(scope, ticket.id, tx);
+        return (
+          current !== null &&
+          message.ticketMessageId !== null &&
+          message.idempotencyKey === linkedReplyKey(current, message.ticketMessageId) &&
+          (await this.mayAnswer(scope, current, message.body, tx)) &&
+          (await this.deps.tickets().canStampReplyNotification(scope, message.ticketMessageId, tx))
+        );
+      });
+      if (allowed === null) return false;
+      if (!allowed) {
+        await this.settle(scope, message, { state: 'DROPPED', failureCode: 'NO_LONGER_CURRENT' });
         return true;
       }
     }

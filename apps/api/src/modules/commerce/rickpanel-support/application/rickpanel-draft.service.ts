@@ -133,8 +133,16 @@ export class RickpanelDraftService {
       );
       result = { failure: 'INTERNAL' };
     }
-    await this.deps.uow.run(scope, (tx) =>
-      this.deps.repository.settleDraft(
+    await this.deps.uow.run(scope, async (tx) => {
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return;
+      const current = await this.deps.repository.ticket(scope, draft.rickpanelTicketId, tx);
+      if (
+        current === null ||
+        !(await this.deps.repository.config(scope, current.panelId, tx))?.assistEnabled ||
+        (await this.deps.configs.get(scope, tx)).config.mode === 'OFF'
+      )
+        result = { failure: 'OFF' };
+      await this.deps.repository.settleDraft(
         scope,
         draft,
         'body' in result
@@ -146,8 +154,8 @@ export class RickpanelDraftService {
               now: this.deps.clock.now(),
             },
         tx,
-      ),
-    );
+      );
+    });
     return true;
   }
 
@@ -157,7 +165,12 @@ export class RickpanelDraftService {
   ): Promise<{ readonly body: string } | { readonly failure: string }> {
     const ticket = await this.deps.repository.ticket(scope, draft.rickpanelTicketId);
     const { config } = await this.deps.configs.get(scope);
-    if (ticket === null || config.mode === 'OFF') return { failure: 'OFF' };
+    if (
+      ticket === null ||
+      config.mode === 'OFF' ||
+      !(await this.deps.repository.config(scope, ticket.panelId))?.assistEnabled
+    )
+      return { failure: 'OFF' };
     const messages = (await this.deps.repository.messages(scope, ticket.id)).slice(-60);
     if (newestRead(messages)?.id !== draft.sourceMessageId) return { failure: 'OUT_OF_DATE' };
     const transcript = messages.map(line);
@@ -201,6 +214,20 @@ export class RickpanelDraftService {
         : { protectedValues: context.protectedValues }),
       operation: 'ASSIST_DRAFT',
       conversationId: null,
+      recheckAutoJob: (authorize) =>
+        this.deps.uow.run(scope, async (tx) => {
+          if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'INACTIVE';
+          const current = await this.deps.repository.draft(scope, ticket.id, tx);
+          if (
+            current?.state !== 'QUEUED' ||
+            current.requestedAt.getTime() !== draft.requestedAt.getTime() ||
+            current.claimedUntil === null ||
+            current.claimedUntil <= this.deps.clock.now() ||
+            !(await this.deps.repository.config(scope, ticket.panelId, tx))?.assistEnabled
+          )
+            return 'GONE';
+          return (await authorize?.(tx)) ?? null;
+        }),
       validate: (output) => {
         const parsed = parse(output);
         return parsed.ok ? null : parsed.failure;

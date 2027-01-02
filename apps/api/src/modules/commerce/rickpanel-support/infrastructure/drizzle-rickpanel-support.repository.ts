@@ -184,11 +184,13 @@ export class DrizzleRickpanelSupportRepository {
     const rows = await this.exec()
       .select({
         ticket: rickpanelTickets,
+        // Keep the outer relation explicit. Drizzle removes column qualifiers in a
+        // single-table projection, where an unqualified id would name the inner message.
         messages: sql<number>`(SELECT count(*)::int FROM rickpanel_ticket_messages m
-          WHERE m.tenant_id=${rickpanelTickets.tenantId} AND m.rickpanel_ticket_id=${rickpanelTickets.id} AND m.remote_id IS NOT NULL)`,
+          WHERE m.tenant_id=rickpanel_tickets.tenant_id AND m.rickpanel_ticket_id=rickpanel_tickets.id AND m.remote_id IS NOT NULL)`,
         /** A send whose answer was lost is settled by reading the ticket, for an hour at most. */
         uncertain: sql<boolean>`EXISTS (SELECT 1 FROM rickpanel_ticket_messages m
-          WHERE m.tenant_id=${rickpanelTickets.tenantId} AND m.rickpanel_ticket_id=${rickpanelTickets.id}
+          WHERE m.tenant_id=rickpanel_tickets.tenant_id AND m.rickpanel_ticket_id=rickpanel_tickets.id
             AND m.state='UNKNOWN' AND m.updated_at > now() - interval '1 hour')`,
       })
       .from(rickpanelTickets)
@@ -862,9 +864,22 @@ export class DrizzleRickpanelSupportRepository {
       readonly threadId: string;
       readonly since: Date;
     },
-  ): Promise<{ readonly id: string } | null> {
+  ): Promise<{
+    readonly id: string;
+    readonly undeliveredTicketMessageIds: readonly string[];
+  } | null> {
     const [row] = await this.exec()
-      .select({ id: emergencyGrants.id })
+      .select({
+        id: emergencyGrants.id,
+        undeliveredTicketMessageIds: sql<string[]>`ARRAY(
+          SELECT m.ticket_message_id FROM rickpanel_ticket_messages m
+            JOIN rickpanel_tickets k ON k.tenant_id=m.tenant_id AND k.id=m.rickpanel_ticket_id
+           WHERE emergency_grants.channel='TICKET'
+             AND k.tenant_id=emergency_grants.tenant_id AND k.ticket_id=emergency_grants.thread_id
+             AND m.sender='ASSISTANT' AND m.state IN ('DROPPED','FAILED')
+             AND m.ticket_message_id IS NOT NULL
+             AND m.created_at BETWEEN emergency_grants.requested_at AND emergency_grants.told_at)`,
+      })
       .from(emergencyGrants)
       .where(
         and(
@@ -886,12 +901,15 @@ export class DrizzleRickpanelSupportRepository {
                WHERE o.tenant_id=${emergencyGrants.tenantId} AND o.conversation_id=${emergencyGrants.threadId}
                  AND o.created_at >= ${emergencyGrants.toldAt} - interval '10 seconds'
                  AND o.state NOT IN ('SUPERSEDED','FAILED')))`,
-            sql`(${emergencyGrants.channel}='TICKET' AND EXISTS (
-              SELECT 1 FROM rickpanel_ticket_messages m
+            // Only the most recent attempt to deliver this notice counts. A successful
+            // second notice must supersede a failed one even in the same short window.
+            sql`(${emergencyGrants.channel}='TICKET' AND (
+              SELECT m.state FROM rickpanel_ticket_messages m
                 JOIN rickpanel_tickets k ON k.tenant_id=m.tenant_id AND k.id=m.rickpanel_ticket_id
                WHERE k.tenant_id=${emergencyGrants.tenantId} AND k.ticket_id=${emergencyGrants.threadId}
-                 AND m.sender='ASSISTANT' AND m.state='DROPPED'
-                 AND m.created_at BETWEEN ${emergencyGrants.toldAt} - interval '10 seconds' AND ${emergencyGrants.toldAt}))`,
+                 AND m.sender='ASSISTANT'
+                 AND m.created_at BETWEEN ${emergencyGrants.toldAt} - interval '10 seconds' AND ${emergencyGrants.toldAt}
+               ORDER BY m.created_at DESC, m.id DESC LIMIT 1) IN ('DROPPED','FAILED'))`,
           ),
         ),
       )

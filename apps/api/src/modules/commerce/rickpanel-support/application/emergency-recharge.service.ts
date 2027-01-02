@@ -1,4 +1,6 @@
 import {
+  PLATFORM_ERROR_CODES,
+  RICKPANEL_EMERGENCY_RECHARGE_JOB,
   errors,
   systemJobActor,
   isSendableProviderUsername,
@@ -17,7 +19,10 @@ import {
   type UnitOfWork,
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
-import { runAuthorizedMutation } from '../../../platform/access/application/authorized-mutation.js';
+import {
+  recordMutationDenial,
+  runAuthorizedMutation,
+} from '../../../platform/access/application/authorized-mutation.js';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
 import type { SessionRepository } from '../../../platform/identity/application/ports.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
@@ -36,10 +41,20 @@ import { normalizePersian } from '../../support-context/domain/persian-text.js';
 import type { RickpanelConnector } from './rickpanel-connector.js';
 
 const PERMISSION = 'services.emergency_recharge' satisfies PermissionKey;
+const grantEntity = (serviceId: string) => ({
+  action: 'rickpanel_support.emergency_recharge',
+  entityType: 'Service',
+  entityId: serviceId,
+});
 /** A call is bounded far below this. After it, an open request is one whose process died. */
 const IN_FLIGHT_MS = 3 * 60_000;
 /** The recharge is short. Later than this, «فعال شد» would describe something already over. */
 const UNTOLD_MS = 30 * 60_000;
+
+/** Only the ticket reply guard needs to distinguish an unsent notice from earlier advice. */
+type ComplaintResult = EmergencyGrantResult & {
+  readonly undeliveredTicketMessageIds?: readonly string[];
+};
 
 /**
  * The period a one-time grant belongs to, in the panel's own numbers. A renewal or a reset
@@ -99,7 +114,24 @@ export class EmergencyRechargeService {
     actor: ActorContext,
     serviceId: string,
   ): Promise<EmergencyGrantResult> {
-    await this.deps.guard.check(scope, actor, PERMISSION);
+    try {
+      // The named worker may spend only an automatic grant, never a staff-only one.
+      if (actor.type !== 'WEB_ADMIN' && actor.type !== 'TELEGRAM_ADMIN')
+        throw errors.permissionDenied(PLATFORM_ERROR_CODES.PERMISSION_DENIED, 'Staff only.', {
+          permission: PERMISSION,
+        });
+      await this.deps.guard.check(scope, actor, PERMISSION);
+    } catch (error) {
+      await recordMutationDenial(
+        this.deps,
+        scope,
+        actor,
+        PERMISSION,
+        grantEntity(serviceId),
+        error,
+      );
+      throw error;
+    }
     const service = await this.deps.repository.service(scope, serviceId);
     if (service === null) throw errors.notFound('rickpanel_support.not_found', 'No such service.');
     return this.grant(scope, actor, {
@@ -124,7 +156,7 @@ export class EmergencyRechargeService {
       readonly channel: SupportThreadChannel;
       readonly threadId: string;
     },
-  ): Promise<EmergencyGrantResult | null> {
+  ): Promise<ComplaintResult | null> {
     if (!reportsDisconnection(input.text)) return null;
     const services = await this.deps.repository.automaticEmergencyServices(scope, input.customerId);
     if (services.length === 0) return null;
@@ -166,14 +198,14 @@ export class EmergencyRechargeService {
       readonly channel: SupportThreadChannel;
       readonly threadId: string;
     },
-  ): Promise<EmergencyGrantResult | null> {
+  ): Promise<ComplaintResult | null> {
     const service = await this.deps.repository.service(scope, input.serviceId);
     if (service === null || service.customerId !== input.customerId) return null;
     const config = await this.deps.repository.config(scope, service.panelId);
     if (config?.emergencyMode !== 'AUTOMATIC') return null;
     const result = await this.grant(
       scope,
-      systemJobActor(`emergency-recharge:${input.threadId}`, input.threadId as CorrelationId),
+      systemJobActor(RICKPANEL_EMERGENCY_RECHARGE_JOB, input.threadId as CorrelationId),
       { ...input, modes: ['AUTOMATIC'] },
     );
     return result;
@@ -189,7 +221,7 @@ export class EmergencyRechargeService {
       readonly threadId: string | null;
       readonly modes: readonly string[];
     },
-  ): Promise<EmergencyGrantResult> {
+  ): Promise<ComplaintResult> {
     const refuse = (code: EmergencyResultCode) => this.result(scope, 'DENIED', code);
     const service = await this.deps.repository.service(scope, input.serviceId);
     if (
@@ -236,18 +268,20 @@ export class EmergencyRechargeService {
         entitlementKey: entitlementKeyOf(before),
         since: new Date(this.deps.clock.now().getTime() - UNTOLD_MS),
       });
-      if (untold !== null) return this.result(scope, 'CONFIRMED', 'GRANTED');
+      if (untold !== null)
+        return {
+          ...(await this.result(scope, 'CONFIRMED', 'GRANTED')),
+          ...(untold.undeliveredTicketMessageIds.length === 0
+            ? {}
+            : { undeliveredTicketMessageIds: untold.undeliveredTicketMessageIds }),
+        };
     }
     const refusal = emergencyRefusal(before);
     if (refusal !== null) return refuse(refusal);
 
     const id = this.deps.ids.uuid();
     const entitlementKey = entitlementKeyOf(before);
-    const entity = {
-      action: 'rickpanel_support.emergency_recharge',
-      entityType: 'Service',
-      entityId: service.id,
-    };
+    const entity = grantEntity(service.id);
     const open = async (tx: TransactionScope): Promise<EmergencyResultCode | null> => {
       if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'UNAVAILABLE';
       await this.deps.repository.lockGrant(scope, service.id, tx);
@@ -263,8 +297,24 @@ export class EmergencyRechargeService {
         current.state === 'TERMINATED'
       )
         return 'NOT_OWNED';
-      const live = await this.deps.repository.config(scope, service.panelId, tx);
+      const live = await this.deps.repository.config(scope, service.panelId, tx, true);
       if (live === null || !input.modes.includes(live.emergencyMode)) return 'OFF';
+      if (input.channel === 'TICKET' && input.threadId !== null) {
+        // A detached mirror must not fall through to the single-service native ticket rule.
+        const route = await this.deps.repository.routeOf(scope, input.threadId, tx);
+        if (route !== null) {
+          if (!live.syncEnabled || !live.autoReplyEnabled) return 'OFF';
+          if (
+            !route.linked ||
+            route.row.status !== 'open' ||
+            route.row.identity !== 'VERIFIED' ||
+            route.row.serviceId !== service.id ||
+            route.row.panelId !== service.panelId ||
+            route.row.customerId !== input.customerId
+          )
+            return 'NOT_OWNED';
+        }
+      }
       const grants = await this.deps.repository.grants(scope, service.id, tx);
       if (grants.some((grant) => grant.state === 'REQUESTED')) return 'IN_PROGRESS';
       const opened = await this.deps.repository.openGrant(
@@ -303,10 +353,7 @@ export class EmergencyRechargeService {
       );
       return null;
     };
-    const blocked =
-      input.channel === 'ADMIN'
-        ? await runAuthorizedMutation(this.deps, scope, actor, PERMISSION, entity, open)
-        : await this.deps.uow.run(scope, open);
+    const blocked = await runAuthorizedMutation(this.deps, scope, actor, PERMISSION, entity, open);
     if (blocked !== null) return refuse(blocked);
 
     const answer = await this.deps.adapter.emergency(connection, token);
